@@ -514,6 +514,7 @@ Grist can be configured in many ways. Here are the main environment variables it
 | GRIST_LOG_HTTP_BODY | When set to `true`, log request bodies with API errors. If `GRIST_LOG_HTTP` is also `true`, log request bodies with all HTTP requests. :warning: Be aware it may leak confidential information in the logs.:warning: Defaults to `false`. |
 | GRIST_LOG_AS_JSON | When this variable is set to `true` or a truthy value, output log lines in JSON as opposed to a plain text format. |
 | GRIST_LOG_API_DETAILS | When this variable is set to `true` or a truthy value, log the API calls details. |
+| GRIST_WIPE_DOC_CACHE_AFTER_CLOSE | When set to `true` and an external storage backend (e.g. S3) is configured, a doc worker deletes its local cache of a document after the document is closed. This helps avoid creeping storage requirements on doc workers, and forces a download from external storage on the next open, at the cost of an external storage download on reopen. Has no effect without an external storage backend. Defaults to `false`. |
 | COOKIE_MAX_AGE | session cookie max age, defaults to 90 days; can be set to "none" to make it a session cookie |
 | HOME_PORT | port number to listen on for REST API server; if set to "share", add API endpoints to regular grist port. |
 | PORT | port number to listen on for Grist server |

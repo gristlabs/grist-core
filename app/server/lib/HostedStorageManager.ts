@@ -58,7 +58,8 @@ export interface HostedStorageOptions {
 export enum StorageMode {
   LOCAL_ONLY,
   EXTERNAL_WITH_CACHE,
-}
+  EXTERNAL_WITHOUT_CACHE,
+};
 
 const defaultOptions: HostedStorageOptions = {
   secondsBeforePush: GRIST_BACKUP_DELAY_SECS,
@@ -256,7 +257,7 @@ export class HostedStorageManager implements IDocStorageManager {
   public async prepareLocalDoc(docName: string, srcDocName?: string): Promise<boolean> {
     // We could be reopening a document that is still closing down.
     // Wait for that to happen.  TODO: we could also try to interrupt the closing-down process.
-    await this.closeDocument(docName);
+    await this.closeDocument(docName, { keepLocalCache: true });
 
     if (this._prepareFiles.has(docName)) {
       throw new Error(`Tried to call prepareLocalDoc('${docName}') twice in parallel`);
@@ -372,7 +373,7 @@ export class HostedStorageManager implements IDocStorageManager {
     if (!deletePermanently) {
       throw new Error("HostedStorageManager only implements permanent deletion in deleteDoc");
     }
-    await this.closeDocument(docName);
+    await this.closeDocument(docName, { keepLocalCache: true });
     if (this._isExternalStorage()) {
       await this._ext.remove(docName);
       await this._extMeta.remove(docName);
@@ -472,14 +473,30 @@ export class HostedStorageManager implements IDocStorageManager {
   }
 
   /**
-   * Finalize any operations involving the named document.
+   * Finalize any operations involving the named document:
+   * - flush the document to S3
+   * - if the instance is configured to wipe cache after closing a document,
+   *   remove the document and all the files associated.
    */
-  public async closeDocument(docName: string): Promise<void> {
+  public async closeDocument(docName: string, options: { keepLocalCache?: boolean } = {}): Promise<void> {
     if (this._localFiles.has(docName)) {
       await this._localFiles.get(docName);
     }
     this._localFiles.delete(docName);
-    return this.flushDoc(docName);
+    await this.flushDoc(docName);
+
+    const { keepLocalCache } = options;
+    // When the instance is configured to wipe cache after closing a document
+    // and unless the caller asked to keep the local cache, we remove
+    // the local copy after flushing, to make the S3 version canonical. This also lets us later
+    // release the assignment so a less-loaded worker can pick the doc up.
+    const shouldWipe = !keepLocalCache && this._mode === StorageMode.EXTERNAL_WITHOUT_CACHE;
+
+    if (shouldWipe) {
+      this._log.info(docName, "Removing local copy of this doc");
+
+      await this._removeLocalContent(docName);
+    }
   }
 
   /**
@@ -589,6 +606,10 @@ export class HostedStorageManager implements IDocStorageManager {
     return (await fse.stat(this.getPath(docName))).size;
   }
 
+  public getMode() {
+    return this._mode;
+  }
+
   private _isLocalStorageOnly() {
     return this._mode === StorageMode.LOCAL_ONLY;
   }
@@ -661,8 +682,11 @@ export class HostedStorageManager implements IDocStorageManager {
         return present;
       }
 
-      const existsLocally = await fse.pathExists(this.getPath(docName));
-      if (existsLocally) {
+      const cacheExistsLocally = () => fse.pathExists(this.getPath(docName));
+
+      // If the instance is configured to continue storing the closed documents in the FS cache,
+      // and if the file exists locally, reuse it.
+      if (this._mode === StorageMode.EXTERNAL_WITH_CACHE && await cacheExistsLocally()) {
         if (!docStatus.docMD5 || docStatus.docMD5 === DELETED_TOKEN || docStatus.docMD5 === "unknown") {
           // New doc appears to already exist, but may not exist in S3.
           // Let's check.
@@ -679,7 +703,8 @@ export class HostedStorageManager implements IDocStorageManager {
         } else {
           // Doc exists locally and in S3 (according to redis).
           // Make sure the checksum matches.
-          const checksum = await this._getHash(await this._prepareBackup(docName));
+          const backup = await this._prepareBackup(docName);
+          const checksum = await this._getHash(backup);
           if (checksum === docStatus.docMD5) {
             // Fine, accept the doc as existing on our file system.
             return true;
@@ -691,12 +716,21 @@ export class HostedStorageManager implements IDocStorageManager {
             // simply never made it to S3 due to some kind of breakage.
             await this._removeLocalContent(docName);
           }
+          await fse.remove(backup);
         }
       }
-      return this._fetchFromS3(docName, {
+
+      const fetched = await this._fetchFromS3(docName, {
         sourceDocId: srcDocName,
-        trunkId: forkId ? trunkId : undefined, snapshotId, canCreateFork,
+        trunkId: forkId ? trunkId : undefined,
+        snapshotId,
+        canCreateFork,
+        overwriteLocalDest: (this._mode === StorageMode.EXTERNAL_WITHOUT_CACHE),
       });
+      if (fetched) { return true; }
+      // S3 doesn't have the doc. If a local copy exists (e.g. a worker crashed
+      // between creating the doc and the first upload), keep it.
+      return cacheExistsLocally();
     });
   }
 
@@ -738,10 +772,13 @@ export class HostedStorageManager implements IDocStorageManager {
    * Forks of fork will not spark joy at this time.  An attempt to
    * fork a fork will result in a new fork of the original trunk.
    */
-  private async _fetchFromS3(destId: string, options: { sourceDocId?: string,
+  private async _fetchFromS3(destId: string, options: {
+    sourceDocId?: string,
     trunkId?: string,
     snapshotId?: string,
-    canCreateFork?: boolean }): Promise<boolean> {
+    canCreateFork?: boolean,
+    overwriteLocalDest?: boolean,
+  }): Promise<boolean> {
     const destIdWithoutSnapshot = buildUrlId({ ...parseUrlId(destId), snapshotId: undefined });
     let sourceDocId = options.sourceDocId || destIdWithoutSnapshot;
     if (!await this._ext.exists(destIdWithoutSnapshot)) {
@@ -753,6 +790,13 @@ export class HostedStorageManager implements IDocStorageManager {
       if (!await this._ext.exists(options.trunkId)) { throw new ApiError("Cannot find original", 404); }
       sourceDocId = options.trunkId;
     }
+
+    if (options.overwriteLocalDest) {
+      // downloadTo renames a temp file into place with overwrite:false, so the
+      // destination must not exist. Remove any possibly stale local state.
+      await this._removeLocalContent(destId);
+    }
+
     await this._ext.downloadTo(sourceDocId, destId, this.getPath(destId), options.snapshotId);
     return true;
   }
