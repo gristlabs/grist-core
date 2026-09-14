@@ -377,11 +377,7 @@ export class HostedStorageManager implements IDocStorageManager {
       await this._ext.remove(docName);
       await this._extMeta.remove(docName);
     }
-    // NOTE: fse.remove succeeds also when the file does not exist.
-    await fse.remove(this.getPath(docName));
-    await fse.remove(this._getHashFile(this.getPath(docName), "doc"));
-    await fse.remove(this._getHashFile(this.getPath(docName), "meta"));
-    await fse.remove(this.getAssetPath(docName));
+    await this._removeLocalContent(docName);
   }
 
   // We don't implement document renames.
@@ -675,7 +671,7 @@ export class HostedStorageManager implements IDocStorageManager {
           if (head && lastLocalVersionSeen !== head.snapshotId) {
             // Exists in S3, with a version not known to be latest seen
             // by this worker - so wipe local version and defer to S3.
-            await this._wipeCache(docName);
+            await this._removeLocalContent(docName);
           } else {
             // Go ahead and use local version.
             return true;
@@ -693,7 +689,7 @@ export class HostedStorageManager implements IDocStorageManager {
             // On the assumption that the local file is outdated, delete it.
             // TODO: may want to be more careful in case the local file has modifications that
             // simply never made it to S3 due to some kind of breakage.
-            await this._wipeCache(docName);
+            await this._removeLocalContent(docName);
           }
         }
       }
@@ -707,14 +703,27 @@ export class HostedStorageManager implements IDocStorageManager {
   /**
    * Remove local version of a document, and state related to it.
    */
-  private async _wipeCache(docName: string) {
+  private async _removeLocalContent(docName: string) {
+    const docPath = this.getPath(docName);
     // NOTE: fse.remove succeeds also when the file does not exist.
-    await fse.remove(this.getPath(docName));
-    await fse.remove(this._getHashFile(this.getPath(docName), "doc"));
-    await fse.remove(this._getHashFile(this.getPath(docName), "meta"));
-    await this._inventory.clear(docName);
+    await this._removeSqliteFiles(docPath);
+    await fse.remove(this._getHashFile(docPath, "doc"));
+    await fse.remove(this._getHashFile(docPath, "meta"));
+
+    // Clear the inventory before the asset directory: it may recreate the directory
+    // using mkdirp via DocSnapshotInventory._getFilename.
+    // The asset-path removal below must happen after it to avoid leaving an empty directory behind.
+    await this._inventory?.clear(docName);
+    await fse.remove(this.getAssetPath(docName));
+
     this._latestVersions.delete(docName);
     this._latestMetaVersions.delete(docName);
+  }
+
+  private async _removeSqliteFiles(docPath: string) {
+    for (const suffix of ["", "-shm", "-journal", "-wal"]) {
+      await fse.remove(docPath + suffix);
+    }
   }
 
   /**
@@ -833,8 +842,7 @@ export class HostedStorageManager implements IDocStorageManager {
       throw e;
     } finally {
       // Clean up backup.
-      // NOTE: fse.remove succeeds also when the file does not exist.
-      if (tmpPath) { await fse.remove(tmpPath); }
+      if (tmpPath) { await this._removeSqliteFiles(tmpPath); }
     }
   }
 
