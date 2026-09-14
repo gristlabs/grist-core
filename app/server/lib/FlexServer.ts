@@ -64,6 +64,7 @@ import { DocTemplate, GristLoginMiddleware, GristLoginSystem, GristServer, Reque
 import { initGristSessions, SessionStore } from "app/server/lib/gristSessions";
 import { getBootKey, getForceLogin, getHomeUrl, getInService,
   getPersonalOrgsEnabled } from "app/server/lib/gristSettings";
+import { StorageMode } from "app/server/lib/HostedStorageManager";
 import { IAssistant } from "app/server/lib/IAssistant";
 import { IAuditLogger } from "app/server/lib/IAuditLogger";
 import { IBilling } from "app/server/lib/IBilling";
@@ -1692,8 +1693,9 @@ export class FlexServer implements GristServer {
       const workers = this._docWorkerMap;
       const docWorkerId = await this._addSelfAsWorker(workers);
 
+      const storageMode = this._disableExternalStorage ? StorageMode.LOCAL_ONLY : StorageMode.EXTERNAL_WITH_CACHE;
       const storageManager = await this.create.createHostedDocStorageManager(
-        this, this.docsRoot, docWorkerId, this._disableExternalStorage, workers, this._dbManager,
+        this, this.docsRoot, docWorkerId, storageMode, workers, this._dbManager,
         this.create.ExternalStorage.bind(this.create),
       );
       this._storageManager = storageManager;

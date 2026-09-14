@@ -30,6 +30,7 @@ import { createDummyGristServer, GristServer } from "app/server/lib/GristServer"
 import {
   HostedStorageManager,
   HostedStorageOptions,
+  StorageMode,
 } from "app/server/lib/HostedStorageManager";
 import log from "app/server/lib/log";
 import { SQLiteDB } from "app/server/lib/SQLiteDB";
@@ -338,7 +339,7 @@ class TestStore {
     const storageManager = new HostedStorageManager(gristServer,
       this._localDirectory,
       this._workerId,
-      false,
+      StorageMode.EXTERNAL_WITH_CACHE,
       this._workers,
       dbManager,
       externalStorageCreator,
@@ -1090,7 +1091,7 @@ describe("HostedStorageManager", function() {
         gristServer,
         tmpDir,
         workerId,
-        false,
+        StorageMode.EXTERNAL_WITH_CACHE,
         docWorkerMap,
         {
           setDocsMetadata: async (metadata) => {},
