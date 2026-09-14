@@ -1693,7 +1693,10 @@ export class FlexServer implements GristServer {
       const workers = this._docWorkerMap;
       const docWorkerId = await this._addSelfAsWorker(workers);
 
-      const storageMode = this._disableExternalStorage ? StorageMode.LOCAL_ONLY : StorageMode.EXTERNAL_WITH_CACHE;
+      const wipeDocCacheEnabled = externalStorage.flag("wipeCacheAfterClose")
+        .read({ envVar: "GRIST_WIPE_DOC_CACHE_AFTER_CLOSE" }).getAsBool();
+      const storageMode = this._disableExternalStorage ? StorageMode.LOCAL_ONLY :
+        (wipeDocCacheEnabled ? StorageMode.EXTERNAL_WITHOUT_CACHE : StorageMode.EXTERNAL_WITH_CACHE);
       const storageManager = await this.create.createHostedDocStorageManager(
         this, this.docsRoot, docWorkerId, storageMode, workers, this._dbManager,
         this.create.ExternalStorage.bind(this.create),
@@ -2593,7 +2596,7 @@ export class FlexServer implements GristServer {
       await Promise.all(assignments.map(async (assignment) => {
         log.info("FlexServer shutdown assignment", assignment);
         try {
-        // Start sending the doc to S3 if needed.
+          // Start sending the doc to S3 if needed.
           const flushOp = this._storageManager.closeDocument(assignment);
 
           // Get access to the clients of this document.  This has the side
