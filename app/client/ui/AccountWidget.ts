@@ -10,6 +10,7 @@ import { manageTeamUsers } from "app/client/ui/OpenUserManager";
 import { maybeAddSiteSwitcherSection } from "app/client/ui/SiteSwitcher";
 import { createUserImage } from "app/client/ui/UserImage";
 import * as viewport from "app/client/ui/viewport";
+import { clarifyingLabel, regionLabelledBy } from "app/client/ui2018/a11yLabels";
 import { bigPrimaryButtonLink, primaryButtonLink } from "app/client/ui2018/buttons";
 import { mediaDeviceNotSmall, testId, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
@@ -65,6 +66,7 @@ export class AccountWidget extends Disposable {
     return cssUserIcon(
       kbJumperAnchor,
       createUserImage(user, "medium", testId("user-icon")),
+      clarifyingLabel(t("User account menu")),
       menu(() => this._makeAccountMenu(user), { placement: "bottom-end" }),
     );
   }
@@ -141,7 +143,7 @@ export class AccountWidget extends Disposable {
     const users = this._appModel.topAppModel.users;
     const isExternal = user?.loginMethod === "External";
     return [
-      { "aria-labelledby": "usermenu-name" },
+      regionLabelledBy("usermenu-name"),
       cssUserInfo(
         createUserImage(user, "large"),
         cssUserName(

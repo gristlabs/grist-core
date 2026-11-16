@@ -26,12 +26,13 @@ import { buildAskTheAdmin } from "app/client/ui/AskTheAdmin";
 import { getAutomationsStatus } from "app/client/ui/FeatureStatus";
 import { computeSetupSteps, setupFeatureNeeds, SetupStep } from "app/client/ui/SetupSteps";
 import { shadowScroll } from "app/client/ui/shadowScroll";
-import { hoverTooltip, infoTooltip, ITooltipControl, showTransientTooltip,
+import { infoTooltip, showTransientTooltip,
   withInfoTooltip } from "app/client/ui/tooltips";
 import { createUserImage } from "app/client/ui/UserImage";
 import { cssMemberBtn, cssMemberImage, cssMemberListItem,
   cssMemberPrimary, cssMemberSecondary, cssMemberText, cssMemberType, cssMemberTypeProblem,
   cssRemoveIcon } from "app/client/ui/UserItem";
+import { clarifyingLabel, iconLabel } from "app/client/ui2018/a11yLabels";
 import { basicButton, bigBasicButton, bigPrimaryButton } from "app/client/ui2018/buttons";
 import { mediaXSmall, testId, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
@@ -40,6 +41,7 @@ import { loadingSpinner } from "app/client/ui2018/loaders";
 import { menu, menuItem, menuText } from "app/client/ui2018/menus";
 import { confirmModal, cssAnimatedModal, cssModalBody, cssModalButtons, cssModalTitle,
   IModalControl, modal } from "app/client/ui2018/modals";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { ACLRuleCollection, getAclFacts } from "app/common/ACLRuleCollection";
 import { editorsBypassRules } from "app/common/DocUsage";
 import { normalizeEmail } from "app/common/emails";
@@ -317,9 +319,9 @@ export class UserManager extends Disposable {
 
   private _buildOptionsDom(): Element {
     const publicMember = this._model.publicMember;
-    let tooltipControl: ITooltipControl | undefined;
     return dom("div",
       cssOptionRowMultiple(
+        { type: "button" },
         icon("AddUser"),
         cssLabel(t("Invite multiple")),
         dom.on("click", _ev => buildMultiUserManagerModal(
@@ -334,15 +336,20 @@ export class UserManager extends Disposable {
         // TODO: Consider adding a tooltip explaining inheritance. A brief text caption may
         // be used to fill whitespace in org UserManager.
         this._model.isOrg ? null : dom("span", { style: `float: left;` },
-          dom("span", t("Inherit access: ")),
+          dom("span", t("Inherit access: "), { id: "um-inherit-access-label" }),
           this._inheritRoleSelector(),
         ),
         publicMember ? dom("span", { style: `float: right;` },
           cssSmallPublicMemberIcon("PublicFilled"),
-          dom("span", t("Public access: ")),
+          dom("span",
+            t("Public access: "),
+            { id: "um-public-access-label", role: "button", tabindex: "0" },
+            clarifyingLabel(t("Allow anyone with the link to open.")),
+          ),
           cssOptionBtn(
+            { type: "button" },
+            { "aria-describedby": "um-public-access-label" },
             menu(() => {
-              tooltipControl?.close();
               return [
                 menuItem(() => publicMember.access.set(roles.VIEWER), t("On"), testId(`um-public-option`)),
                 menuItem(() => publicMember.access.set(null), t("Off"),
@@ -361,10 +368,6 @@ export class UserManager extends Disposable {
             cssCollapseIcon("Collapse"),
             testId("um-public-access"),
           ),
-          hoverTooltip((ctl) => {
-            tooltipControl = ctl;
-            return t("Allow anyone with the link to open.");
-          }),
         ) : null,
       ),
     );
@@ -416,6 +419,9 @@ export class UserManager extends Disposable {
             member.isRemoved ? cssUndoIcon("Undo", testId("um-member-undo")) :
               cssRemoveIcon("Remove", testId("um-member-delete")),
             cssMemberBtn.cls("-disabled", disableRemove),
+            ariaDisabled(use => use(disableRemove)),
+            { type: "button" },
+            iconLabel(member.isRemoved ? t("Undo") : t("Remove")),
             // Click handler.
             dom.on("click", () => disableRemove.get() ||
               (member.isRemoved ? this._model.add(member.email, member.access.get()) :
@@ -510,8 +516,13 @@ export class UserManager extends Disposable {
             this._model.publicUserSelectOptions,
           ),
           cssMemberBtn(
-            cssMemberBtn.cls("-disabled", this._options.isReadonly),
+            cssMemberBtn.cls("-disabled", () => {
+              return (this._options.isReadonly === undefined) ? false : this._options.isReadonly;
+            }),
+            ariaDisabled(this._options.isReadonly),
             cssRemoveIcon("Remove", testId("um-member-delete")),
+            { type: "button" },
+            iconLabel(t("Remove")),
             dom.on("click", () => publicMember.access.set(null)),
           ),
           testId("um-public-member"),
@@ -542,6 +553,7 @@ export class UserManager extends Disposable {
           ),
         ),
         cssRoleBtn(
+          { type: "button" },
           accessLabel ?? t("Guest"),
           cssCollapseIcon("Collapse"),
           dom.cls("disabled"),
@@ -591,6 +603,7 @@ export class UserManager extends Disposable {
     const allRoles = allRolesOverride ||
       (this._model.isOrg ? this._model.orgUserSelectOptions : this._model.userSelectOptions);
     return cssRoleBtn(
+      { type: "button" },
       // Don't include the menu if we're only showing access details for the current user.
       this._model.isPersonal ? null : menu(() => [
         dom.forEach(allRoles, _role =>
@@ -627,6 +640,7 @@ granted to individual documents or workspaces, rather than the full team site.`)
         const activeRole = allRoles.find((_role: IOrgMemberSelectOption) => use(role) === _role.value);
         return activeRole ? activeRole.label : t("Guest");
       }),
+      clarifyingLabel(t("Role")),
       cssCollapseIcon("Collapse"),
       this._options.isReadonly || this._model.isPersonal ? dom.cls("disabled") : null,
       testId("um-member-role"),
@@ -672,6 +686,7 @@ granted to individual documents or workspaces, rather than the full team site.`)
     const role = this._model.maxInheritedRole;
     const allRoles = this._model.inheritSelectOptions;
     return cssOptionBtn(
+      { "type": "button", "aria-describedby": "um-inherit-access-label" },
       menu(() => [
         dom.forEach(allRoles, _role =>
           menuItem(() => role.set(_role.value), _role.label,
@@ -842,7 +857,7 @@ const cssNoInviteEmailNudge = styled("div", `
   color: ${theme.lightText};
 `);
 
-const cssOptionRowMultiple = styled("div", `
+const cssOptionRowMultiple = styled(unstyledButton, `
   margin: 0 63px 12px 63px;
   font-size: ${vars.mediumFontSize};
   display: flex;
@@ -861,7 +876,7 @@ const cssLabel = styled("span", `
   margin-left: 4px;
 `);
 
-const cssOptionBtn = styled("span", `
+const cssOptionBtn = styled(unstyledButton, `
   display: inline-flex;
   font-size: ${vars.mediumFontSize};
   color: ${theme.controlFg};
@@ -890,7 +905,7 @@ const cssUndoIcon = styled(icon, `
   margin: 12px 0;
 `);
 
-const cssRoleBtn = styled("div", `
+const cssRoleBtn = styled(unstyledButton, `
   display: flex;
   justify-content: flex-end;
   font-size: ${vars.mediumFontSize};

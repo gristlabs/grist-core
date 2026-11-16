@@ -11,9 +11,10 @@ import { ViewSectionRec } from "app/client/models/DocModel";
 import { MutedError, reportError, reportSuccess } from "app/client/models/errors";
 import { IWidgetCreator } from "app/client/ui/IAssistantPanel";
 import { resizeFlexVHandle } from "app/client/ui/resizeHandle";
-import { hoverTooltip, infoTooltip } from "app/client/ui/tooltips";
+import { infoTooltip } from "app/client/ui/tooltips";
 import { transition } from "app/client/ui/transitions";
 import { buildWidgetCreatorComposer } from "app/client/ui/WidgetCreatorComposer";
+import { clarifyingLabel, iconLabel } from "app/client/ui2018/a11yLabels";
 import { basicButton, bigBasicButton, primaryButton, textButton } from "app/client/ui2018/buttons";
 import { testId, theme, vars } from "app/client/ui2018/cssVars";
 import { cssIconButton, icon } from "app/client/ui2018/icons";
@@ -546,7 +547,10 @@ If you close the editor without saving, they are lost.")),
   }
 
   private _buildSaveLabel(state: SaveState, label: string) {
-    return cssSaveLabel(label, cssSaveLabel.cls("-hidden", use => use(this._saveState) !== state));
+    return cssSaveLabel(label,
+      cssSaveLabel.cls("-hidden", use => use(this._saveState) !== state),
+      dom.attr("aria-hidden", use => use(this._saveState) !== state ? "true" : "false"),
+    );
   }
 
   private _buildTopBar() {
@@ -562,8 +566,8 @@ If you close the editor without saving, they are lost.")),
           this._buildSaveLabel("empty", t("Empty")),
           cssSaveButton.cls("-changes", use => use(this._saveState) === "save"),
           dom.on("click", () => this._onSaveClicked()),
-          hoverTooltip(() => t("Save the code ({{shortcut}})",
-            { shortcut: allCommands.widgetCreatorSave.humanKeys[0] }), { key: "widgetCreatorSave" }),
+          clarifyingLabel(() => t("Save the code ({{shortcut}})",
+            { shortcut: allCommands.widgetCreatorSave.humanKeys[0] })),
           testId("widget-creator-save"),
         ),
         panel ? cssBarGroup(
@@ -599,7 +603,7 @@ If you close the editor without saving, they are lost.")),
             dom.domComputed(this._previewSwitch, show => icon(show ? "EyeShow" : "EyeHide")),
             cssEyeButton.cls("-hidden", use => !use(this._previewSwitch)),
             dom.on("click", () => this._onEyeClicked()),
-            { title: t("Toggle preview") },
+            iconLabel(t("Toggle preview")),
             testId("widget-creator-eye"),
           ),
           cssBarSeparator(),
@@ -610,14 +614,14 @@ If you close the editor without saving, they are lost.")),
           dom.cls(cssNarrowOnly.className),
           cssBarIconButton(icon("Grow"),
             dom.on("click", () => this._onExpandClicked()),
-            hoverTooltip(t("Too narrow for the code. Expand to see and edit it."), { key: "widgetCreatorExpand" }),
+            iconLabel(t("Too narrow for the code. Expand to see and edit it.")),
             testId("widget-creator-expand"),
           ),
           cssBarSeparator(),
         ),
         cssBarIconButton(icon("CrossBig"),
           dom.on("click", () => this.onCloseClicked()),
-          { title: t("Close editor") },
+          iconLabel(t("Close editor")),
           testId("widget-creator-close"),
         ),
       ),

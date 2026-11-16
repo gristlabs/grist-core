@@ -79,7 +79,11 @@
         "This options should be off if Editors' access is to be limited. ": "Cette option ne devrait pas être activée si les accès des Éditeurs doivent être limités. ",
         "Allow Editors to edit structure (e.g. modify and delete tables and columns, and edit formulas, pages, widgets, and settings).  Important: if checked, Editors may be able to bypass table and column access rules, and to read and change all data!": "Autoriser les Éditeurs à modifier la structure (ex. modifier et supprimer des tables et des colonnes, et modifier les formules, les pages, les vues et les paramètres).  Important : si cette option est cochée, les Éditeurs peuvent contourner les Permissions Avancées sur les tables et les colonnes, et lire et modifier toutes les données !",
         "Dismiss.": "Ignorer.",
-        "This option should be off unless you trust Editors as you would Owners on this document. ": "Cette option doit rester désactivée, sauf si vous faites autant confiance aux Éditeurs qu'aux Propriétaires sur ce document. "
+        "This option should be off unless you trust Editors as you would Owners on this document. ": "Cette option doit rester désactivée, sauf si vous faites autant confiance aux Éditeurs qu'aux Propriétaires sur ce document. ",
+        "Add a condition": "Ajouter une condition",
+        "Context menu": "menu contextuel",
+        "Message": "Message",
+        "Remove": "Supprimer"
     },
     "AccountPage": {
         "Account settings": "Paramètres du compte",
@@ -135,7 +139,9 @@
         "Site settings": "Paramètres du site",
         "Account settings": "Paramètres du compte",
         "Audit Logs": "Journal d'audit",
-        "New": "Nouveau"
+        "New": "Nouveau",
+        "User account menu - {{userInitials}}": "Menu du compte utilisateur - {{userInitials}}",
+        "User account menu": "Menu du compte utilisateur"
     },
     "ActionLog": {
         "Action Log failed to load": "Impossible de charger le journal des actions",
@@ -180,7 +186,10 @@
         "Grist Templates": "Modèles Grist",
         "Billing account": "Compte de facturation",
         "Manage team": "Gestion de l'équipe",
-        "{{- organizationName }} - Back to home": "{{- organizationName }} - Retour à l'accueil"
+        "{{- organizationName }} - Back to home": "{{- organizationName }} - Retour à l'accueil",
+        "{{- organizationName }} - Switch site": "{{- organizationName }} - Changer d'espace",
+        "Back to home": "Retour à l'accueil",
+        "Switch site": "Changer de site"
     },
     "AppModel": {
         "This team site is suspended. Documents can be read, but not modified.": "Cet espace d'équipe est suspendu. Les documents peuvent être lus, mais pas modifiés."
@@ -263,7 +272,13 @@
         "default": "défaut",
         "fill": "remplir",
         "none": "aucun",
-        "text": "texte"
+        "text": "texte",
+        "Bold": "Gras",
+        "Clear color": "Effacer la couleur",
+        "Italic": "Italique",
+        "Strikethrough": "Barré",
+        "Underline": "Souligné",
+        "Use default color": "Utiliser la couleur par défaut"
     },
     "ColumnFilterMenu": {
         "Filter by Range": "Filtrer par intervalle",
@@ -290,7 +305,8 @@
         "Unpin filter": "Désépingler le filtre",
         "All filters": "Tous les filtres",
         "Cancel": "Annuler",
-        "Close": "Fermer"
+        "Close": "Fermer",
+        "Remove": "Supprimer"
     },
     "CustomSectionConfig": {
         "Add": "Ajouter",
@@ -319,7 +335,8 @@
         "Last updated:": "Dernière mise à jour :",
         "Reject": "Refuser",
         "Widget": "Widget",
-        "Change custom widget": "Changer la vue personnalisée"
+        "Change custom widget": "Changer la vue personnalisée",
+        "Remove": "Supprimer"
     },
     "DataTables": {
         "Raw Data Tables": "Données sources",
@@ -333,7 +350,10 @@
         "{{action}} Record Card": "{{action}} la vue fiche",
         "Record Card": "Vue fiche",
         "Remove table": "Supprimer la table",
-        "Record Card Disabled": "Vue fiche désactivée"
+        "Record Card Disabled": "Vue fiche désactivée",
+        "Context menu - {{- tableName }}": "menu contextuel - {{- tableName }}",
+        "Context menu": "menu contextuel",
+        "Edit record card - {{- tableName }}": "Modifier la vue fiche - {{- tableName }}"
     },
     "DocHistory": {
         "Activity": "Activité",
@@ -343,7 +363,8 @@
         "Compare to previous": "Comparer au précédent",
         "Beta": "Bêta",
         "Snapshots are unavailable.": "Les sauvegardes ne sont pas disponibles.",
-        "Only owners have access to snapshots for documents with access rules.": "Seuls les propriétaires ont accès aux instantanés des documents soumis à des règles d'accès."
+        "Only owners have access to snapshots for documents with access rules.": "Seuls les propriétaires ont accès aux instantanés des documents soumis à des règles d'accès.",
+        "Snapshot menu": "Menu du snapshot"
     },
     "DocMenu": {
         "Other Sites": "Autres espaces",
@@ -391,7 +412,9 @@
         "personal site": "espace personnel",
         "Grid view": "Vue icônes",
         "List view": "Vue liste",
-        "Documents": "Documents"
+        "Documents": "Documents",
+        "Context menu - {{- documentName }}": "menu contextuel - {{- documentName }}",
+        "Context menu": "menu contextuel"
     },
     "DocPageModel": {
         "Error accessing document": "Erreur lors de l'accès au document",
@@ -564,7 +587,10 @@
         "Set trigger formula": "Définir une formule d’initialisation",
         "Make into data column": "Transformer en colonne de données",
         "TRIGGER FORMULA": "FORMULE D'INITIALISATION",
-        "DESCRIPTION": "DESCRIPTION"
+        "DESCRIPTION": "DESCRIPTION",
+        "Keep label and ID in sync": "Garder le libellé et l'ID synchronisés",
+        "Column ID": "ID de la colonne",
+        "Column label": "Libellé de la colonne"
     },
     "FieldMenus": {
         "Using common settings": "Utilisation des paramètres communs",
@@ -578,12 +604,18 @@
         "Pin filter - {{- columnName}} column (current: unpinned)": "Épingler le filtre - colonne {{- columnName}} (actuellement: désépinglé)",
         "Unpin filter - {{- columnName}} column (current: pinned)": "Désépingler le filtre - colonne {{- columnName}} (actuellement : épinglé)",
         "remove filter - {{- columnName}} column": "supprimer le filtre - colonne {{- columnName}}",
-        "{{- columnName }} column filters": "filtres de la colonne {{- columnName }}"
+        "{{- columnName }} column filters": "filtres de la colonne {{- columnName }}",
+        "Pin": "Épingler",
+        "Remove": "Supprimer",
+        "Unpin": "Désépingler",
+        "Filter": "Filtrer"
     },
     "FilterBar": {
         "SearchColuns": "Rechercher",
         "SearchColumns": "Rechercher dans les colonnes",
-        "Search Columns": "Chercher des colonnes"
+        "Search Columns": "Chercher des colonnes",
+        "Add filter": "Ajouter un filtre",
+        "Filter": "Filtrer"
     },
     "GridOptions": {
         "Grid Options": "Options de la grille",
@@ -592,7 +624,9 @@
         "Zebra stripes": "Couleurs alternées",
         "Show": "Montrer",
         "row IDs": "IDs de ligne",
-        "row numbers": "numéros de ligne"
+        "row numbers": "numéros de ligne",
+        "Show row IDs": "Afficher les ID de lignes",
+        "Show row numbers": "Afficher les numéros de lignes"
     },
     "GridViewMenus": {
         "Add column": "Ajouter une colonne",
@@ -708,7 +742,10 @@
         "To use Grist, please either sign up or sign in.": "Pour utiliser Grist, connectez-vous ou créez-vous un compte.",
         "Learn more in our {{helpCenterLink}}.": "Pour en savoir plus, consultez notre {{helpCenterLink}}.",
         "Only show documents": "Afficher des documents seulement",
-        "Create a document": "Créer un document"
+        "Welcome menu": "Menu d'accueil",
+        "Create a document": "Créer un document",
+        "Context menu": "menu contextuel",
+        "Context menu - Homepage": "menu contextuel - Page d'accueil"
     },
     "HomeLeftPane": {
         "All documents": "Tous les documents",
@@ -727,11 +764,12 @@
         "Tutorial": "Tutoriel",
         "Terms of service": "CGU",
         "Grist Resources": "Ressources Grist",
-        "context menu - {{- workspaceName }}": "menu contextuel - {{- workspaceName }}",
+        "Context menu - {{- workspaceName }}": "menu contextuel - {{- workspaceName }}",
         "Import from Airtable": "Importer depuis Airtable",
         "Airtable": "Airtable",
         "Import from {{importSource}}": "Importer depuis {{importSource}}",
-        "Import from...": "Importer depuis ..."
+        "Import from...": "Importer depuis ...",
+        "Context menu": "menu contextuel"
     },
     "Importer": {
         "Update existing records": "Mettre à jour les enregistrements existants",
@@ -814,17 +852,21 @@
         "No notifications": "Aucune notification",
         "Manage billing": "Gérer la facturation",
         "What's blocking you": "Ce qui vous bloque",
-        "How you could gain access": "Comment vous pourriez obtenir l'accès"
+        "How you could gain access": "Comment vous pourriez obtenir l'accès",
+        "Dismiss": "Ignorer",
+        "Close": "Fermer"
     },
     "OnBoardingPopups": {
         "Finish": "Terminer",
         "Next": "Suivant",
-        "Previous": "Précédent"
+        "Previous": "Précédent",
+        "Close": "Fermer"
     },
     "OpenVideoTour": {
         "YouTube video player": "Lecteur vidéo YouTube",
         "Grist Video Tour": "Visite guidée de Grist en vidéo",
-        "Video Tour": "Visite guidée en vidéo"
+        "Video Tour": "Visite guidée en vidéo",
+        "Close": "Fermer"
     },
     "PageWidgetPicker": {
         "Building {{- label}} widget": "Vue {{- label}} en construction",
@@ -839,7 +881,8 @@
         "Use up and down arrow keys to move through options. Press Enter and Esc to move between steps.": "Utilisez les flèches haut et bas pour naviguer dans les options. Appuyez sur Entrée et Échap pour naviguer entre les étapes.",
         "Create your own": "Créez le vôtre",
         "More": "Plus",
-        "NEW": "NOUVEAU"
+        "NEW": "NOUVEAU",
+        "Grouped by": "Groupé par"
     },
     "Pages": {
         "The following tables will no longer be visible_one": "La donnée source ne sera plus visible",
@@ -871,7 +914,8 @@
     },
     "RefSelect": {
         "Add column": "Ajouter une colonne",
-        "No columns to add": "Aucune colonne à ajouter"
+        "No columns to add": "Aucune colonne à ajouter",
+        "Remove": "Supprimer"
     },
     "RightPanel": {
         "columns_one": "Colonne",
@@ -888,6 +932,7 @@
         "DATA TABLE NAME": "NOM DE LA TABLE",
         "WIDGET TITLE": "TITRE DE LA VUE",
         "Change widget": "Modifier la vue",
+        "Close tool panel": "Fermer le panneau d'outil",
         "Theme": "Thème",
         "Row style": "Aspect de la ligne",
         "CHART TYPE": "TYPE DE GRAPHIQUE",
@@ -926,7 +971,11 @@
         "Submit": "Valider",
         "Thank you! Your response has been recorded.": "Nous vous remercions. Votre réponse a été enregistrée.",
         "Chart options": "Options du graphique",
-        "You may use {{placeholder}} placeholder for the ID of the added record.": "Vous pouvez utiliser {{placeholder}} pour l'ID de l'enregistrement ajouté."
+        "You may use {{placeholder}} placeholder for the ID of the added record.": "Vous pouvez utiliser {{placeholder}} pour l'ID de l'enregistrement ajouté.",
+        "Align center": "Aligner au centre",
+        "Align left": "Aligner à gauche",
+        "Align right": "Aligner à droite",
+        "Close panel": "Fermer le panneau"
     },
     "RowContextMenu": {
         "Insert row": "Insérer une ligne",
@@ -993,7 +1042,9 @@
         "Sort in descending order (current: ascending)": "Trier par ordre décroissant (actuellement : ordre croissant)",
         "Sort options - {{- columnName }} column": "Options de tri - colonne {{- columnName }}",
         "{{- columnName }} column": "colonne {{- columnName }}",
-        "Empty values first": "Valeurs vides en premier"
+        "Empty values first": "Valeurs vides en premier",
+        "Remove": "Supprimer",
+        "Sort options": "Options de tri"
     },
     "SortFilterConfig": {
         "Save": "Enregistrer",
@@ -1023,14 +1074,16 @@
         "Raw data": "Données source",
         "Settings": "Paramètres",
         "API console": "Console de l'API",
-        "context menu - Access Rules": "menu contextuel - Règles d'Accès",
+        "Context menu - Access Rules": "menu contextuel - Règles d'Accès",
         "Delete document tour": "Supprimer la visite de document",
         "Preview the tutorial": "Prévisualiser le tutoriel",
         "Proposed changes": "Suggestions de modifications",
         "Suggest changes": "Suggérer des modifications",
-        "Suggestions": "Suggestions"
+        "Suggestions": "Suggestions",
+        "Context menu": "menu contextuel"
     },
     "TopBar": {
+        "Comments": "Commentaires",
         "Manage team": "Gérer les équipes",
         "Redo": "Rétablir",
         "Undo": "Annuler"
@@ -1110,7 +1163,13 @@
         "SORT": "TRI",
         "FILTER": "FILTRE",
         "Sort and filter": "Trier et filtrer",
-        "Calendar view": "Vue Calendrier"
+        "Calendar view": "Vue Calendrier",
+        "Remove custom options": "Supprimer les options personnalisées",
+        "Context menu - {{title}} widget": "menu contextuel - vue {{title}}",
+        "Context menu": "menu contextuel",
+        "Expand section": "Agrandir la section",
+        "Revert sort & filter settings": "Annuler les paramètres de tri et de filtre",
+        "Save sort & filter settings": "Enregistrer les paramètres de tri et de filtre"
     },
     "VisibleFieldsConfig": {
         "Hidden Fields cannot be reordered": "Les champs masqués ne peuvent pas être réordonnés",
@@ -1127,7 +1186,9 @@
         "Clear visible columns filter": "Réinitialiser le filtre des colonnes visibles",
         "Filter": "Filtrer",
         "Filter hidden columns": "Filtrer les colonnes cachées",
-        "Filter visible columns": "Filtrer les colonnes visibles"
+        "Filter visible columns": "Filtrer les colonnes visibles",
+        "Hide": "Masquer",
+        "Show": "Montrer"
     },
     "WidgetTitle": {
         "Override widget title": "Renommer la vue",
@@ -1136,7 +1197,8 @@
         "WIDGET TITLE": "TITRE DE LA VUE",
         "Save": "Enregistrer",
         "Cancel": "Annuler",
-        "WIDGET DESCRIPTION": "DESCRIPTION DE LA VUE"
+        "WIDGET DESCRIPTION": "DESCRIPTION DE LA VUE",
+        "Edit widget title": "Modifier le titre de la vue"
     },
     "breadcrumbs": {
         "You may make edits, but they will create a new copy and will\nnot affect the original document.": "Vous pouvez faire des modifications, mais une nouvelle copie\n sera créée et ces modifications n’affecteront pas le document original.",
@@ -1147,7 +1209,11 @@
         "fiddle": "bac à sable",
         "You may make edits,\nbut they will not affect the original document.\nYou can propose them as suggestions.": "Vous pouvez apporter des modifications,\nmais elles n'affecteront pas le document original.\nVous pouvez les soumettre à titre de suggestions.",
         "editing": "édition",
-        "suggesting": "suggestion"
+        "suggesting": "suggestion",
+        "Exit recovery mode": "Quitter le mode récupération",
+        "Breadcrumbs": "Fil d'Ariane",
+        "Document name": "Document name",
+        "Page name": "Page name"
     },
     "duplicatePage": {
         "Note that this does not copy data, but creates another view of the same data.": "Notez que cette opération ne duplique pas les données, mais crée une autre page avec les mêmes données.",
@@ -1239,7 +1305,8 @@
         "Are you sure you want to delete these records?": "Êtes-vous sûr de vouloir supprimer ces enregistrements ?",
         "Are you sure you want to delete this record?": "Êtes-vous sûr de vouloir supprimer cet enregistrement ?",
         "TIP": "CONSEIL",
-        "Confirm": "Confirmer"
+        "Confirm": "Confirmer",
+        "Close": "Fermer"
     },
     "pages": {
         "Rename": "Renommer",
@@ -1251,7 +1318,8 @@
         "Expand {{maybeDefault}}": "Ouvrir {{maybeDefault}}",
         "Set default: Collapse": "Définir par défaut : Fermer",
         "Set default: Expand": "Définir par défaut : Ouvrir",
-        "context menu - {{- pageName }}": "menu contextuel - {{- pageName }}"
+        "Context menu - {{- pageName }}": "menu contextuel - {{- pageName }}",
+        "Context menu": "menu contextuel"
     },
     "search": {
         "Search in document": "Rechercher dans le document",
@@ -1271,7 +1339,8 @@
         "Multi line": "Multi-lignes",
         "Lines": "Lignes",
         "Field Format": "Format du champ",
-        "Maximum characters": "Nombre de caractères max"
+        "Maximum characters": "Nombre de caractères max",
+        "Wrap text": "Retour à la ligne"
     },
     "ViewAsDropdown": {
         "View as": "Voir en tant que",
@@ -1389,7 +1458,8 @@
         "IF...": "SI...",
         "Row Style": "Style de ligne",
         "{{tableId}} - Conditional Style": "{{tableId}} - Style conditionnel",
-        "{{tableId}}.{{actualColId}} - Conditional Style": "{{tableId}}.{{actualColId}} - Style conditionnel"
+        "{{tableId}}.{{actualColId}} - Conditional Style": "{{tableId}}.{{actualColId}} - Style conditionnel",
+        "Remove": "Supprimer"
     },
     "CurrencyPicker": {
         "Invalid currency": "Devise invalide"
@@ -1556,7 +1626,9 @@
         "Main content": "Contenu principal",
         "Main navigation and document settings (left panel)": "Navigation principale et paramètres du document (panneau de gauche)",
         "Close navigation panel (left panel)": "Fermer le panneau de navigation (panneau de gauche)",
-        "Open navigation panel (left panel)": "Ouvrir le panneau de navigation (panneau de gauche)"
+        "Open navigation panel (left panel)": "Ouvrir le panneau de navigation (panneau de gauche)",
+        "Close navigation panel": "Fermer le panneau de navigation",
+        "Open navigation panel": "Ouvrir le panneau de navigation"
     },
     "Clipboard": {
         "Got it": "J'ai compris",
@@ -1631,7 +1703,10 @@
         "For higher limits, {{upgradeNudge}}.": "Pour augmenter le plafond, {{upgradeNudge}}.",
         "For more help with formulas, check out our {{functionList}} and {{formulaCheatSheet}}, or visit our {{community}} for more help.": "Pour plus d'informations sur les formules, consultez notre {{functionList}} et notre {{formulaCheatSheet}}, ou visitez notre {{community}}.",
         "When you talk to me, your questions and your document structure (visible in {{codeView}}) are sent to OpenAI. {{learnMore}}.": "Lorsque vous me parlez, vos questions et la structure de votre document (visible dans {{codeView}}) sont envoyées à OpenAI. {{learnMore}}.",
-        "Talk to me like a person. No need to specify tables and column names. For example, you can ask \"Please calculate the total invoice amount.\"": "Parlez-moi comme à une personne. Inutile de préciser les noms de tables et de colonnes. Par exemple, vous pouvez demander : « Veuillez calculer le montant total de la facture. »"
+        "Talk to me like a person. No need to specify tables and column names. For example, you can ask \"Please calculate the total invoice amount.\"": "Parlez-moi comme à une personne. Inutile de préciser les noms de tables et de colonnes. Par exemple, vous pouvez demander : « Veuillez calculer le montant total de la facture. »",
+        "Collapse": "Replier",
+        "Expand": "Déplier",
+        "Options": "Options"
     },
     "SupportGristNudge": {
         "Help Center": "Centre d'aide",
@@ -1677,7 +1752,9 @@
         "No data": "Aucune donnée",
         "No row selected in {{title}}": "Aucune ligne sélectionnée dans {{title}}",
         "Not all data is shown": "Toute la donnée n'est pas visible",
-        "{{title}} widget header": "En-tête de la vue {{title}}"
+        "{{title}} widget header": "En-tête de la vue {{title}}",
+        "Context menu - {{title}} widget": "menu contextuel - vue {{title}}",
+        "Context menu": "menu contextuel"
     },
     "UserManager": {
         "Allow anyone with the link to open.": "Permettre à toute personne possédant le lien de l'ouvrir.",
@@ -1730,7 +1807,10 @@
         "Configure notifications": "Configurer les notifications",
         "Invitation emails are not enabled on this installation.": "Les mails d'invitation ne sont pas activés sur cette installation.",
         "Invitation emails are not sent on Grist Community edition.": "Les mails d'invitation ne sont pas envoyés dans la version communautaire de Grist.",
-        "Owner-like data access": "Droits d'accès aux données identiques à ceux du Propriétaire du document"
+        "Owner-like data access": "Droits d'accès aux données identiques à ceux du Propriétaire du document",
+        "Remove": "Supprimer",
+        "Undo": "Annuler",
+        "Role": "Rôle"
     },
     "SearchModel": {
         "Search all tables": "Rechercher toutes les tables",
@@ -1748,7 +1828,8 @@
     },
     "FloatingPopup": {
         "Maximize": "Maximiser",
-        "Minimize": "Minimiser"
+        "Minimize": "Minimiser",
+        "Close": "Fermer"
     },
     "WelcomeSitePicker": {
         "Welcome back": "Bon retour parmi nous",
@@ -1780,7 +1861,8 @@
         "Grist 101": "Les fondamentaux de Grist",
         "You may also check out our introductory webinar, {{ourWeeklyWebinars}}, designed to help new users                navigate the fundamentals of Grist.": "Vous pouvez également suivre notre webinaire d'introduction, {{ourWeeklyWebinars}}, qui a été spécialement créé afin d'aider les nouveaux utilisateurs à maitriser les fondamentaux de Grist.",
         "Free coaching call": "appel de coaching gratuit",
-        "You may also check out our introductory webinar, {{ourWeeklyWebinars}}, designed to help new users navigate the fundamentals of Grist.": "Vous pouvez aussi jeter un œil à notre webinaire d'introduction, {{ourWeeklyWebinars}}, conçu pour aider les nouveaux utilisateurs à découvrir les fondamentaux de Grist."
+        "You may also check out our introductory webinar, {{ourWeeklyWebinars}}, designed to help new users navigate the fundamentals of Grist.": "Vous pouvez aussi jeter un œil à notre webinaire d'introduction, {{ourWeeklyWebinars}}, conçu pour aider les nouveaux utilisateurs à découvrir les fondamentaux de Grist.",
+        "Close": "Fermer"
     },
     "FormView": {
         "Publish": "Publier",
@@ -1806,7 +1888,9 @@
         "Publishing your form will generate a share link. Anyone with the link can see the empty form and submit a response.": "La publication de votre formulaire générera un lien de partage. Toute personne disposant du lien pourra accéder au formulaire et soumettre une réponse.",
         "Unpublishing the form will disable the share link so that users accessing your form via that link will see an error.": "La dépublication du formulaire désactivera le lien de partage. Les utilisateurs accédant au formulaire via ce lien verront une erreur.",
         "Users are limited to submitting entries (records in your table) and reading pre-set values in designated fields, such as reference and choice columns.": "Les utilisateurs sont limités à la soumission d'entrées (enregistrements dans votre table) et à la lecture de valeurs prédéfinies dans des champs tels que les colonnes de référence et de choix.",
-        "Your form is published. Every change is live and visible to users with access to the form. If you want to make changes in draft, unpublish the form.": "Votre formulaire est publié. Chaque modification est visible par les utilisateurs ayant accès au formulaire. Si vous souhaitez apporter des modifications en \"mode brouillon\", dépubliez le formulaire."
+        "Your form is published. Every change is live and visible to users with access to the form. If you want to make changes in draft, unpublish the form.": "Votre formulaire est publié. Chaque modification est visible par les utilisateurs ayant accès au formulaire. Si vous souhaitez apporter des modifications en \"mode brouillon\", dépubliez le formulaire.",
+        "Close": "Fermer",
+        "Dismiss": "Ignorer"
     },
     "HiddenQuestionConfig": {
         "Hidden fields": "Champs cachés"
@@ -1904,7 +1988,11 @@
         "Hide {{label}}": "Masquer {{label}}",
         "Hide {{label}} (batch mode)": "Masquer {{label}} (mode groupé)",
         "Unmap {{label}}": "Désélectionner {{label}}",
-        "Unmap {{label}} (batch mode)": "Désélectionner {{label}} (mode groupé)"
+        "Unmap {{label}} (batch mode)": "Désélectionner {{label}} (mode groupé)",
+        "Map": "Sélectionner",
+        "Map {{label}}": "Sélectionner {{label}}",
+        "Map {{label}} (batch mode)": "Sélectionner {{label}} (mode groupé)",
+        "Unmap": "Désélectionner"
     },
     "Section": {
         "Insert section above": "Ajouter une section ci-dessus",
@@ -2079,7 +2167,8 @@
         "Team url": "Url de l'espace d'équipe",
         "Work as a Team": "Travailler en équipe",
         "Billing is not supported in grist-core": "La facturation n'est pas prise en charge dans un Grist auto-hébergé",
-        "Team name is required": "Le nom de l'espace d'équipe est requis"
+        "Team name is required": "Le nom de l'espace d'équipe est requis",
+        "Close": "Fermer"
     },
     "Toggle": {
         "Field Format": "Format du champ",
@@ -2121,7 +2210,8 @@
         "Clear selection for: {{-inputLabel}}": "Effacer la sélection pour : {{-inputLabel}}",
         "Options for {{-inputLabel}}": "Options pour {{-inputLabel}}",
         "Search options for {{-inputLabel}}": "Rechercher des options pour {{-inputLabel}}",
-        "Are you sure you want to reset your form?": "Êtes-vous sûr·e de vouloir réinitialiser votre formulaire ?"
+        "Are you sure you want to reset your form?": "Êtes-vous sûr·e de vouloir réinitialiser votre formulaire ?",
+        "Clear selection": "Effacer la sélection"
     },
     "widgetTypesMap": {
         "Table": "Table",
@@ -2149,7 +2239,9 @@
         "End tutorial": "Fin du tutoriel",
         "Do you want to restart the tutorial? All progress will be lost.": "Voulez-vous recommencer le tutoriel ? Tous les progrès seront perdus.",
         "Previous": "Précédent",
-        "Finish": "Finir"
+        "Finish": "Finir",
+        "Close": "Fermer",
+        "{{- slideTitle}} (step {{n}}/{{total}})": "{{- slideTitle}} (étape {{n}}/{{total}})"
     },
     "OnboardingCards": {
         "Complete our basics tutorial": "Complétez notre tutoriel des bases",
@@ -2184,7 +2276,8 @@
         "Sales": "Ventes",
         "Education": "Éducation",
         "HR & Management": "RH et Gestion",
-        "Other": "Autres"
+        "Other": "Autres",
+        "Close": "Fermer"
     },
     "ToggleEnterpriseWidget": {
         "Disable Grist Enterprise": "Désactiver Grist Entreprise",
@@ -2229,7 +2322,8 @@
         "Delete data and this widget.": "Supprimer les données et la vue.",
         "Keep data and delete widget. Table will remain available in {{rawDataLink}}": "Garder les données et supprimer la vue. La table restera disponible dans {{rawDataLink}}",
         "Table {{tableName}} will no longer be visible": "La table {{tableName}} ne sera plus visible",
-        "Raw Data page": "la page de données source"
+        "Raw Data page": "la page de données source",
+        "Close": "Fermer"
     },
     "CustomWidgetGallery": {
         "(Missing info)": "(Information manquante)",
@@ -2305,7 +2399,8 @@
         "Support Grist": "Soutenir Grist",
         "Thank you! Your trust and support is greatly appreciated. Opt out any time from the {{link}} in the user menu.": "Nous vous remercions ! Votre confiance et votre soutien sont très appréciés. Vous pouvez vous désinscrire à tout moment en cliquant sur le {{link}} dans le menu utilisateur.",
         "Opt in to telemetry to help us understand how the product is used, so that we can prioritize future improvements.": "Activez la télémétrie pour nous aider à comprendre comment le produit est utilisé, afin que nous puissions prioriser les améliorations futures.",
-        "We only collect usage statistics, as detailed in our {{helpCenterLink}}, never document contents. Opt out any time from the {{supportGristLink}} in the user menu.": "Nous collectons uniquement des statistiques d'utilisation, comme détaillé dans notre {{helpCenterLink}} - jamais le contenu des documents. Vous pouvez désactivez la fonctionnalité à tout moment via {{supportGristLink}} dans le menu."
+        "We only collect usage statistics, as detailed in our {{helpCenterLink}}, never document contents. Opt out any time from the {{supportGristLink}} in the user menu.": "Nous collectons uniquement des statistiques d'utilisation, comme détaillé dans notre {{helpCenterLink}} - jamais le contenu des documents. Vous pouvez désactivez la fonctionnalité à tout moment via {{supportGristLink}} dans le menu.",
+        "Dismiss": "Ignorer"
     },
     "buildReassignModal": {
         "Cancel": "Annuler",
@@ -2340,7 +2435,8 @@
         "URL": "URL",
         "Cancel": "Abandonner",
         "Edit streaming destination": "Modifier la destination de streaming",
-        "Set up streaming of audit events from Grist to an external security information and event management (SIEM) system like Splunk. {{learnMoreLink}}.": "Configurez la diffusion en continu des événements d'audit de Grist vers un système externe de gestion des informations et des événements de sécurité (SIEM) comme Splunk. {{learnMoreLink}}."
+        "Set up streaming of audit events from Grist to an external security information and event management (SIEM) system like Splunk. {{learnMoreLink}}.": "Configurez la diffusion en continu des événements d'audit de Grist vers un système externe de gestion des informations et des événements de sécurité (SIEM) comme Splunk. {{learnMoreLink}}.",
+        "Destination options": "Options de destination"
     },
     "AuditLogsPage": {
         "Audit logs for {{siteName}}": "Journaux d'audit pour {{siteName}}",
@@ -2376,10 +2472,12 @@
         "Requires edit permissions": "Nécessite des autorisations de modification",
         "Move {{name}} to workspace": "Déplacer {{name}} vers le dossier",
         "Workspace": "Dossier",
-        "context menu - {{- documentName }}": "menu contextuel - {{- documentName }}",
+        "Context menu - {{- documentName }}": "menu contextuel - {{- documentName }}",
         "Documents list": "Liste des documents",
         "Download document...": "Télécharger le document...",
-        "Deleted {{at}}": "Supprimé {{at}}"
+        "Deleted {{at}}": "Supprimé {{at}}",
+        "Context menu": "menu contextuel",
+        "Public": "Public"
     },
     "RenameDocModal": {
         "Icon": "Icône",
@@ -2441,7 +2539,9 @@
         "Apply": "Appliquer",
         "The conversation has become too long and I can no longer respond effectively. Please {{startANewChatButton}} to continue receiving assistance.": "La conversation est devenue trop longue et je ne peux plus répondre efficacement. Veuillez {{startANewChatButton}} pour continuer à recevoir de l'aide.",
         "The session has become too long and I can no longer respond effectively. Please {{startANewSessionButton}} to continue receiving assistance.": "La session est devenue trop longue et je ne peux plus répondre efficacement. Veuillez {{startANewSessionButton}} pour continuer à recevoir de l'aide.",
-        "start a new session": "Commencer une nouvelle session"
+        "start a new session": "Commencer une nouvelle session",
+        "Cancel": "Annuler",
+        "Send message": "Envoyer le message"
     },
     "apiconsole": {
         "Type DELETE here if you wish to proceed.": "Tapez DELETE si vous souhaitez continuer.",
@@ -2980,7 +3080,10 @@
         }
     },
     "DetailView": {
-        "This row is unavailable or does not exist": "Cette ligne est indisponible ou n’existe pas"
+        "This row is unavailable or does not exist": "Cette ligne est indisponible ou n’existe pas",
+        "Add record": "Ajouter un enregistrement",
+        "Next record": "Enregistrement suivant",
+        "Previous record": "Enregistrement précédent"
     },
     "AirtableImportUI": {
         "Back": "Retour",
@@ -3469,7 +3572,11 @@
         "You've asked for this.": "Vous avez demandé cela.",
         "{{count}} people have asked for this._one": "{{count}} personnes ont demandé cela.",
         "{{count}} people have asked for this._other": "{{count}} personnes ont demandé cela.",
-        "{{done}} of {{total}} steps": "{{done}} étapes effectuées sur {{total}}"
+        "{{done}} of {{total}} steps": "{{done}} étapes effectuées sur {{total}}",
+        "Done": "Fait",
+        "Not done": "Pas fait",
+        "Not ready": "Pas prêt",
+        "Ready": "Prêt"
     },
     "SetupSteps": {
         "AI Assistant": "Assistant IA",
@@ -3662,7 +3769,9 @@
         "{{count}} servers_one": "{{count}} serveur",
         "{{count}} servers_other": "{{count}} serveurs",
         "{{percent}}% load": "Charge : {{percent}} %",
-        "not reporting": "ne répond pas"
+        "not reporting": "ne répond pas",
+        "Options for {{workerId}}": "Options pour {{workerId}}",
+        "Options": "Options"
     },
     "GristImportEntryPoints": {
         "Copy data from another document": "Copier les données d'un autre document"
@@ -3719,11 +3828,13 @@
         "Templates": "Modèles"
     },
     "startDocGristImport": {
-        "Copy data from another document": "Copier les données depuis un autre document Grist"
+        "Copy data from another document": "Copier les données depuis un autre document Grist",
+        "Close": "Fermer"
     },
     "startHomeGristImport": {
         "Copy data from another document": "Copier les données d'un autre document Grist",
-        "Data can't be copied to the current workspace.": "Impossible de copier les données dans l'espace d'équipe actuel."
+        "Data can't be copied to the current workspace.": "Impossible de copier les données dans l'espace d'équipe actuel.",
+        "Close": "Fermer"
     },
     "TopProblems": {
         "{{count}} problems need attention_one": "{{count}} problème nécessite votre attention",
@@ -3779,5 +3890,45 @@
         "or": "ou",
         "write it yourself": "Rédigez-le vous-même",
         "{{ask}}, or {{write}}": "{{ask}}, ou {{write}}"
+    },
+    "Banner": {
+        "Expand": "Développer",
+        "Collapse": "Réduire",
+        "Dismiss": "Ignorer"
+    },
+    "PinnedDocs": {
+        "Context menu - {{- documentName }}": "menu contextuel - {{- documentName }}",
+        "Context menu": "menu contextuel"
+    },
+    "ExampleCard": {
+        "Close": "Fermer"
+    },
+    "tooltips": {
+        "Close": "Fermer",
+        "Info": "Infos"
+    },
+    "BillingLogoEditor": {
+        "Close": "Fermer",
+        "Select logo": "Sélectionner un logo"
+    },
+    "RawDataPage": {
+        "Close": "Fermer"
+    },
+    "ACLColumnList": {
+        "Remove column": "Supprimer la colonne"
+    },
+    "popups": {
+        "Close": "Fermer"
+    },
+    "MultiSelector": {
+        "Remove": "Supprimer"
+    },
+    "RecordCardPopup": {
+        "Close": "Fermer"
+    },
+    "buttonSelect": {
+        "Align center": "Aligner au centre",
+        "Align left": "Aligner à gauche",
+        "Align right": "Aligner à droite"
     }
 }

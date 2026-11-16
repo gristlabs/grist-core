@@ -8,8 +8,8 @@ import { modKeyProp } from "app/client/lib/browserInfo";
 import { makeT } from "app/client/lib/localization";
 import { reportError } from "app/client/models/AppModel";
 import { SearchModel } from "app/client/models/SearchModel";
-import { hoverTooltip } from "app/client/ui/tooltips";
 import { cssHoverCircle, cssTopBarBtn } from "app/client/ui/TopBarCss";
+import { iconLabel, inputLabel } from "app/client/ui2018/a11yLabels";
 import { labeledSquareCheckbox } from "app/client/ui2018/checkbox";
 import { mediaSmall, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
@@ -220,10 +220,11 @@ export function searchBar(model: SearchModel, testId: TestId = noTestId, regionF
   }, 100);
 
   const buttonElem = cssHoverCircle(
+    iconLabel(t("Search"), { instantTooltip: true }),
+    dom.attr("aria-expanded", use => use(model.isOpen) ? "true" : "false"),
     dom.on("click", () => toggleMenu(true)),
     cssTopBarBtn("Search",
       testId("icon"),
-      hoverTooltip(t("Search"), { key: "topBarBtnTooltip" }),
     ),
   );
 
@@ -237,10 +238,10 @@ export function searchBar(model: SearchModel, testId: TestId = noTestId, regionF
 
   const inputElem: HTMLInputElement = searchInput(model.value, { onInput: true },
     {
-      "type": "text",
-      "placeholder": t("Search in document"),
-      "aria-label": t("Search in document"),
+      type: "text",
+      placeholder: t("Search in document"),
     },
+    inputLabel(t("Search in document"), { showTooltip: false }),
     dom.on("focus", () => {
       focusedSearchElement = inputElem;
     }),
@@ -329,12 +330,15 @@ export function searchBar(model: SearchModel, testId: TestId = noTestId, regionF
               focusedSearchElement = event.target as HTMLElement;
             }),
             dom.on("click", () => model.findNext()),
-            hoverTooltip(
-              [
-                t("Find Next "),
-                cssShortcut(`(${["Enter", allCommands.findNext.humanKeys].join(", ")})`),
-              ],
-              { key: "searchArrowBtnTooltip" },
+            iconLabel(
+              `${t("Find Next ")} (${["Enter", allCommands.findNext.humanKeys].join(", ")})`,
+              {
+                forceAriaHiddenTooltip: true,
+                tooltipText: [
+                  t("Find Next "),
+                  cssShortcut(`(${["Enter", allCommands.findNext.humanKeys].join(", ")})`),
+                ],
+              },
             ),
           ),
           cssArrowBtn(
@@ -346,19 +350,22 @@ export function searchBar(model: SearchModel, testId: TestId = noTestId, regionF
               focusedSearchElement = event.target as HTMLElement;
             }),
             dom.on("click", () => model.findPrev()),
-            hoverTooltip(
-              [
-                t("Find Previous "),
-                cssShortcut(`(${["Shift + Enter", allCommands.findPrev.humanKeys].join(", ")})`),
-              ],
-              { key: "searchArrowBtnTooltip" },
+            iconLabel(
+              `${t("Find Previous ")} (${["Shift + Enter", allCommands.findPrev.humanKeys].join(", ")})`,
+              {
+                forceAriaHiddenTooltip: true,
+                tooltipText: [
+                  t("Find Previous "),
+                  cssShortcut(`(${["Shift + Enter", allCommands.findPrev.humanKeys].join(", ")})`),
+                ],
+              },
             ),
           ),
         ];
       }),
       cssCloseBtnContainer(
         testId("close"),
-        { "aria-label": t("Close search bar") },
+        iconLabel(t("Close search bar")),
         dom.on("click", () => toggleMenu(false)),
         cssCloseBtn("CrossSmall"),
       ),

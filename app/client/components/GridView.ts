@@ -1401,22 +1401,6 @@ export default class GridView extends BaseView {
     const vVerticalGridlines   = v.optionsObj.prop("verticalGridlines");
     const vZebraStripes        = v.optionsObj.prop("zebraStripes");
 
-    const renameCommands = {
-      nextField: () => {
-        if (editIndex() === v.viewFields().peekLength - 1) {
-          // Turn off editing if we're on the last field.
-          editIndex(-1);
-        } else {
-          editIndex(editIndex() + 1);
-          this.selectColumn(editIndex.peek());
-        }
-      },
-      prevField: () => {
-        editIndex(editIndex() - 1);
-        this.selectColumn(editIndex.peek());
-      },
-    };
-
     return dom(
       "div.gridview_data_pane.flexvbox",
       // offset for frozen columns - how much move them to the left
@@ -1575,7 +1559,6 @@ export default class GridView extends BaseView {
                       buildRenameColumn({
                         field,
                         isEditing: isEditingLabel,
-                        optCommands: renameCommands,
                         canRename,
                       }),
                     ),

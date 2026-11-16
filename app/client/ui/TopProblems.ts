@@ -27,10 +27,11 @@ import { makeT } from "app/client/lib/localization";
 import { localStorageJsonObs, sessionStorageJsonObs } from "app/client/lib/localStorageObs";
 import { cssWell, cssWellTitle } from "app/client/ui/AdminPanelCss";
 import { focusAdminItem } from "app/client/ui/SettingsLayout";
-import { hoverTooltip } from "app/client/ui/tooltips";
+import { clarifyingLabel } from "app/client/ui2018/a11yLabels";
 import { basicButton } from "app/client/ui2018/buttons";
 import { theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { tokens } from "app/common/ThemePrefs";
 import { getAdminConfig } from "app/common/urlUtils";
 
@@ -129,19 +130,23 @@ export class TopProblems extends Disposable {
    * problems, a click shows them again.
    */
   public buildDismissedLink() {
-    const buildTooltip = () => [
-      ...this._hidden.get().map(p => dom("div", p.title)),
-      cssTooltipNote(t("Click to show them again.")),
-    ];
-
-    return dom.maybe(use => use(this._hidden).length, count => [
-      cssDismissed(
-        t("{{count}} dismissed", { count }),
-        hoverTooltip(buildTooltip, { key: "topProblemsDismissed" }),
-        dom.on("click", () => this._dismissed.set({})),
-        testId("dismissed"),
-      ),
-    ]);
+    return dom.maybe(use => use(this._hidden).length, (count) => {
+      const hidden = this._hidden.get();
+      return [
+        cssDismissed(
+          { type: "button" },
+          t("{{count}} dismissed", { count }),
+          clarifyingLabel(t("Click to show them again."), {
+            tooltipText: [
+              ...hidden.map(p => dom("div", p.title)),
+              cssTooltipNote(t("Click to show them again.")),
+            ],
+          }),
+          dom.on("click", () => this._dismissed.set({})),
+          testId("dismissed"),
+        ),
+      ];
+    });
   }
 
   private _dismiss(p: TopProblem) {
@@ -256,7 +261,7 @@ const cssActions = styled("div", `
   flex: none;
 `);
 
-const cssDismiss = styled("div", `
+const cssDismiss = styled(unstyledButton, `
   cursor: pointer;
   color: ${theme.lightText};
   &:hover {
@@ -264,7 +269,7 @@ const cssDismiss = styled("div", `
   }
 `);
 
-const cssDismissed = styled("div", `
+const cssDismissed = styled(unstyledButton, `
   margin-left: auto;
   cursor: pointer;
   color: ${theme.lightText};

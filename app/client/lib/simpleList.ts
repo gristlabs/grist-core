@@ -15,6 +15,7 @@
  */
 import { attachMouseOverOnMove, findAncestorChild } from "app/client/lib/domUtils";
 import { kbFocusHighlighterClass } from "app/client/lib/focusUtils";
+import { regionLabel } from "app/client/ui2018/a11yLabels";
 import { menuCssClass, menuItem } from "app/client/ui2018/menus";
 
 import { Disposable, dom, DomArg, Observable, styled } from "grainjs";
@@ -68,7 +69,7 @@ export class SimpleList<T, U extends IOption<T> = IOption<T>> extends Disposable
         opt.headerDom?.(),
         this._menuContent = cssMenuList(
           { id: this.listboxId, role: "listbox" },
-          dom.attr("aria-label", opt.ariaLabel),
+          regionLabel(opt.ariaLabel),
           dom.forEach(this._items, (i, index) => {
             const item = getOptionFull(i);
             return cssOptionRow(

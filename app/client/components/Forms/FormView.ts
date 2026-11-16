@@ -17,7 +17,8 @@ import { InsertColOptions } from "app/client/models/entities/ViewSectionRec";
 import { reportError } from "app/client/models/errors";
 import { docUrl, urlState } from "app/client/models/gristUrlState";
 import { jsonObservable, SaveableObjObservable } from "app/client/models/modelUtil";
-import { hoverTooltip, showTransientTooltip } from "app/client/ui/tooltips";
+import { showTransientTooltip } from "app/client/ui/tooltips";
+import { clarifyingLabel, iconLabel } from "app/client/ui2018/a11yLabels";
 import { cssButton } from "app/client/ui2018/buttons";
 import { icon } from "app/client/ui2018/icons";
 import { loadingSpinner } from "app/client/ui2018/loaders";
@@ -737,11 +738,11 @@ your form via that link will see an error.",
             style.cssSmallButton(
               dom("div", t("Publish")),
               dom.boolAttr("disabled", isFork || noNewRecords),
-              !isFork && !noNewRecords ? null : hoverTooltip(
+              !isFork && !noNewRecords ? null : clarifyingLabel(
                 isFork ?
                   t("Save your document to publish this form.") :
                   t("This table does not accept new records."),
-                { placement: "top" },
+                { tooltipPlacement: "top" },
               ),
               dom.show(this._isOwner),
               cssButton.cls("-primary"),
@@ -802,6 +803,8 @@ your form via that link will see an error.",
       dom.cls(menuCssClass),
       style.cssShareMenuHeader(
         style.cssShareMenuCloseButton(
+          { type: "button" },
+          iconLabel(t("Close")),
           icon("CrossBig"),
           dom.on("click", () => ctl.close()),
         ),
@@ -916,6 +919,8 @@ with access to the form. If you want to make changes in draft, unpublish the for
           ),
         ),
         style.cssSwitcherMessageDismissButton(
+          { type: "button" },
+          iconLabel(t("Dismiss")),
           icon("CrossSmall"),
           dom.on("click", () => {
             this._showPublishedMessage.set(false);

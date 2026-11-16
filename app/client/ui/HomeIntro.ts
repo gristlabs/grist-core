@@ -6,6 +6,7 @@ import * as css from "app/client/ui/DocMenuCss";
 import { buildLearningResources, cssCards } from "app/client/ui/HomeLearningResources";
 import { buildNewDocumentBlock, cssNewDocBlock } from "app/client/ui/HomeNewDocBlock";
 import { buildSectionHead, cssSectionBody, reveal, revealed } from "app/client/ui/HomeSection";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { isNarrowScreenObs, testId, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { menu, menuItemCheckbox } from "app/client/ui2018/menus";
@@ -127,6 +128,7 @@ function buildPreferencesMenu(homeModel: HomeModel) {
   const { onlyShowDocuments } = homeModel;
 
   return cssDotsMenu(
+    iconLabel(t("Context menu - Homepage"), { tooltipText: t("Context menu") }),
     cssDots(icon("Dots")),
     menu(
       () => [

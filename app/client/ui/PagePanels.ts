@@ -6,12 +6,13 @@ import { SessionObs } from "app/client/lib/sessionObs";
 import { urlState } from "app/client/models/gristUrlState";
 import { App } from "app/client/ui/App";
 import { resizeFlexVHandle } from "app/client/ui/resizeHandle";
-import { hoverTooltip } from "app/client/ui/tooltips";
 import { prepareForTransition, transition, TransitionWatcher } from "app/client/ui/transitions";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { cssHideForNarrowScreen, isScreenResizing, mediaNotSmall, mediaSmall, theme } from "app/client/ui2018/cssVars";
 import { isNarrowScreenObs } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { unstyledButton } from "app/client/ui2018/unstyled";
+import { IGristUrlState } from "app/common/gristUrls";
 import { useBindable } from "app/common/gutil";
 
 import {
@@ -29,6 +30,7 @@ import {
   TestId,
 } from "grainjs";
 import debounce from "lodash/debounce";
+import isEqual from "lodash/isEqual";
 import noop from "lodash/noop";
 import once from "lodash/once";
 
@@ -137,8 +139,9 @@ export function pagePanels(page: PageContents) {
   //   - close the left panel since if it were open, it was the likely cause of the navigation
   //     (e.g. switch to another page or workspace).
   //   - reset the focus switcher to behave like a normal browser navigation (lose focus).
-  const sub2 = subscribe(isNarrowScreenObs(), urlState().state, (use, narrow, state) => {
-    if (narrow) {
+  const sub2 = urlState().state.addListener((state, prev) => {
+    if (!isActualPageChange(prev, state)) { return; }
+    if (isNarrowScreenObs().get()) {
       left?.panelOpen.set(false);
     }
     regionFocusSwitcher?.reset();
@@ -407,9 +410,16 @@ export function pagePanels(page: PageContents) {
           regionFocusSwitcher?.panelAttrs("top", t("Document header")),
           (!left || left.hideOpener ? null :
             unstyledButton(
-              { "aria-label": left.panelOpen.get() ?
-                t("Close navigation panel (left panel)") :
-                t("Open navigation panel (left panel)") },
+              iconLabel(
+                use => use(left.panelOpen) ?
+                  t("Close navigation panel (left panel)") :
+                  t("Open navigation panel (left panel)"),
+                {
+                  tooltipText: use => use(left.panelOpen) ?
+                    t("Close navigation panel") :
+                    t("Open navigation panel"),
+                },
+              ),
               dom.on("click", () => toggleObs(left.panelOpen)),
               cssPanelOpener(
                 "PanelRight",
@@ -424,17 +434,15 @@ export function pagePanels(page: PageContents) {
 
           (!right || right.hideOpener ? null :
             unstyledButton(
-              { "aria-label": right.panelOpen.get() ? t("Close Creator Panel") : t("Open creator panel") },
+              iconLabel(
+                use => use(right.panelOpen) ? t("Close Creator Panel") : t("Open creator panel"),
+              ),
               dom.on("click", () => toggleObs(right.panelOpen)),
               cssPanelOpener(
                 "PanelLeft",
                 cssPanelOpener.cls("-open", right.panelOpen),
                 testId("right-opener"),
                 dom.cls("tour-creator-panel"),
-                hoverTooltip(
-                  () => (right.panelOpen.get() ? t("Close Creator Panel") : t("Open creator panel")),
-                  { key: "topBarBtnTooltip" },
-                ),
                 cssHideForNarrowScreen.cls(""),
               ),
             )
@@ -582,6 +590,13 @@ export function pagePanels(page: PageContents) {
 
 function toggleObs(boolObs: Observable<boolean>) {
   boolObs.set(!boolObs.get());
+}
+
+function isActualPageChange(prev: IGristUrlState, next: IGristUrlState) {
+  return !isEqual(
+    { ...prev, homePageTab: undefined },
+    { ...next, homePageTab: undefined },
+  );
 }
 
 const bottomFooterHeightPx = 48;

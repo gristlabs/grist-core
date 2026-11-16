@@ -28,6 +28,7 @@ import * as Mousetrap from "app/client/lib/Mousetrap";
 import { reportError } from "app/client/models/errors";
 import { urlState } from "app/client/models/gristUrlState";
 import { cssBigIcon, cssCloseButton } from "app/client/ui/ExampleCard";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { bigBasicButton, bigPrimaryButton } from "app/client/ui2018/buttons";
 import { theme, vars } from "app/client/ui2018/cssVars";
 import { delay } from "app/common/delay";
@@ -284,7 +285,10 @@ class OnBoardingPopupsCtl extends Disposable {
       { tabindex: "-1" },
       this._arrowEl,
       ContentWrapper(
-        cssCloseButton(cssBigIcon("CrossBig"),
+        cssCloseButton(
+          { type: "button" },
+          iconLabel(t("Close")),
+          cssBigIcon("CrossBig"),
           dom.on("click", () => this._finish(ctlIndex)),
           testId("close"),
         ),

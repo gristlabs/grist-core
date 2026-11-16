@@ -14,6 +14,7 @@ import { KoSaveableObservable, ObjObservable, setSaveValue } from "app/client/mo
 import { IPageWidget, toPageWidget } from "app/client/ui/PageWidgetPicker";
 import { cssGroupLabel, cssRow, cssSeparator } from "app/client/ui/RightPanelStyles";
 import { cssFieldEntry, cssFieldLabel, IField, VisibleFieldsConfig } from "app/client/ui/VisibleFieldsConfig";
+import { iconLabel, regionLabelledBy } from "app/client/ui2018/a11yLabels";
 import { squareCheckbox } from "app/client/ui2018/checkbox";
 import { theme, vars } from "app/client/ui2018/cssVars";
 import { cssDragger } from "app/client/ui2018/draggableList";
@@ -676,7 +677,7 @@ export class ChartConfig extends GrainJSDisposable {
       cssSeparator(),
 
       dom.maybe(this._groupData, () =>
-        dom("div", { "role": "group", "aria-labelledby": "chart-split-series-label" },
+        dom("div", { role: "group" }, regionLabelledBy("chart-split-series-label"),
           cssGroupLabel(t("Split Series"), { id: "chart-split-series-label" }),
           cssRow(
             select(this._groupDataColId, this._groupDataOptions),
@@ -687,7 +688,7 @@ export class ChartConfig extends GrainJSDisposable {
       ),
 
       // TODO: user should select x axis before widget reach page
-      dom("div", { "role": "group", "aria-labelledby": "chart-first-field-label" },
+      dom("div", { role: "group" }, regionLabelledBy("chart-first-field-label"),
         cssGroupLabel(dom.text(this._firstFieldLabel), testId("first-field-label"), { id: "chart-first-field-label" }),
         cssRow(
           select(
@@ -699,7 +700,7 @@ export class ChartConfig extends GrainJSDisposable {
         cssCheckboxRowObs(t("Aggregate values"), this._isValueAggregated),
       ),
 
-      dom("div", { "role": "group", "aria-labelledby": "chart-series-label" },
+      dom("div", { role: "group" }, regionLabelledBy("chart-series-label"),
         cssGroupLabel(t("SERIES"), { id: "chart-series-label" }),
         this._buildYAxis(),
         cssRow(
@@ -849,7 +850,9 @@ export class ChartConfig extends GrainJSDisposable {
     return cssFieldEntry(
       cssFieldLabel(dom.text(col.label)),
       cssRemoveIcon(
-        "Remove",
+        { type: "button" },
+        iconLabel(t("Remove")),
+        icon("Remove"),
         dom.on("click", () => this._configFieldsHelper.removeField(col)),
         testId("ref-select-remove"),
       ),
@@ -1331,11 +1334,12 @@ const cssAddYAxis = styled(unstyledButton, `
   }
 `);
 
-const cssRemoveIcon = styled(icon, `
+const cssRemoveIcon = styled(unstyledButton, `
   display: none;
   cursor: pointer;
   flex: none;
   margin-left: 8px;
+  line-height: 0;
   .${cssFieldEntry.className}:hover & {
     display: block;
   }

@@ -4,9 +4,12 @@
  */
 import { ariaDisabled } from "app/client/lib/domUtils";
 import { makeT } from "app/client/lib/localization";
+import { clarifyingLabel } from "app/client/ui2018/a11yLabels";
 import { colors, testId, theme } from "app/client/ui2018/cssVars";
 import { cssIconButton, icon } from "app/client/ui2018/icons";
 import { menu, menuIcon, menuItem } from "app/client/ui2018/menus";
+import { unstyledButton } from "app/client/ui2018/unstyled";
+import { visuallyHidden } from "app/client/ui2018/visuallyHidden";
 import { PartialPermissionSet, PartialPermissionValue } from "app/common/ACLPermissions";
 import { ALL_PERMISSION_PROPS, emptyPermissionSet, PermissionKey } from "app/common/ACLPermissions";
 import { capitalize } from "app/common/gutil";
@@ -43,9 +46,13 @@ export function permissionsWidget(
     dom.forEach(availableBits, (bit) => {
       return cssBit(
         bit.slice(0, 1).toUpperCase(),              // Show the first letter of the property (e.g. "R" for "read")
+        clarifyingLabel(
+          use => capitalize(`${use(pset)[bit]} ${bit}`.trim()),
+          { instantTooltip: true },
+        ),
         cssBit.cls(use => "-" + use(pset)[bit]),  // -allow, -deny class suffixes.
-        dom.attr("title", use => capitalize(`${use(pset)[bit]} ${bit}`.trim())),    // Explanation on hover
         dom.cls("disabled", options.disabled),
+        ariaDisabled(options.disabled),
         // Cycle the bit's value on click, unless disabled.
         (options.disabled ? null :
           dom.on("click", () => setPermissions({ ...pset.get(), [bit]: next(pset.get()[bit]) }))
@@ -107,7 +114,7 @@ function makePermissionSet(bits: PermissionKey[], makeValue: (bit: PermissionKey
 
 // Helper for a tick (checkmark) icon, replacing it with an equivalent space when not shown.
 function tick(show: boolean) {
-  return show ? menuIcon("Tick", { "aria-label": t("Checked") }) : cssMenuIconSpace();
+  return show ? menuIcon("Tick", visuallyHidden(t("Checked"))) : cssMenuIconSpace();
 }
 
 // Human-readable summary of the permission set. E.g. "Allow Read. Deny Update, Create.".
@@ -147,7 +154,7 @@ const cssPermissions = styled("div", `
   gap: 4px;
 `);
 
-const cssBit = styled("div", `
+const cssBit = styled(unstyledButton, `
   flex: none;
   height: 24px;
   width: 24px;

@@ -13,6 +13,7 @@ import { ColumnRec, TableRec, ViewSectionRec } from "app/client/models/DocModel"
 import { linkId, NoLink } from "app/client/ui/selectBy";
 import { overflowTooltip, withInfoTooltip } from "app/client/ui/tooltips";
 import { getWidgetTypes } from "app/client/ui/widgetTypesMap";
+import { iconLabel, inputLabelledBy, regionLabelledBy } from "app/client/ui2018/a11yLabels";
 import { bigPrimaryButton } from "app/client/ui2018/buttons";
 import { theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
@@ -446,9 +447,9 @@ export class PageWidgetSelect extends Disposable {
           {
             "data-kb-zone": "widgets",
             "role": "group",
-            "aria-labelledby": "picker-widgets-header",
             "aria-describedby": "picker-kb-help",
           },
+          regionLabelledBy("picker-widgets-header"),
           header(t("Select widget"), { id: "picker-widgets-header" }),
           mainSectionTypes.map(value => this._buildTypeEntry(value)),
           cssMoreDivider(t("More")),
@@ -459,9 +460,9 @@ export class PageWidgetSelect extends Disposable {
           {
             "data-kb-zone": "data",
             "role": "group",
-            "aria-labelledby": "picker-data-header",
             "aria-describedby": "picker-kb-help",
           },
+          regionLabelledBy("picker-data-header"),
           header(t("Select data"), { id: "picker-data-header" }),
           cssEntry(
             cssIcon("TypeTable"), t("New Table"),
@@ -508,10 +509,11 @@ export class PageWidgetSelect extends Disposable {
                 cssPivot(
                   dom.attr("data-kb-zone", "pivot"),
                   dom.data("pivot-tid", String(table.id())),
-                  dom.attr("aria-label", use =>
+                  iconLabel(use =>
                     t("{{table}} grouped by… (press to select fields)", {
                       table: use(table.tableNameDef),
                     }),
+                  { tooltipText: t("Grouped by") },
                   ),
                   cssBigIcon("Pivot"),
                   cssEntry.cls("-selected", use => use(this._value.summarize) &&
@@ -534,9 +536,9 @@ export class PageWidgetSelect extends Disposable {
           {
             "data-kb-zone": "summarize",
             "role": "group",
-            "aria-labelledby": "picker-summarize-header",
             "aria-describedby": "picker-kb-help",
           },
+          regionLabelledBy("picker-summarize-header"),
           header(
             [t("Group by"), cssHeaderKeyboardInstructions(t("Press Space to add fields"))],
             { id: "picker-summarize-header" },
@@ -574,7 +576,7 @@ export class PageWidgetSelect extends Disposable {
                 cssSmallLabel(t("SELECT BY"), { id: "picker-selectby-label" }),
                 dom.update(cssSelect(this._value.link, this._selectByOptions!),
                   testId("selectby"),
-                  { "aria-labelledby": "picker-selectby-label" },
+                  inputLabelledBy("picker-selectby-label"),
                 ),
               ),
               "selectBy",

@@ -14,7 +14,7 @@ const t = makeT("VersionFooter");
 
 /**
  * Builds a footer showing the Grist logo and version, with additional
- * information shown on hover.
+ * information shown on hover or keyboard focus.
  *
  * In the Community edition, the footer is rendered as a banner containing
  * the Grist logo, edition name, and a short note about lack of official support.
@@ -30,6 +30,7 @@ export function createVersionFooter(panelOpen: Observable<boolean>): DomContents
   const shortVersion = version.version.split("-")[0];
 
   return cssVersionFooter(
+    { tabindex: "0" },
     cssVersionFooter.cls("-collapsed", use => !use(panelOpen)),
     cssVersionFooter.cls("-community", isCommunity),
     cssLogo("GristLogo"),
@@ -48,6 +49,7 @@ export function createVersionFooter(panelOpen: Observable<boolean>): DomContents
       closeDelay: 220,
       placement: "top-start",
       cssClass: cssVersionPopup.className,
+      openOnFocus: true,
     }),
     testId("version-footer"),
   );
@@ -119,6 +121,7 @@ const cssVersionFooter = styled("div", `
   padding: 8px 16px 8px 24px;
   border-top: 1px solid ${components.pagePanelsBorder};
   cursor: default;
+  outline-offset: -3px;
 
   &-community {
     background-color: ${tokens.bgWarningSubtle};

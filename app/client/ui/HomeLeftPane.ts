@@ -31,6 +31,7 @@ import { newDocMethods } from "app/client/ui/NewDocMethods";
 import { createVideoTourToolsButton } from "app/client/ui/OpenVideoTour";
 import { transientInput } from "app/client/ui/transientInput";
 import { createVersionFooter } from "app/client/ui/VersionFooter";
+import { iconLabel, regionLabelledBy } from "app/client/ui2018/a11yLabels";
 import { testId, theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import {
@@ -89,7 +90,7 @@ export function createHomeLeftPane(leftPanelOpen: Observable<boolean>, home: Hom
         ),
       ),
       dom("nav",
-        { "aria-labelledby": "grist-workspaces-heading" },
+        regionLabelledBy(use => use(home.singleWorkspace) ? undefined : "grist-workspaces-heading"),
         kbJumperAnchor,
         fixOutlineOverflow,
         dom.forEach(home.workspaces, (ws) => {
@@ -120,7 +121,10 @@ export function createHomeLeftPane(leftPanelOpen: Observable<boolean>, home: Hom
 
                 // Clicks on the menu trigger shouldn't follow the link that it's contained in.
                 dom.on("click", (ev) => { ev.stopPropagation(); ev.preventDefault(); }),
-                { "aria-label": t("context menu - {{- workspaceName }}", { workspaceName: `"${ws.name}"` }) },
+                iconLabel(
+                  t("Context menu - {{- workspaceName }}", { workspaceName: `"${ws.name}"` }),
+                  { tooltipText: t("Context menu"), tooltipPlacement: "right" },
+                ),
                 testId("dm-workspace-options"),
               ),
               testId("dm-workspace"),
@@ -149,7 +153,7 @@ export function createHomeLeftPane(leftPanelOpen: Observable<boolean>, home: Hom
         ),
       )),
       cssHomeTools(
-        { "aria-labelledby": "grist-resources-heading" },
+        regionLabelledBy("grist-resources-heading"),
         kbJumperAnchor,
         fixOutlineOverflow,
         cssSectionHeader(

@@ -9,12 +9,12 @@ renderer.image = ({ href, title }) => {
     const extraClass = `doc-tutorial-popup-thumbnail-${hash}`;
     classes += ` ${extraClass}`;
   }
-  return `<div class="${classes}">
-  <img src="${href}" title="${title ?? ""}" />
+  return `<button type="button" class="${classes}">
+  <img src="${href}" alt="${title ?? ""}" title="${title ?? ""}" />
   <div class="doc-tutorial-popup-thumbnail-icon-wrapper">
     <div class="doc-tutorial-popup-thumbnail-icon"></div>
   </div>
-</div>`;
+</button>`;
 };
 
 renderer.link = ({ href, text }) => {

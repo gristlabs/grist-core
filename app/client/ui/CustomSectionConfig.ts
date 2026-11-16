@@ -20,6 +20,7 @@ import { cssGroupLabel, cssHelp, cssLabel, cssRow, cssSeparator } from "app/clie
 import { hoverTooltip } from "app/client/ui/tooltips";
 import { userTrustsCustomWidget } from "app/client/ui/userTrustsCustomWidget";
 import { cssDragRow, cssFieldEntry, cssFieldLabel } from "app/client/ui/VisibleFieldsConfig";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { basicButton, primaryButton, textButton } from "app/client/ui2018/buttons";
 import { theme, vars } from "app/client/ui2018/cssVars";
 import { cssDragger } from "app/client/ui2018/draggableList";
@@ -268,7 +269,9 @@ class ColumnListPicker extends Disposable {
         testId("ref-select-label"),
       ),
       cssRemoveIcon(
-        "Remove",
+        { type: "button" },
+        iconLabel(t("Remove")),
+        icon("Remove"),
         dom.on("click", () => this._remove(field)),
         testId("ref-select-remove"),
       ),
@@ -738,11 +741,12 @@ const cssAddIcon = styled(icon, `
   margin-right: 4px;
 `);
 
-const cssRemoveIcon = styled(icon, `
+const cssRemoveIcon = styled(unstyledButton, `
   display: none;
   cursor: pointer;
   flex: none;
   margin-left: 8px;
+  line-height: 0;
   .${cssFieldEntry.className}:hover & {
     display: block;
   }

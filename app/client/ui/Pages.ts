@@ -11,6 +11,7 @@ import MetaTableModel from "app/client/models/MetaTableModel";
 import { find as findInTree, fromTableData, TreeItemRecord, TreeRecord,
   TreeTableData } from "app/client/models/TreeModel";
 import { TreeViewComponent } from "app/client/ui/TreeViewComponent";
+import { regionLabel } from "app/client/ui2018/a11yLabels";
 import { cssRadioCheckboxOptions, radioCheckboxOption } from "app/client/ui2018/checkbox";
 import { theme } from "app/client/ui2018/cssVars";
 import { cssLink } from "app/client/ui2018/links";
@@ -60,7 +61,7 @@ export function buildPagesDom(owner: Disposable, activeDoc: GristDoc, isOpen: Ob
 
   // dom
   return dom("nav",
-    { "aria-label": t("Document pages") },
+    regionLabel(t("Document pages")),
     kbJumperAnchor,
     fixOutlineOverflow,
     dom.create(TreeViewComponent, model, { isOpen, selected, isReadonly: activeDoc.isReadonly }),

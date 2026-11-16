@@ -17,12 +17,14 @@ import { buildCodeHighlighter } from "app/client/ui/CodeHighlight";
 import { autoGrow } from "app/client/ui/forms";
 import { sanitizeHTML } from "app/client/ui/sanitizeHTML";
 import { createUserImage } from "app/client/ui/UserImage";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { bigPrimaryButtonLink, primaryButton, textButton } from "app/client/ui2018/buttons";
 import { colors, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { cssLink, gristIconLink } from "app/client/ui2018/links";
 import { loadingDots } from "app/client/ui2018/loaders";
 import { gristThemeObs } from "app/client/ui2018/theme";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { ApiError } from "app/common/ApiError";
 import { AssistanceResponse } from "app/common/Assistance";
 import { AsyncCreate } from "app/common/AsyncCreate";
@@ -261,6 +263,8 @@ export class Assistant extends Disposable {
         this._input,
         cssInputButtonsRow(
           cssSendButton(
+            { type: "button" },
+            iconLabel(t("Send message")),
             icon("FieldAny"),
             dom.on("click", this._ask.bind(this)),
             dom.show(use => !use(this._conversation.thinking)),
@@ -271,6 +275,8 @@ export class Assistant extends Disposable {
             testId("send"),
           ),
           cssCancelButton(
+            { type: "button" },
+            iconLabel(t("Cancel")),
             cssCancelIcon("Stop"),
             dom.on("click", this._cancel.bind(this)),
             dom.show(this._conversation.thinking),
@@ -819,7 +825,7 @@ const cssTypography = styled("div", `
   color: ${theme.inputFg};
 `);
 
-const cssButton = styled("div", `
+const cssButton = styled(unstyledButton, `
   border-radius: 4px;
   display: flex;
   align-self: flex-end;

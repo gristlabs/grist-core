@@ -3,6 +3,7 @@ import { fixOutlineOverflow } from "app/client/components/KeyboardFocusHighlight
 import { kbJumperAnchor } from "app/client/components/RegionFocusSwitcher";
 import { makeT } from "app/client/lib/localization";
 import { ColumnRec, ViewSectionRec } from "app/client/models/DocModel";
+import { iconLabel, inputLabel, regionLabelledBy } from "app/client/ui2018/a11yLabels";
 import { basicButton, cssButton, primaryButton } from "app/client/ui2018/buttons";
 import { squareCheckbox } from "app/client/ui2018/checkbox";
 import { theme, vars } from "app/client/ui2018/cssVars";
@@ -70,7 +71,7 @@ export class MappedFieldsConfig extends Disposable {
     };
 
     return [
-      dom("div", { "role": "group", "aria-labelledby": "mapped-fields-label" },
+      dom("div", { role: "group" }, regionLabelledBy("mapped-fields-label"),
         kbJumperAnchor,
         fixOutlineOverflow,
         cssHeader(
@@ -108,7 +109,7 @@ export class MappedFieldsConfig extends Disposable {
           ),
         ),
       ),
-      dom("div", { "role": "group", "aria-labelledby": "unmapped-fields-label" },
+      dom("div", { role: "group" }, regionLabelledBy("unmapped-fields-label"),
         kbJumperAnchor,
         fixOutlineOverflow,
         cssHeader(
@@ -172,11 +173,14 @@ export class MappedFieldsConfig extends Disposable {
           dom.on("click", () => {
             allCommands.showColumns.run([column.colId.peek()]);
           }),
-          dom.attr("aria-label", use => t("Unmap {{label}}", { label: use(column.label) })),
+          iconLabel(
+            use => t("Map {{label}}", { label: use(column.label) }),
+            { tooltipText: t("Map"), tooltipPlacement: "left" },
+          ),
         ),
         cssSquareCheckbox(
           props.selected,
-          dom.attr("aria-label", use => t("Unmap {{label}} (batch mode)", { label: use(column.label) })),
+          inputLabel(use => t("Map {{label}} (batch mode)", { label: use(column.label) }), { showTooltip: false }),
         ),
       ),
     );
@@ -194,14 +198,17 @@ export class MappedFieldsConfig extends Disposable {
         cssHideIconButton(
           icon("EyeHide"),
           testId("hide"),
-          dom.attr("aria-label", use => t("Hide {{label}}", { label: use(column.label) })),
+          iconLabel(
+            use => t("Unmap {{label}}", { label: use(column.label) }),
+            { tooltipText: t("Unmap"), tooltipPlacement: "left" },
+          ),
           dom.on("click", () => {
             allCommands.hideFields.run([column.colId.peek()]);
           }),
         ),
         cssSquareCheckbox(
           props.selected,
-          dom.attr("aria-label", use => t("Hide {{label}} (batch mode)", { label: use(column.label) })),
+          inputLabel(use => t("Unmap {{label}} (batch mode)", { label: use(column.label) })),
         ),
       ),
     );
@@ -262,6 +269,8 @@ const cssHideIconButton = styled(unstyledButton, `
   line-height: 1;
   flex: none;
   margin-right: 8px;
+  cursor: pointer;
+  border-radius: 2px;
   &:not(:focus, :focus-within, .${cssFieldEntry.className}:hover &) {
     ${visuallyHiddenStyles}
   }

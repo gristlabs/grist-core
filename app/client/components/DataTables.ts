@@ -10,13 +10,16 @@ import { duplicateTable, DuplicateTableResponse } from "app/client/ui/DuplicateT
 import { isGristImportAvailable } from "app/client/ui/FeatureStatus";
 import { cssAllowed, cssAllowedIcon, cssSyncCell, cssSyncLabel, cssSyncText } from "app/client/ui/TableSyncCss";
 import { buildSyncTablesButton, buildSyncTargetBadge, buildSyncTargetMenuItems } from "app/client/ui/TableSyncDest";
-import { hoverTooltip, showTransientTooltip } from "app/client/ui/tooltips";
+import { showTransientTooltip } from "app/client/ui/tooltips";
 import { buildLockedTableIcon, buildTableName } from "app/client/ui/WidgetTitle";
+import { clarifyingLabel, iconLabel } from "app/client/ui2018/a11yLabels";
 import * as css from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { loadingDots } from "app/client/ui2018/loaders";
 import { menu, menuDivider, menuIcon, menuItem, menuItemAsync, menuText } from "app/client/ui2018/menus";
 import { confirmModal } from "app/client/ui2018/modals";
+import { unstyledButton, unstyledUl } from "app/client/ui2018/unstyled";
+import { visuallyHiddenStyles } from "app/client/ui2018/visuallyHidden";
 
 import { Computed, Disposable, dom, fromKo, observable, Observable, styled } from "grainjs";
 import * as weasel from "popweasel";
@@ -24,8 +27,6 @@ import * as weasel from "popweasel";
 const testId = makeTestId("test-raw-data-");
 
 const t = makeT("DataTables");
-
-const DATA_TABLES_TOOLTIP_KEY = "dataTablesTooltip";
 
 export class DataTables extends Disposable {
   private _tables: Observable<TableRec[]>;
@@ -86,7 +87,7 @@ export class DataTables extends Disposable {
                       testId("table-id"),
                       dom.text(tableRec.tableId),
                     ),
-                    { title: t("Click to copy") },
+                    clarifyingLabel(t("Click to copy"), { instantTooltip: true }),
                     dom.on("click", async (e, d) => {
                       e.stopImmediatePropagation();
                       e.preventDefault();
@@ -103,6 +104,7 @@ export class DataTables extends Disposable {
               this._tableRows(tableRec),
               cssTableButtons(
                 cssRecordCardButton(
+                  { type: "button" },
                   icon("TypeCard"),
                   dom.on("click", (ev) => {
                     ev.stopPropagation();
@@ -111,11 +113,13 @@ export class DataTables extends Disposable {
                       this._editRecordCard(tableRec);
                     }
                   }),
-                  hoverTooltip(
-                    dom.domComputed(use => use(use(tableRec.recordCardViewSection).disabled) ?
+                  iconLabel(
+                    use => use(use(tableRec.recordCardViewSection).disabled) ?
                       t("Record Card Disabled") :
-                      t("Edit record card")),
-                    { key: DATA_TABLES_TOOLTIP_KEY, closeOnClick: false },
+                      t("Edit record card - {{- tableName }}", { tableName: use(tableRec.tableNameDef) }),
+                    { tooltipText: use => use(use(tableRec.recordCardViewSection).disabled) ?
+                      t("Record Card Disabled") :
+                      t("Edit record card") },
                   ),
                   dom.hide(this._gristDoc.isReadonly),
                   // Make the button invisible to maintain consistent alignment with non-summary tables.
@@ -127,8 +131,15 @@ export class DataTables extends Disposable {
                   testId("table-menu"),
                   testId(use => `table-menu-${use(tableRec.tableId)}`),
                   icon("Dots"),
+                  iconLabel((use) => {
+                    const name = [
+                      use(tableRec.tableNameDef), use(tableRec.summarySourceTable) !== 0 ? use(tableRec.groupDesc) : "",
+                    ].filter(p => Boolean(p?.trim())).join(" ");
+                    return t("Context menu - {{- tableName }}", { tableName: `"${name}"` });
+                  }, { tooltipText: t("Context menu") }),
                   menu(() => this._menuItems(tableRec, isEditingName), { placement: "bottom-start" }),
                   dom.on("click", (ev) => { ev.stopPropagation(); ev.preventDefault(); }),
+                  { type: "button" },
                 ),
               ),
               dom.on("click", () => {
@@ -175,6 +186,8 @@ export class DataTables extends Disposable {
               isEditing.set(true);
             }),
             cssRenameTableButton.cls("-active", isEditing),
+            { type: "button" },
+            iconLabel(t("Rename table")),
           ),
         );
       }
@@ -409,13 +422,13 @@ const cssHeader = styled(docListHeader, `
   margin-bottom: 0px;
 `);
 
-const cssList = styled("div", `
+const cssList = styled(unstyledUl, `
   display: flex;
   flex-direction: column;
   gap: 12px;
 `);
 
-const cssTable = styled("div", `
+const cssTable = styled("li", `
   display: grid;
   grid-template-columns: 16px minmax(32px, auto) minmax(0, 100px) minmax(0, 56px);
   grid-template-rows: 1fr;
@@ -497,7 +510,7 @@ const cssTableRowsWrapper = styled("div", `
   line-height: 18px;
 `);
 
-const cssHoverWrapper = styled("div", `
+const cssHoverWrapper = styled(unstyledButton, `
   display: flex;
   overflow: hidden;
   cursor: default;
@@ -548,7 +561,7 @@ const cssTableName = styled("span", `
   color: ${css.theme.text};
 `);
 
-const cssRecordCardButton = styled("div", `
+const cssRecordCardButton = styled(unstyledButton, `
   display: flex;
   align-items: center;
   justify-content: center;
@@ -584,20 +597,17 @@ const cssDotsButton = styled(docMenuTrigger, `
   }
 `);
 
-const cssRenameTableButton = styled("div", `
+const cssRenameTableButton = styled(unstyledButton, `
   flex-shrink: 0;
   width: 16px;
-  visibility: hidden;
   cursor: default;
   --icon-color: ${css.theme.lightText};
   &:hover  {
     --icon-color: ${css.theme.controlFg};
   }
-  &-active  {
-    visibility: hidden;
-  }
-  .${cssTableTitle.className}:hover & {
-    visibility: visible;
+  &-active,
+  &:not(:focus, :focus-within, .${cssTableTitle.className}:hover &) {
+    ${visuallyHiddenStyles}
   }
 `);
 

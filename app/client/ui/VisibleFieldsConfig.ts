@@ -11,6 +11,7 @@ import { makeT } from "app/client/lib/localization";
 import * as tableUtil from "app/client/lib/tableUtil";
 import { ColumnRec, ViewFieldRec, ViewSectionRec } from "app/client/models/DocModel";
 import { getFieldType } from "app/client/ui/RightPanelUtils";
+import { iconLabel, inputLabel, regionLabelledBy } from "app/client/ui2018/a11yLabels";
 import { basicButton, primaryButton, textButton } from "app/client/ui2018/buttons";
 import * as checkbox from "app/client/ui2018/checkbox";
 import { theme, vars } from "app/client/ui2018/cssVars";
@@ -270,7 +271,7 @@ export class VisibleFieldsConfig extends Disposable {
     }));
 
     return [
-      dom("div", { "role": "group", "aria-labelledby": "visible-fields-label" },
+      dom("div", { role: "group" }, regionLabelledBy("visible-fields-label"),
         kbJumperAnchor,
         kbFallbackGroup(true),
         fixOutlineOverflow,
@@ -320,7 +321,7 @@ export class VisibleFieldsConfig extends Disposable {
           ),
         ),
       ),
-      dom("div", { "role": "group", "aria-labelledby": "hidden-fields-label" },
+      dom("div", { role: "group" }, regionLabelledBy("hidden-fields-label"),
         kbJumperAnchor,
         kbFallbackGroup(true),
         fixOutlineOverflow,
@@ -482,11 +483,11 @@ export class VisibleFieldsConfig extends Disposable {
         return cssFilterRow(
           cssFilterIcon("Search"),
           filterInput = cssFilterInput(
-            {
-              "type": "search",
-              "placeholder": t("Filter"),
-              "aria-label": state === "visible" ? t("Filter visible columns") : t("Filter hidden columns"),
-            },
+            { type: "search", placeholder: t("Filter") },
+            inputLabel(
+              state === "visible" ? t("Filter visible columns") : t("Filter hidden columns"),
+              { showTooltip: false },
+            ),
             dom.prop("value", filterObs),
             dom.on("input", (_ev, elem) => filterObs.set(elem.value)),
             onKeyDown({
@@ -501,11 +502,10 @@ export class VisibleFieldsConfig extends Disposable {
           ),
           dom.maybe(filterObs, () => cssClearFilterButton(
             icon("CrossSmall"),
-            {
-              "aria-label": state === "visible" ?
-                t("Clear visible columns filter") :
-                t("Clear hidden columns filter"),
-            },
+            iconLabel(
+              state === "visible" ? t("Clear visible columns filter") : t("Clear hidden columns filter"),
+              { tooltipText: "Clear" },
+            ),
             testId(`${state}-filter-clear`),
             dom.on("click", () => {
               filterObs.set("");
@@ -530,13 +530,16 @@ export class VisibleFieldsConfig extends Disposable {
         focusFallbackOnDispose(),
         testId("hide"),
         dom.boolAttr("disabled", this._disabled),
-        dom.attr("aria-label", use => t("Show {{label}}", { label: use(column.label) })),
+        iconLabel(
+          use => t("Show {{label}}", { label: use(column.label) }),
+          { tooltipText: t("Show"), tooltipPlacement: "left" },
+        ),
       ),
       buildCheckbox(
         { "data-id": String(id) },
         dom.prop("checked", selection.has(id)),
         dom.boolAttr("disabled", this._disabled),
-        dom.attr("aria-label", use => t("Show {{label}} (batch mode)", { label: use(column.label) })),
+        inputLabel(use => t("Show {{label}} (batch mode)", { label: use(column.label) })),
         dom.on("change", (ev, el) => {
           if (el.checked) {
             selection.add(id);
@@ -562,13 +565,16 @@ export class VisibleFieldsConfig extends Disposable {
         focusFallbackOnDispose(),
         testId("hide"),
         dom.boolAttr("disabled", this._disabled),
-        dom.attr("aria-label", use => t("Hide {{label}}", { label: use(field.label) })),
+        iconLabel(
+          use => t("Hide {{label}}", { label: use(field.label) }),
+          { tooltipText: t("Hide"), tooltipPlacement: "left" },
+        ),
       ),
       buildCheckbox(
         { "data-id": String(id) },
         dom.prop("checked", selection.has(id)),
         dom.boolAttr("disabled", this._disabled),
-        dom.attr("aria-label", use => t("Hide {{label}} (batch mode)", { label: use(field.label) })),
+        inputLabel(use => t("Hide {{label}} (batch mode)", { label: use(field.label) })),
         dom.on("change", (ev, el) => {
           if (el.checked) {
             selection.add(id);
@@ -689,6 +695,8 @@ const cssHideIconButton = styled(unstyledButton, `
   margin-right: 8px;
   line-height: 1;
   --icon-color: ${theme.lightText};
+  cursor: pointer;
+  border-radius: 2px;
   &:not(:focus, :focus-within, .kf_draggable:hover &) {
     ${visuallyHiddenStyles}
   }

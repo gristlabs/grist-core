@@ -1,8 +1,10 @@
 import { copyToClipboard } from "app/client/lib/clipboardUtils";
 import { makeT } from "app/client/lib/localization";
-import { hoverTooltip, showTransientTooltip } from "app/client/ui/tooltips";
+import { showTransientTooltip } from "app/client/ui/tooltips";
+import { clarifyingLabel } from "app/client/ui2018/a11yLabels";
 import { testId, theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { tokens } from "app/common/ThemePrefs";
 import { getAdminConfig } from "app/common/urlUtils";
 
@@ -25,9 +27,11 @@ export function buildInstallationIdBlock(...domArgs: DomElementArg[]) {
     cssIdValueRow(
       cssIdValue(redactInstallationId(installationId), testId("installation-id-value")),
       cssIdCopyButton(
+        { type: "button" },
         icon("Copy"),
         dom("span", t("Copy")),
-        copyInstallationId(() => installationId),
+        clarifyingLabel(t("Copy to clipboard"), { instantTooltip: true }),
+        copyHandler(() => installationId, t("Installation ID copied to clipboard")),
         testId("installation-id-copy"),
       ),
     ),
@@ -45,13 +49,6 @@ function copyHandler(value: () => string, confirmation: string) {
     });
     await copyToClipboard(value());
   });
-}
-
-function copyInstallationId(getId: () => string) {
-  return [
-    copyHandler(getId, t("Installation ID copied to clipboard")),
-    hoverTooltip(t("Copy to clipboard"), { key: TOOLTIP_KEY }),
-  ];
 }
 
 function redactInstallationId(id: string): string {
@@ -92,7 +89,7 @@ const cssIdValue = styled("div", `
   white-space: nowrap;
 `);
 
-const cssIdCopyButton = styled("div", `
+const cssIdCopyButton = styled(unstyledButton, `
   display: flex;
   align-items: center;
   gap: 6px;

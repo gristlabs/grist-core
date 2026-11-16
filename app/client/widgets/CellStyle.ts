@@ -26,7 +26,7 @@ export class CellStyle extends Disposable {
       dom.maybe(use => isTableWidget, () => {
         return [
           cssLine(
-            cssLabel(t("HEADER STYLE")),
+            cssLabel(t("HEADER STYLE"), { id: "header-color-select-label" }),
           ),
           cssRow(
             testId("header-color-select"),
@@ -49,7 +49,7 @@ export class CellStyle extends Disposable {
                 ];
                 return commonStyle.some(Boolean);
               });
-              return colorSelect(
+              return dom.update(colorSelect(
                 {
                   textColor: new ColorOption({
                     color: headerTextColor,
@@ -72,12 +72,12 @@ export class CellStyle extends Disposable {
                   onRevert: () => options.revert(),
                   placeholder: use => use(hasMixedStyle) ? t("Mixed style") : t("Default header style"),
                 },
-              );
+              ), { "aria-describedby": "header-color-select-label" });
             }),
           )];
       }),
       cssLine(
-        cssLabel(t("CELL STYLE")),
+        cssLabel(t("CELL STYLE"), { id: "cell-color-select-label" }),
         cssButton(
           t("Open row styles"),
           dom.on("click", allCommands.viewTabOpen.run),
@@ -105,7 +105,7 @@ export class CellStyle extends Disposable {
             ];
             return commonStyle.some(Boolean);
           });
-          return colorSelect(
+          return dom.update(colorSelect(
             {
               textColor: new ColorOption({
                 color: textColor,
@@ -127,7 +127,7 @@ export class CellStyle extends Disposable {
               onRevert: () => options.revert(),
               placeholder: use => use(hasMixedStyle) ? t("Mixed style") : t("Default cell style"),
             },
-          );
+          ), { "aria-describedby": "cell-color-select-label" });
         }),
       ),
       dom.create(

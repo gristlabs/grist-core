@@ -15,8 +15,9 @@ import {
   replaceTrunkWithFork,
 } from "app/client/ui/MakeCopyMenu";
 import { sendToDrive } from "app/client/ui/sendToDrive";
-import { hoverTooltip, withInfoTooltip } from "app/client/ui/tooltips";
+import { withInfoTooltip } from "app/client/ui/tooltips";
 import { cssHoverCircle, cssTopBarBtn } from "app/client/ui/TopBarCss";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { primaryButton } from "app/client/ui2018/buttons";
 import { mediaXSmall, testId, theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
@@ -137,8 +138,8 @@ function shareButton(buttonText: DomContents | null, menuCreateFunc: MenuCreateF
     // Regular circular button that opens a menu.
     return cssHoverCircle({ style: `margin: 5px;` },
       cssTopBarBtn("Share", dom.cls("tour-share-icon")),
+      iconLabel(t("Share"), { instantTooltip: true }),
       menu(menuCreateFunc, { placement: "bottom-end" }),
-      hoverTooltip(t("Share"), { key: "topBarBtnTooltip" }),
       testId("tb-share"),
     );
   } else if (options.buttonAction) {
@@ -150,8 +151,8 @@ function shareButton(buttonText: DomContents | null, menuCreateFunc: MenuCreateF
       ),
       cssShareCircle(
         cssShareIcon("Share"),
+        iconLabel(t("Share"), { instantTooltip: true }),
         menu(menuCreateFunc, { placement: "bottom-end" }),
-        hoverTooltip(t("Share"), { key: "topBarBtnTooltip" }),
         testId("tb-share"),
       ),
     );
@@ -162,9 +163,9 @@ function shareButton(buttonText: DomContents | null, menuCreateFunc: MenuCreateF
       cssShareAction(buttonText),
       cssShareCircle(
         cssShareIcon("Share"),
+        iconLabel(t("Share"), { instantTooltip: true }),
       ),
       menu(menuCreateFunc, { placement: "bottom-end" }),
-      hoverTooltip(t("Share"), { key: "topBarBtnTooltip" }),
       testId("tb-share"),
     );
   }
@@ -250,10 +251,10 @@ function menuOriginal(doc: Document, pageModel: DocPageModel, options: MenuOrigi
         // Note: this is only used to apply the class to a weasel menuItem, the element is not directly used
         dom.cls(cssMenuIconLink.className),
         {
-          "href": originalUrl,
-          "target": "_blank",
-          "aria-label": t("Return to {{termToUse}} (new tab)", { termToUse }),
+          href: originalUrl,
+          target: "_blank",
         },
+        iconLabel(t("Return to {{termToUse}} (new tab)", { termToUse })),
         cssMenuIcon("FieldLink"),
         dom.on("click", () => { pageModel.clearUnsavedChanges(); }),
         testId("open-original"),

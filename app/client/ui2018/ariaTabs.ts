@@ -1,3 +1,5 @@
+import { regionLabelledBy } from "app/client/ui2018/a11yLabels";
+
 import { dom, DomContents, Observable } from "grainjs";
 
 /**
@@ -83,10 +85,10 @@ export const ariaTab = (tabListId: string, tabId: string, state: Observable<stri
 export const ariaTabPanel = (tabListId: string, tabId: string, state: Observable<string>, children: DomContents) => {
   return [
     {
-      "id": `aria-tabpanel-${tabListId}-${tabId}`,
-      "role": "tabpanel",
-      "aria-labelledby": `aria-tab-${tabListId}-${tabId}`,
+      id: `aria-tabpanel-${tabListId}-${tabId}`,
+      role: "tabpanel",
     },
+    regionLabelledBy(`aria-tab-${tabListId}-${tabId}`),
     dom.attr("aria-hidden", use => use(state) !== tabId ? "true" : "false"),
     dom.domComputed(state, currentTabId => currentTabId === tabId ? children : null),
   ];

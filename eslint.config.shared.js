@@ -301,6 +301,22 @@ function makeConfig({ projectRoot, lintExt }) {
         "local/makeT-filename": "error",
       },
     },
+    {
+      basePath: projectRoot,
+      files: [
+        "app/**/*.js",
+        "app/**/*.ts",
+      ],
+      ignores: [
+        "app/client/ui2018/a11yLabels.ts",
+      ],
+      plugins: {
+        local: localRules,
+      },
+      rules: {
+        "local/no-aria-label": "error",
+      },
+    },
   ]);
 }
 

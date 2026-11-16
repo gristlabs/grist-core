@@ -4,6 +4,7 @@ import { getBrowserGlobals } from "app/client/lib/browserGlobals";
 import { makeT } from "app/client/lib/localization";
 import { FormField, FormOptionsSortOrder, getFormOptionsLimit } from "app/client/ui/FormAPI";
 import { dropdownWithSearch } from "app/client/ui/searchDropdown";
+import { iconLabel, regionLabelledBy } from "app/client/ui2018/a11yLabels";
 import { isXSmallScreenObs, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { confirmModal } from "app/client/ui2018/modals";
@@ -15,7 +16,7 @@ import {
   Disposable,
   dom,
   DomContents,
-  IAttrObj,
+  DomElementArg,
   makeTestId,
   MutableObsArray,
   obsArray,
@@ -299,9 +300,9 @@ abstract class BaseFieldRenderer extends Disposable {
   public abstract resetInput(): void;
 
   /**
-   * A Field renderer can override this to add additional attributes to the field's DOM element.
+   * A Field renderer can override this to add additional attributes or dom methods to the field element.
    */
-  public fieldDomAttributes(): IAttrObj {
+  public fieldDomAttributes(): DomElementArg {
     return {};
   }
 
@@ -509,10 +510,10 @@ class ChoiceRenderer extends BaseFieldRenderer  {
 
   public fieldDomAttributes() {
     if (this._format === "radio") {
-      return {
-        "role": "group",
-        "aria-labelledby": `${this.id()}-label`,
-      };
+      return [
+        { role: "group" },
+        regionLabelledBy(`${this.id()}-label`),
+      ];
     }
     return {};
   }
@@ -582,7 +583,10 @@ class ChoiceRenderer extends BaseFieldRenderer  {
           }),
           css.resetSelectButton(
             icon("CrossSmall"),
-            dom.attr("aria-label", t("Clear selection for: {{-inputLabel}}", { inputLabel: this.field.question })),
+            iconLabel(
+              t("Clear selection for: {{-inputLabel}}", { inputLabel: this.field.question }),
+              { tooltipText: t("Clear selection") },
+            ),
             dom.hide(use => !use(this.value)),
             dom.on("click", (ev) => {
               this.value.set("");
@@ -721,10 +725,10 @@ class ChoiceListRenderer extends BaseFieldRenderer  {
   }
 
   public fieldDomAttributes() {
-    return {
-      "role": "group",
-      "aria-labelledby": `${this.id()}-label`,
-    };
+    return [
+      { role: "group" },
+      regionLabelledBy(`${this.id()}-label`),
+    ];
   }
 
   public input() {
@@ -785,10 +789,10 @@ class RefListRenderer extends BaseFieldRenderer {
   }
 
   public fieldDomAttributes() {
-    return {
-      "role": "group",
-      "aria-labelledby": `${this.id()}-label`,
-    };
+    return [
+      { role: "group" },
+      regionLabelledBy(`${this.id()}-label`),
+    ];
   }
 
   public input() {
@@ -859,10 +863,10 @@ class RefRenderer extends BaseFieldRenderer {
 
   public fieldDomAttributes() {
     if (this._format === "radio") {
-      return {
-        "role": "group",
-        "aria-labelledby": `${this.id()}-label`,
-      };
+      return [
+        { role: "group" },
+        regionLabelledBy(`${this.id()}-label`),
+      ];
     }
     return {};
   }
@@ -946,7 +950,10 @@ class RefRenderer extends BaseFieldRenderer {
           }),
           css.resetSelectButton(
             icon("CrossSmall"),
-            dom.attr("aria-label", t("Clear selection for: {{-inputLabel}}", { inputLabel: this.field.question })),
+            iconLabel(
+              t("Clear selection for: {{-inputLabel}}", { inputLabel: this.field.question }),
+              { tooltipText: t("Clear selection") },
+            ),
             dom.hide(use => !use(this.value)),
             dom.on("click", (ev) => {
               this.value.set("");

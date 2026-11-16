@@ -1,7 +1,7 @@
 import { detectCurrentLang, makeT, setAnonymousLocale } from "app/client/lib/localization";
 import { AppModel } from "app/client/models/AppModel";
-import { hoverTooltip } from "app/client/ui/tooltips";
 import { cssHoverCircle } from "app/client/ui/TopBarCss";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { menu, menuItem } from "app/client/ui2018/menus";
@@ -50,7 +50,7 @@ export function buildLanguageMenu(appModel: AppModel) {
         placement: "bottom-end",
       },
     ),
-    hoverTooltip(t("Language"), { key: "topBarBtnTooltip" }),
+    iconLabel(t("Language"), { instantTooltip: true }),
     testId("button"),
   );
 }

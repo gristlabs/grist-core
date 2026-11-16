@@ -94,7 +94,6 @@ export function buildACSelect(
         Escape: revert,
         Enter: openOrCommit,
         ArrowDown: acOpen,
-        Tab: commitIfValid,
       }),
       dom.on("input", acOpen),
     ),

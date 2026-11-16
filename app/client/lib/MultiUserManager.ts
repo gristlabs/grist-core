@@ -6,6 +6,7 @@ import { icon } from "app/client/ui2018/icons";
 import { menu, menuItem } from "app/client/ui2018/menus";
 import { cssAnimatedModal, cssModalBody, cssModalButtons, cssModalTitle,
   IModalControl, modal } from "app/client/ui2018/modals";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { isEmail } from "app/common/gutil";
 import { BasicRole, isBasicRole, NonGuestRole, VIEWER } from "app/common/roles";
 
@@ -58,7 +59,7 @@ export function buildMultiUserManagerModal(
         buildEmailsTextarea(emailListObs, isValidObs),
         dom.maybe(use => !use(isValidObs), () => cssErrorMessage("At least one email is invalid")),
         cssInheritRoles(
-          dom("span", "Access: "),
+          dom("span", "Access: ", { id: "multi-user-access-label" }),
           buildRolesSelect(rolesObs, model),
         ),
       ),
@@ -86,6 +87,7 @@ function buildRolesSelect(
   const allRoles = (model.isOrg ? model.orgUserSelectOptions : model.userSelectOptions)
     .filter((x): x is { value: BasicRole, label: string } => isBasicRole(x.value));
   return cssOptionBtn(
+    { "aria-describedby": "multi-user-access-label" },
     menu(() => [
       dom.forEach(allRoles, _role =>
         menuItem(() => roleSelectedObs.set(_role.value), _role.label,
@@ -135,7 +137,7 @@ const cssErrorMessage = styled("span", `
   color: ${theme.errorText};
 `);
 
-const cssOptionBtn = styled("span", `
+const cssOptionBtn = styled(unstyledButton, `
   display: inline-flex;
   font-size: ${vars.mediumFontSize};
   color: ${theme.controlFg};

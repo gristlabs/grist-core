@@ -4,7 +4,7 @@ import { BoxModel, parseBox } from "app/client/components/Forms/Model";
 import * as style from "app/client/components/Forms/styles";
 import { makeTestId, stopEvent } from "app/client/lib/domUtils";
 import { makeT } from "app/client/lib/localization";
-import { hoverTooltip } from "app/client/ui/tooltips";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { IconName } from "app/client/ui2018/IconList";
 import { icon } from "app/client/ui2018/icons";
 
@@ -62,13 +62,14 @@ export function buildEditor(props: Props, ...args: IDomArgs<HTMLElement>) {
 
   // Default remove icon, can be overriden by props.
   const defaultRemoveButton = () => style.cssRemoveButton(
+    { type: "button" },
     icon((props.removeIcon as any) ?? "RemoveBig"),
     dom.on("click", (ev) => {
       stopEvent(ev);
       box.view.selectedBox.set(box);
       allCommands.deleteFields.run();
     }),
-    props.removeButton === null ? null : hoverTooltip(props.removeTooltip ?? t("Delete")),
+    props.removeButton === null ? null : iconLabel(props.removeTooltip ?? t("Delete")),
     style.cssRemoveButton.cls("-right", props.removePosition === "right"),
     testId("remove"),
   );

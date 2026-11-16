@@ -1,15 +1,18 @@
-import * as commands from "app/client/components/commands";
-import { FocusLayer } from "app/client/lib/FocusLayer";
+import { ariaDisabled } from "app/client/lib/domUtils";
+import { lockFocusUntilRemoved } from "app/client/lib/focusUtils";
 import { makeT } from "app/client/lib/localization";
 import { ViewSectionRec } from "app/client/models/entities/ViewSectionRec";
 import { autoGrow } from "app/client/ui/forms";
 import { cssInput, cssLabel, cssRenamePopup, cssTextArea } from "app/client/ui/RenamePopupStyles";
-import { descriptionInfoTooltip, hoverTooltip } from "app/client/ui/tooltips";
+import { descriptionInfoTooltip } from "app/client/ui/tooltips";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { basicButton, cssButton, primaryButton } from "app/client/ui2018/buttons";
 import { theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { menuCssClass } from "app/client/ui2018/menus";
 import { ModalControl } from "app/client/ui2018/modals";
+import { unstyledButton } from "app/client/ui2018/unstyled";
+import { visuallyHidden } from "app/client/ui2018/visuallyHidden";
 
 import { Computed, dom, DomElementArg, makeTestId, Observable, styled } from "grainjs";
 import { IOpenController, IPopupOptions, PopupControl, setPopupToCreateDom } from "popweasel";
@@ -73,6 +76,7 @@ function buildRenamableTitle(
     cssTitle(
       testId("text"),
       dom.text(title),
+      openOnClick ? visuallyHidden(t("Edit widget title")) : null,
       dom.on("click", () => {
         // The popup doesn't close if `openOnClick` is false and the title is
         // clicked. Make sure that it does.
@@ -132,7 +136,8 @@ function buildRenamableTitle(
 export function buildLockedTableIcon(...domArgs: DomElementArg[]) {
   return cssLockIcon(
     "Lock",
-    hoverTooltip(t("This table is managed by Grist and cannot be modified")),
+    { role: "button", tabindex: "0" },
+    iconLabel(t("This table is managed by Grist and cannot be modified")),
     ...domArgs,
   );
 }
@@ -245,88 +250,53 @@ function buildRenameTitlePopup(ctrl: IOpenController, vs: ViewSectionRec, option
     }
   };
 
-  // User interface for the popup.
-  const myCommands = {
-    // Escape key: just close the popup.
-    cancel,
-    // Enter key: save and close the popup, unless the description input is focused.
-    // There is also a variant for Ctrl+Enter which will always save.
-    accept: () => {
-      // Enters are ignored in the description input (unless ctrl is pressed)
-      if (document.activeElement === descInput) { return true; }
-      close();
-    },
-    // ArrowUp
-    cursorUp: () => {
-      // moves focus to the widget title input if it is already at the top of widget description
-      if (document.activeElement === descInput && descInput?.selectionStart === 0) {
-        widgetInput?.focus();
-        widgetInput?.select();
-      } else if (document.activeElement === widgetInput) {
-        tableInput?.focus();
-        tableInput?.select();
-      } else {
-        return true;
-      }
-    },
-    // ArrowDown
-    cursorDown: () => {
-      if (document.activeElement === tableInput) {
-        widgetInput?.focus();
-        widgetInput?.select();
-      } else if (document.activeElement === widgetInput) {
-        descInput?.focus();
-        descInput?.select();
-      } else {
-        return true;
-      }
-    },
-  };
-
-  // Create this group and attach it to the popup and all inputs.
-  const commandGroup = commands.createGroup({ ...myCommands }, ctrl, true);
-
   let tableInput: HTMLInputElement | undefined;
   let widgetInput: HTMLInputElement | undefined;
   let descInput: HTMLTextAreaElement | undefined;
   return cssRenamePopup(
-    // Create a FocusLayer to keep focus in this popup while it's active, and prevent keyboard
-    // shortcuts from being seen by the view underneath.
-    (elem) => { FocusLayer.create(ctrl, { defaultFocusElem: elem, pauseMousetrap: false }); },
+    // Keep focus in this popup, pause Grist shortcuts (so Tab can move between fields),
+    // and trap Tab inside the popup.
+    lockFocusUntilRemoved(ctrl),
+    () => {
+      // Focus the preferred rename field (table vs widget title) on open.
+      setTimeout(initialFocus, 0);
+    },
     dom.onDispose(onClose),
-    dom.autoDispose(commandGroup),
     testId("popup"),
     dom.cls(menuCssClass),
     dom.maybe(!options.tableNameHidden, () => [
-      cssLabel(t("DATA TABLE NAME")),
+      cssLabel(t("DATA TABLE NAME"), { for: "widget-title-table-name-input" }),
       // Update tableName on key stroke - this will show the default widget name as we type.
-      // above this modal.
       tableInput = cssInput(
         inputTableName,
         updateOnKey,
-        { disabled: disableRename, placeholder: t("Provide a table name") },
+        { disabled: disableRename, placeholder: t("Provide a table name"), id: "widget-title-table-name-input" },
         testId("table-name-input"),
-        commandGroup.attach(),
       ),
     ]),
     dom.maybe(!options.widgetNameHidden, () => [
-      cssLabel(t("WIDGET TITLE")),
-      widgetInput = cssInput(inputWidgetTitle, updateOnKey,
+      cssLabel(t("WIDGET TITLE"), { for: "widget-title-widget-title-input" }),
+      widgetInput = cssInput(
+        inputWidgetTitle,
+        updateOnKey,
         { disabled: isTitleLocked, placeholder: inputWidgetPlaceholder },
         testId("section-name-input"),
-        commandGroup.attach(),
+        { id: "widget-title-widget-title-input" },
       ),
     ]),
-    cssLabel(t("WIDGET DESCRIPTION")),
+    cssLabel(t("WIDGET DESCRIPTION"), { for: "widget-title-widget-description-input" }),
     descInput = cssTextArea(inputWidgetDesc, updateOnKey,
       testId("section-description-input"),
-      commandGroup.attach(),
+      { id: "widget-title-widget-description-input" },
       autoGrow(inputWidgetDesc),
     ),
     cssButtons(
       primaryButton(t("Save"),
-        dom.on("click", close),
-        dom.boolAttr("disabled", use => use(disableSave) || use(modalCtl.workInProgress)),
+        dom.on("click", () => {
+          if (disableSave.get() || modalCtl.workInProgress.get()) { return; }
+          close();
+        }),
+        ariaDisabled(use => use(disableSave) || use(modalCtl.workInProgress)),
         testId("save"),
       ),
       basicButton(t("Cancel"),
@@ -334,15 +304,26 @@ function buildRenameTitlePopup(ctrl: IOpenController, vs: ViewSectionRec, option
         dom.on("click", cancel),
       ),
     ),
+    // Mousetrap is paused (via lockFocusUntilRemoved), so handle Enter/Escape here.
+    // Previously these were the `accept` / `cancel` Grist commands; Up/Down field
+    // navigation is replaced by normal Tab.
     dom.onKeyDown({
       Enter$: (e) => {
         if (e.ctrlKey || e.metaKey) {
           close();
           return false;
         }
+        // Native newline in the description; native button activation for Save/Cancel.
+        if (document.activeElement === descInput) { return; }
+        if (document.activeElement instanceof HTMLButtonElement) { return; }
+        close();
+        return false;
+      },
+      Escape$: () => {
+        cancel();
+        return false;
       },
     }),
-    (elem) => { setTimeout(initialFocus, 0); },
   );
 }
 
@@ -369,9 +350,10 @@ const cssLockIcon = styled(icon, `
   --icon-color: ${theme.lightText};
 `);
 
-const cssTitle = styled("div", `
+const cssTitle = styled(unstyledButton, `
   overflow: hidden;
   border-radius: 3px;
+  outline-offset: -2px;
   margin: -4px;
   padding: 4px;
   text-overflow: ellipsis;

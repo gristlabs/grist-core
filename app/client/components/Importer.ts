@@ -22,14 +22,16 @@ import {
   ACCESS_DENIED, AUTH_INTERRUPTED, canReadPrivateFiles, getGoogleCodeForReading,
 } from "app/client/ui/googleAuth";
 import { cssPageIcon } from "app/client/ui/LeftPanelCommon";
-import { hoverTooltip, overflowTooltip } from "app/client/ui/tooltips";
+import { overflowTooltip } from "app/client/ui/tooltips";
+import { clarifyingLabel, iconLabel } from "app/client/ui2018/a11yLabels";
 import { bigBasicButton, bigPrimaryButton, textButton } from "app/client/ui2018/buttons";
 import { labeledSquareCheckbox } from "app/client/ui2018/checkbox";
 import { testId as baseTestId, theme, vars } from "app/client/ui2018/cssVars";
-import { icon } from "app/client/ui2018/icons";
+import { cssIconButton, icon } from "app/client/ui2018/icons";
 import { loadingSpinner } from "app/client/ui2018/loaders";
 import { IOptionFull, menuDivider, menuItem, multiSelect, selectMenu, selectOption } from "app/client/ui2018/menus";
 import { cssModalTitle } from "app/client/ui2018/modals";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { openFormulaEditor } from "app/client/widgets/FormulaEditor";
 import {
   DataSourceTransformed,
@@ -871,8 +873,9 @@ export class Importer extends DisposableWithEvents {
           ),
           dom.maybe(unmatchedCount, count => cssError(
             "Exclamation",
+            { role: "button", tabindex: "0" },
             testId("error"),
-            hoverTooltip(t("{{count}} unmatched field", { count })),
+            iconLabel(t("{{count}} unmatched field", { count })),
           )),
         );
       }),
@@ -983,10 +986,12 @@ export class Importer extends DisposableWithEvents {
                   onClickChangeDestTo(destTable.value),
                   onClickShowView(COLUMN_MAPPING),
                 ),
-                cssDetailsIcon("ArrowRight",
+                cssDetailsIcon(
+                  { type: "button" },
+                  icon("ArrowRight"),
                   onClickShowView(COLUMN_MAPPING),
                   visibleIfDestIs(destTable.value),
-                  hoverTooltip(t("Column mapping")),
+                  iconLabel(t("Column mapping")),
                   testId("target-column-mapping"),
                 ),
               );
@@ -1024,6 +1029,7 @@ export class Importer extends DisposableWithEvents {
                     cssMergeOptionsMessage(
                       t("Merge rows that match these fields:"),
                       testId("merge-fields-message"),
+                      { id: "importer-merge-fields-label" },
                     ),
                     multiSelect(
                       mergeCols,
@@ -1033,6 +1039,7 @@ export class Importer extends DisposableWithEvents {
                         error: hasInvalidMergeCols,
                       },
                       testId("merge-fields-select"),
+                      { "aria-describedby": "importer-merge-fields-label" },
                     ),
                   ];
                 });
@@ -1070,9 +1077,11 @@ export class Importer extends DisposableWithEvents {
                       }
                     }),
                     dom("div",
-                      dom.maybe(isCustomFormula, () => icon("Revert",
+                      dom.maybe(isCustomFormula, () => cssIconButton(
+                        { type: "button" },
+                        icon("Revert"),
+                        iconLabel(t("Revert")),
                         dom.style("cursor", "pointer"),
-                        hoverTooltip(t("Revert")),
                         dom.on("click", async () => {
                           toggleCustomized(info, field.colId(), false);
                           // Try to set the default label.
@@ -1147,9 +1156,10 @@ export class Importer extends DisposableWithEvents {
           if (!list?.length) { continue; }
           count += list.length;
           piles.push(cssUnmatchedFieldsList(
+            { "type": "button", "aria-describedby": "unmatched-fields-intro" },
             list.join(", "),
+            clarifyingLabel(getSourceDescription(info, upload)),
             dom.on("click", () => selectTab(info)),
-            hoverTooltip(getSourceDescription(info, upload)),
           ));
         }
         if (!count) { return null; }
@@ -1157,6 +1167,7 @@ export class Importer extends DisposableWithEvents {
           cssUnmatchedFieldsIntro(
             cssUnmatchedIcon("Exclamation"),
             t("{{count}} unmatched field in import", { count }), ": ",
+            { id: "unmatched-fields-intro" },
           ),
           ...piles,
           testId("unmatched-fields"),
@@ -1478,7 +1489,7 @@ const cssContainer = styled("div", `
   outline: unset;
 `);
 
-const cssActionLink = styled("div", `
+const cssActionLink = styled(unstyledButton, `
   display: inline-flex;
   align-items: center;
   cursor: pointer;
@@ -1773,7 +1784,7 @@ const cssUnmatchedFieldsIntro = styled("div", `
   padding: 4px 8px;
 `);
 
-const cssUnmatchedFieldsList = styled("div", `
+const cssUnmatchedFieldsList = styled(unstyledButton, `
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -1784,6 +1795,7 @@ const cssUnmatchedFieldsList = styled("div", `
   background-color: ${theme.pagePanelsBorder};
   max-width: 160px;
   cursor: pointer;
+  text-align: left;
 `);
 
 const cssImportButtons = styled("div", `
@@ -1821,7 +1833,7 @@ const cssDestinationWrapper = styled("div", `
   align-items: center;
 `);
 
-const cssDestination = styled("div", `
+const cssDestination = styled(unstyledButton, `
   --icon-color: ${theme.lightText};
   align-items: center;
   border-radius: 0 3px 3px 0;
@@ -1860,14 +1872,15 @@ const cssNavigation = styled("div", `
   margin-bottom: 8px;
 `);
 
-const cssDetailsIcon = styled(icon, `
-  flex: none;
+const cssDetailsIcon = styled(cssIconButton, `
   color: ${theme.controlFg};
   --icon-color: ${theme.controlFg};
   margin-left: 4px;
   margin-top: -4px;
   cursor: pointer;
+  background-color: transparent;
   &:hover {
+    background-color: transparent;
     --icon-color: ${theme.controlHoverFg};
   }
 `);

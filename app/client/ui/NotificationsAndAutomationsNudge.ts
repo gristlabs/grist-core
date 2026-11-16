@@ -20,10 +20,12 @@ import {
   setupFeatureNeeds,
   SetupStep,
 } from "app/client/ui/SetupSteps";
-import { hoverTooltip } from "app/client/ui/tooltips";
+import { clarifyingLabel } from "app/client/ui2018/a11yLabels";
 import { mediaSmall, theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { cssLink } from "app/client/ui2018/links";
+import { unstyledButton } from "app/client/ui2018/unstyled";
+import { visuallyHidden } from "app/client/ui2018/visuallyHidden";
 import { SetupFeatureId, SetupStepId } from "app/common/Config";
 import { canView } from "app/common/roles";
 import { SetupRequestsSummary } from "app/common/SetupRequests";
@@ -206,20 +208,27 @@ function buildFeature(progress: FeatureProgress, nextPointer: DomContents): DomC
     return cssFeature(
       cssFeatureHead(
         dom.domComputed(isCollapsed, c => cssCollapseIcon(c ? "Expand" : "Collapse")),
-        cssFeatureName(feature.name, ready ? cssReadyTick(icon("Tick")) : null),
+        cssFeatureName(
+          feature.name,
+          ready ? cssReadyTick(icon("Tick"), visuallyHidden(t("Ready"))) : null,
+          dom.attr("aria-expanded", use => use(isCollapsed) ? "false" : "true"),
+        ),
         cssMeter(
-          cssPips(...meterSteps.map(s =>
-            cssPip(
-              cssPip.cls("-done", s.done),
-              cssPip.cls("-ready", ready),
-              hoverTooltip(s.label),
-              testId("pip"),
-            ),
-          )),
           cssStepCount(
             t("{{done}} of {{total}} steps", { done: doneCount, total: steps.length }),
             testId("steps"),
           ),
+          cssPips(...meterSteps.map(s =>
+            cssPip(
+              { role: "button", tabindex: "0" },
+              cssPip.cls("-done", s.done),
+              cssPip.cls("-ready", ready),
+              clarifyingLabel(s.label, { instantTooltip: true }),
+              visuallyHidden(s.done ? t("Done") : t("Not done")),
+              visuallyHidden(ready ? t("Ready") : t("Not ready")),
+              testId("pip"),
+            ),
+          )),
         ),
         dom.on("click", () => isCollapsed.set(!isCollapsed.get())),
         testId("feature-head"),
@@ -283,7 +292,7 @@ const cssFeatureHead = styled("div", `
   }
 `);
 
-const cssFeatureName = styled("div", `
+const cssFeatureName = styled(unstyledButton, `
   display: flex;
   align-items: center;
   gap: 6px;
@@ -298,6 +307,7 @@ const cssReadyTick = styled("div", `
 
 const cssMeter = styled("div", `
   flex: none;
+  flex-direction: row-reverse;
   display: flex;
   align-items: center;
   gap: 10px;

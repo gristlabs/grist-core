@@ -9,6 +9,7 @@ import { makeCollapsedLayoutMenu } from "app/client/ui/ViewLayoutMenu";
 import { cssDotsIconWrapper, cssMenu, viewSectionMenu } from "app/client/ui/ViewSectionMenu";
 import { buildWidgetTitle } from "app/client/ui/WidgetTitle";
 import { getWidgetTypes } from "app/client/ui/widgetTypesMap";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { isNarrowScreenObs, mediaSmall, testId, theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { menu } from "app/client/ui2018/menus";
@@ -45,6 +46,10 @@ export function buildCollapsedSectionDom(options: {
       ),
     ),
     cssMenu(
+      iconLabel(
+        use => t("Context menu - {{title}} widget", { title: use(vs.titleDef) }),
+        { tooltipText: t("Context menu") },
+      ),
       testId("section-menu-viewLayout"),
       cssDotsIconWrapper(cssIcon("Dots")),
       menu(_ctl => makeCollapsedLayoutMenu(vs, gristDoc), {
@@ -103,8 +108,7 @@ export function buildViewSectionDom(options: {
     dom.cls("active_section--no-focus", use => !vs.isDisposed() && use(vs.hasFocus) && !use(vs.hasRegionFocus)),
     dom.cls("active_section--no-indicator", use => !focusable || (!vs.isDisposed() && !use(vs.hasVisibleFocus))),
     dom.maybe<BaseView | null>(use => use(vs.viewInstance), viewInstance => dom("div.viewsection_title.flexhbox",
-      regionFocusSwitcher?.panelAttrs(`section-header-${sectionRowId}`, ""),
-      dom.attr("aria-label", use => t(`{{title}} widget header`, { title: use(vs.titleDef) })),
+      regionFocusSwitcher?.panelAttrs(`section-header-${sectionRowId}`, use => t(`{{title}} widget header`, { title: use(vs.titleDef) })),
       cssDragIcon("DragDrop",
         dom.cls("viewsection_drag_indicator"),
         // Makes element grabbable only if grist is not readonly.

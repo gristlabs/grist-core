@@ -1,9 +1,10 @@
 import { makeT } from "app/client/lib/localization";
 import { colors, mediaSmall } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
+import { visuallyHidden } from "app/client/ui2018/visuallyHidden";
 import { commonUrls } from "app/common/gristUrls";
 
-import { DomContents, DomElementArg, styled } from "grainjs";
+import { dom, DomContents, DomElementArg, styled } from "grainjs";
 
 const t = makeT("FormContainer");
 
@@ -25,13 +26,10 @@ export function buildFormFooter() {
   return [
     cssPoweredByGrist(
       cssPoweredByGristLink(
-        {
-          "href": commonUrls.forms,
-          "target": "_blank",
-          "aria-label": t("Powered by Grist"),
-        },
-        t("Powered by"),
-        cssGristLogo(),
+        { href: commonUrls.forms, target: "_blank" },
+        visuallyHidden(t("Powered by Grist")),
+        dom("span", t("Powered by"), { "aria-hidden": "true" }),
+        cssGristLogo({ "aria-hidden": "true" }),
       ),
     ),
     cssBuildForm(

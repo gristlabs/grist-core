@@ -7,8 +7,8 @@ import { DocModel, ViewSectionRec } from "app/client/models/DocModel";
 import { FilterConfig } from "app/client/ui/FilterConfig";
 import { cssLabel, cssSaveButtonsRow } from "app/client/ui/RightPanelStyles";
 import { SortConfig } from "app/client/ui/SortConfig";
-import { hoverTooltip } from "app/client/ui/tooltips";
 import { makeViewLayoutMenu } from "app/client/ui/ViewLayoutMenu";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { basicButton, primaryButton } from "app/client/ui2018/buttons";
 import { isNarrowScreenObs, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
@@ -93,8 +93,8 @@ export function viewSectionMenu(
           // Fill background when there are some filters. Ignore sort options.
           cssFilterIconWrapper.cls("-any", anyFilter),
           cssFilterIcon("Filter"),
-          hoverTooltip(t("Sort and filter"), { key: "sortFilterBtnTooltip" }),
         ),
+        iconLabel(t("Sort and filter")),
       ),
       // [Save] [Revert] buttons when there are unsaved options.
       dom.maybe(displaySaveObs, () => cssSectionSaveButtonsWrapper(
@@ -102,14 +102,12 @@ export function viewSectionMenu(
           t("Save"),
           cssSaveTextButton.cls("-accent"),
           dom.on("click", save),
-          hoverTooltip("Save sort & filter settings", { key: "sortFilterBtnTooltip" }),
           testId("small-btn-save"),
           dom.hide(isReadonly),
         ),
         cssRevertIconButton(
           cssRevertIcon("Revert", cssRevertIcon.cls("-normal")),
           dom.on("click", revert),
-          hoverTooltip("Revert sort & filter settings", { key: "sortFilterBtnTooltip" }),
           testId("small-btn-revert"),
         ),
       )),
@@ -160,6 +158,10 @@ export function viewSectionMenu(
       dom.hide(viewSection.isRecordCard),
     ),
     cssMenu(
+      iconLabel(
+        use => t("Context menu - {{title}} widget", { title: use(viewSection.titleDef) }),
+        { tooltipText: t("Context menu") },
+      ),
       dom.hide(viewSection.hideViewMenu),
       testId("viewLayout"),
       cssDotsIconWrapper(cssIcon("Dots")),
@@ -173,7 +175,7 @@ export function viewSectionMenu(
         cssSmallIcon("Grow"),
         testId("expandSection"),
         dom.on("click", () =>  allCommands.expandSection.run()),
-        hoverTooltip("Expand section", { key: "expandSection" }),
+        iconLabel(t("Expand section")),
       ),
     ),
   ];
@@ -222,9 +224,10 @@ function makeCustomOptions(section: ViewSectionRec) {
       cssSpacer(),
       dom.maybe(use => Boolean(use(section.activeCustomOptions)), () =>
         cssMenuIconWrapper(
-          cssIcon("Remove", testId("btn-remove-options"), dom.on("click", () =>
-            section.activeCustomOptions(null),
-          )),
+          { type: "button" },
+          iconLabel(t("Remove custom options")),
+          cssIcon("Remove", testId("btn-remove-options")),
+          dom.on("click", () => section.activeCustomOptions(null)),
         ),
       ),
       testId("custom-options"),
@@ -261,7 +264,11 @@ const cssIconWrapper = styled("div", `
   user-select: none;
 `);
 
-const cssMenuIconWrapper = styled(cssIconWrapper, `
+const cssMenuIconWrapper = styled(unstyledButton, `
+  padding: 3px;
+  border-radius: 3px;
+  cursor: pointer;
+  user-select: none;
   display: flex;
   margin: -3px 0;
   width: 22px;
@@ -378,7 +385,7 @@ const cssSaveButton = styled(primaryButton, `
   margin-right: 8px;
 `);
 
-const cssSaveTextButton = styled("div", `
+const cssSaveTextButton = styled(unstyledButton, `
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -388,7 +395,7 @@ const cssSaveTextButton = styled("div", `
   border-right: ${theme.controlBorder};
 `);
 
-const cssRevertIconButton = styled("div", `
+const cssRevertIconButton = styled(unstyledButton, `
   display: flex;
   justify-content: center;
   align-items: center;

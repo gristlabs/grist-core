@@ -1,4 +1,5 @@
 import { makeT } from "app/client/lib/localization";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { basicButton, primaryButton } from "app/client/ui2018/buttons";
 import { isLight, swatches } from "app/client/ui2018/ColorPalette";
 import { testId, theme, vars } from "app/client/ui2018/cssVars";
@@ -7,6 +8,7 @@ import { IconName } from "app/client/ui2018/IconList";
 import { icon } from "app/client/ui2018/icons";
 import { gristFloatingMenuClass } from "app/client/ui2018/menus";
 import { cssSelectBtn } from "app/client/ui2018/select";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { isValidHex } from "app/common/gutil";
 
 import { BindableValue, Computed, Disposable, dom, DomElementArg, Observable, onKeyDown, styled } from "grainjs";
@@ -365,6 +367,8 @@ class PickerComponent extends Disposable {
           ),
         ),
         cssEmptyBox(
+          { type: "button" },
+          iconLabel(t("Use default color")),
           cssEmptyBox.cls("-selected", use => !use(this._colorHex)),
           dom.on("click", () => this._setValue(undefined)),
           dom.hide(!this._options.allowsNone),
@@ -411,8 +415,17 @@ class FontComponent extends Disposable {
   }
 
   public buildDom() {
+    const fontOptionAriaLabels: Partial<Record<IconName, string>> = {
+      FontBold: t("Bold"),
+      FontUnderline: t("Underline"),
+      FontItalic: t("Italic"),
+      FontStrikethrough: t("Strikethrough"),
+    };
     function option(iconName: IconName, model: BooleanModel) {
       return cssFontOption(
+        { type: "button" },
+        iconLabel(fontOptionAriaLabels[iconName] ?? iconName),
+        dom.attr("aria-pressed", use => String(use(model.obs) ?? false)),
         cssFontIcon(iconName),
         dom.on("click", () => model.setValue(!model.obs.get())),
         cssFontOption.cls("-selected", use => use(model.obs) ?? false),
@@ -437,7 +450,7 @@ const cssFontOptions = styled("div", `
   }
 `);
 
-const cssFontOption = styled("div", `
+const cssFontOption = styled(unstyledButton, `
   display: grid;
   place-items: center;
   flex-grow: 1;
@@ -549,7 +562,13 @@ const cssColorSquare = styled("div", `
   }
 `);
 
-const cssEmptyBox = styled(cssColorSquare, `
+const cssEmptyBox = styled(unstyledButton, `
+  width: 20px;
+  height: 20px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  position: relative;
   --icon-color: ${theme.iconError};
   border: 1px solid #D9D9D9;
   &-selected {

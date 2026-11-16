@@ -10,6 +10,7 @@ import { reportError } from "app/client/models/errors";
 import { fieldWithDefault } from "app/client/models/modelUtil";
 import { FormNumberFormat } from "app/client/ui/FormAPI";
 import { cssLabel, cssNumericSpinner, cssRow } from "app/client/ui/RightPanelStyles";
+import { regionLabelledBy } from "app/client/ui2018/a11yLabels";
 import { buttonSelect, cssButtonSelect, ISelectorOption, makeButtonSelect } from "app/client/ui2018/buttonSelect";
 import { testId, theme } from "app/client/ui2018/cssVars";
 import { buildCurrencyPicker } from "app/client/widgets/CurrencyPicker";
@@ -109,31 +110,33 @@ export class NumericTextBox extends NTextBox {
           testId("numeric-currency"),
         ),
       ]),
-      cssLabel(t("Decimals")),
-      cssRow(
-        cssNumericSpinner(
-          minDecimals,
-          {
-            label: t("min"),
-            minValue: 0,
-            maxValue: 20,
-            defaultValue: defaultMin,
-            disabled,
-            save: setMinDecimals,
-          },
-          testId("numeric-min-decimals"),
-        ),
-        cssNumericSpinner(
-          maxDecimals,
-          {
-            label: t("max"),
-            minValue: 0,
-            maxValue: 20,
-            defaultValue: defaultMax,
-            disabled,
-            save: setMaxDecimals,
-          },
-          testId("numeric-max-decimals"),
+      dom("div", { role: "group" }, regionLabelledBy("numeric-decimals-label"),
+        cssLabel(t("Decimals"), { id: "numeric-decimals-label" }),
+        cssRow(
+          cssNumericSpinner(
+            minDecimals,
+            {
+              label: t("min"),
+              minValue: 0,
+              maxValue: 20,
+              defaultValue: defaultMin,
+              disabled,
+              save: setMinDecimals,
+            },
+            testId("numeric-min-decimals"),
+          ),
+          cssNumericSpinner(
+            maxDecimals,
+            {
+              label: t("max"),
+              minValue: 0,
+              maxValue: 20,
+              defaultValue: defaultMax,
+              disabled,
+              save: setMaxDecimals,
+            },
+            testId("numeric-max-decimals"),
+          ),
         ),
       ),
     ];

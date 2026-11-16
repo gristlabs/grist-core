@@ -16,8 +16,8 @@
 import { allCommands } from "app/client/components/commands";
 import { makeT } from "app/client/lib/localization";
 import { AppModel } from "app/client/models/AppModel";
-import { hoverTooltip } from "app/client/ui/tooltips";
 import { createVersionFooter } from "app/client/ui/VersionFooter";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { colors, testId, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { unstyledButton } from "app/client/ui2018/unstyled";
@@ -62,14 +62,12 @@ export function createAccessibilityTools(appModel: AppModel): DomContents {
       // hide the visible text from screen readers to prevent duplicate labels with the visually hidden one
       cssLinkText(t("Accessibility"), { "aria-hidden": "true" }),
       dom.maybe(appModel.screenReaderMode, () => {
-        return [
-          visuallyHidden(t("(Screen reader improvements enabled)")),
-          cssContextIcon(
-            "VolumeUp",
-            testId("accessibility-shortcut-sr-icon"),
-            hoverTooltip(t("Screen reader improvements enabled")),
-          ),
-        ];
+        return cssContextIcon(
+          "VolumeUp",
+          { role: "button", tabindex: "0" },
+          testId("accessibility-shortcut-sr-icon"),
+          iconLabel(t("Screen reader improvements enabled"), { instantTooltip: true }),
+        );
       }),
       cssKeyboardShortcut(
         "F4",

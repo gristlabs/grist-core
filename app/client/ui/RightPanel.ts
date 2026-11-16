@@ -44,6 +44,7 @@ import { linkId, NoLink, selectBy } from "app/client/ui/selectBy";
 import { VisibleFieldsConfig } from "app/client/ui/VisibleFieldsConfig";
 import { WidgetCreatorSectionConfig } from "app/client/ui/WidgetCreatorSectionConfig";
 import { getTelemetryWidgetTypeFromVS, getWidgetTypes } from "app/client/ui/widgetTypesMap";
+import { iconLabel, regionLabel, regionLabelledBy } from "app/client/ui2018/a11yLabels";
 import { ariaTabs } from "app/client/ui2018/ariaTabs";
 import { basicButton, primaryButton } from "app/client/ui2018/buttons";
 import { buttonSelect } from "app/client/ui2018/buttonSelect";
@@ -218,12 +219,15 @@ export class RightPanel extends Disposable {
   }
 
   private _buildToolHeader(tool: IExtraTool) {
-    return cssTopBarItem(cssTopBarIcon(tool.icon), tool.label,
-      cssHoverCircle(cssHoverIcon("CrossBig"),
+    return cssTopBarGenericItem(cssTopBarIcon(tool.icon), tool.label,
+      cssHoverCircle(
+        { type: "button" },
+        iconLabel(t("Close panel")),
+        cssHoverIcon("CrossBig"),
         dom.on("click", () => this._gristDoc.showTool("none")),
         testId("right-tool-close"),
       ),
-      cssTopBarItem.cls("-selected", true),
+      cssTopBarGenericItem.cls("-selected", true),
     );
   }
 
@@ -256,6 +260,7 @@ export class RightPanel extends Disposable {
       if (!use(this._isOpen)) { return null; }
       const tool = use(this._extraTool);
       if (tool) { return tabContentToDom(tool.content); }
+      if (!use(this._hasActiveWidget)) { return null; }
       const isForm = use(this._isForm);
 
       return [
@@ -266,12 +271,10 @@ export class RightPanel extends Disposable {
                 dom.create(this._buildPageFormHeader.bind(this)),
                 dom.create(() => this._buildPageWidgetContent(isForm)),
               ] :
-              use(this._hasActiveWidget) ?
-                [
-                  dom.create(this._buildPageWidgetHeader.bind(this)),
-                  dom.create(() => this._buildPageWidgetContent(isForm)),
-                ] :
-                null,
+              [
+                dom.create(this._buildPageWidgetHeader.bind(this)),
+                dom.create(() => this._buildPageWidgetContent(isForm)),
+              ],
           ),
           testId("right-tabpanel-pagewidget"),
         ),
@@ -346,14 +349,15 @@ export class RightPanel extends Disposable {
           ),
           cssSeparator(),
           dom.maybe<FieldBuilder | null>(fieldBuilder, builder => [
-            cssLabel(t("COLUMN TYPE")),
+            cssLabel(t("COLUMN TYPE"), { id: "column-type-label" }),
             cssSection(
               builder.buildSelectTypeDom(),
             ),
             cssSection(
+              { role: "group" },
+              // Label is only rendered when multiple cell formats exist.
+              regionLabelledBy("cell-format-label"),
               builder.buildSelectWidgetDom(),
-            ),
-            cssSection(
               builder.buildConfigDom(),
             ),
             builder.buildColorConfigDom(),
@@ -550,7 +554,7 @@ export class RightPanel extends Disposable {
 
       domComputed((use) => {
         if (use(this._pageWidgetType) !== "record") { return null; }
-        return dom("div", { "role": "group", "aria-labelledby": "row-style-label" },
+        return dom("div", { role: "group" }, regionLabelledBy("row-style-label"),
           cssSeparator(),
           cssGroupLabel(t("Row style"), { id: "row-style-label" }),
           dom.create(rowHeightConfigTable, activeSection.optionsObj),
@@ -561,7 +565,8 @@ export class RightPanel extends Disposable {
       }),
 
       dom.maybe(use => use(this._pageWidgetType) === "chart", () =>
-        dom("div", { "role": "group", "aria-label": t("Chart options") },
+        dom("div", { role: "group" },
+          regionLabel(t("Chart options")),
           cssGroupLabel(t("CHART TYPE")),
           vct._buildChartConfigDom(),
         ),
@@ -860,7 +865,7 @@ export class RightPanel extends Disposable {
     });
     return [
       this._disableIfReadonly(),
-      dom("div", { "role": "group", "aria-labelledby": "data-table-label" },
+      dom("div", { role: "group" }, regionLabelledBy("data-table-label"),
         cssGroupLabel(t("DATA TABLE"), { id: "data-table-label" }),
         cssRow(
           cssIcon("TypeTable"), cssDataLabel(t("SOURCE DATA")),
@@ -872,7 +877,7 @@ export class RightPanel extends Disposable {
           cssRow(cssIcon("Pivot"), cssDataLabel(t("GROUPED BY"), { id: "data-grouped-by-label" })),
           cssRow(domComputed(groupedBy, cols => cssList(
             cols.map(c => cssListItem(dom.text(c.label), testId("pwc-groupedBy-col"))),
-            { "aria-labelledby": "data-grouped-by-label" },
+            regionLabelledBy("data-grouped-by-label"),
           ))),
 
           testId("pwc-groupedBy"),
@@ -903,13 +908,14 @@ export class RightPanel extends Disposable {
 
       dom.maybe(use => !use(activeSection.isRaw) && !use(activeSection.isRecordCard), () => [
         cssSeparator(),
-        cssLabel(t("SELECT BY")),
+        cssLabel(t("SELECT BY"), { id: "select-by-label" }),
         cssRow(
           dom.update(
             select(link, linkOptions, { defaultLabel: t("Select widget") }),
             dom.on("click", () => {
               refreshTrigger.set(!refreshTrigger.get());
             }),
+            { "aria-describedby": "select-by-label" },
           ),
           testId("right-select-by"),
         ),
@@ -924,7 +930,7 @@ export class RightPanel extends Disposable {
         return selectorFor.length ? [
           cssGroupLabel(t("SELECTOR FOR"), { id: "data-selector-for-label" }, testId("selector-for")),
           cssRow(cssList(
-            { "aria-labelledby": "data-selector-for-label" },
+            regionLabelledBy("data-selector-for-label"),
             selectorFor.map(sec => this._buildSectionItem(sec)),
           )),
         ] : null;
@@ -1107,7 +1113,7 @@ export class RightPanel extends Disposable {
           ),
           dom.maybe<FieldBuilder | null>(fieldBuilder, builder => [
             cssSeparator(),
-            cssLabel(t("COLUMN TYPE")),
+            cssLabel(t("COLUMN TYPE"), { id: "column-type-label" }),
             cssSection(
               builder.buildSelectTypeDom(),
             ),
@@ -1131,9 +1137,9 @@ export class RightPanel extends Disposable {
         ),
         cssRow(
           buttonSelect(box.prop("alignment"), [
-            { value: "left",   icon: "LeftAlign" },
-            { value: "center", icon: "CenterAlign" },
-            { value: "right",  icon: "RightAlign" },
+            { value: "left",   icon: "LeftAlign", tooltip: t("Align left") },
+            { value: "center", icon: "CenterAlign", tooltip: t("Align center") },
+            { value: "right",  icon: "RightAlign", tooltip: t("Align right") },
           ]),
           dom.autoDispose(box.prop("alignment").addListener(() => box.save().catch(reportError))),
         ),
@@ -1249,7 +1255,7 @@ const cssTopBarTabList = styled("div", `
   width: 100%;
 `);
 
-const cssTopBarItem = styled(unstyledButton, `
+const cssTopBarItemStyles = `
   flex: 1 1 0px;
   height: 100%;
   background-color: ${theme.rightPanelTabBg};
@@ -1286,7 +1292,10 @@ const cssTopBarItem = styled(unstyledButton, `
     color: ${theme.rightPanelTabHoverFg};
     --icon-color: ${theme.rightPanelTabIconHover};
   }
-`);
+`;
+
+const cssTopBarItem = styled(unstyledButton, cssTopBarItemStyles);
+const cssTopBarGenericItem = styled("div", cssTopBarItemStyles);
 
 const cssTopBarIcon = styled(icon, `
   flex: none;
@@ -1296,7 +1305,7 @@ const cssTopBarIcon = styled(icon, `
   background-color: var(--icon-color);
 `);
 
-const cssHoverCircle = styled("div", `
+const cssHoverCircle = styled(unstyledButton, `
   margin-left: auto;
   margin-right: 8px;
   width: 32px;

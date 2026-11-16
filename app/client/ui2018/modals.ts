@@ -1,14 +1,17 @@
+import { onceAttached } from "app/client/lib/domUtils";
 import { FocusLayer } from "app/client/lib/FocusLayer";
 import { enableTabTrap, kbFocusHighlighterClass, lockFocusUntilRemoved } from "app/client/lib/focusUtils";
 import { makeT } from "app/client/lib/localization";
 import { reportError } from "app/client/models/errors";
 import { cssInput } from "app/client/ui/cssInput";
 import { prepareForTransition, TransitionWatcher } from "app/client/ui/transitions";
+import { regionLabelledBy } from "app/client/ui2018/a11yLabels";
 import { bigBasicButton, bigDangerButton, bigPrimaryButton, cssButton } from "app/client/ui2018/buttons";
 import { labeledSquareCheckbox } from "app/client/ui2018/checkbox";
 import { mediaSmall, testId, theme, vars } from "app/client/ui2018/cssVars";
 import { loadingSpinner } from "app/client/ui2018/loaders";
 import { cssMenuElem } from "app/client/ui2018/menus";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { waitGrainObs } from "app/common/gutil";
 import { MaybePromise } from "app/plugin/gutil";
 
@@ -669,11 +672,14 @@ const autoLabelledModalTitle = (...args: IDomArgs<HTMLDivElement>) => dom(
   "div",
   { id: uniqueId("modal-title-") },
   (el) => {
-    // Elements are build bottom-up, so our ancestors (incl. the role=dialog container) aren't attached yet at
-    // construction time. Wait for the next tick when the parent should exist.
-    setTimeout(() => {
-      el.closest('[role="dialog"]')?.setAttribute("aria-labelledby", el.id);
-    }, 0);
+    // Elements are built bottom-up, so the role=dialog ancestor isn't available at construction
+    // time. Once this title is attached, label the dialog.
+    onceAttached(el, () => {
+      const dialog = el.closest<HTMLElement>('[role="dialog"]');
+      if (dialog) {
+        dom.update(dialog, regionLabelledBy(el.id));
+      }
+    });
   },
   ...args,
 );
@@ -711,7 +717,7 @@ export const cssModalButtons = styled("div", `
   }
 `);
 
-export const cssModalCloseButton = styled("div", `
+export const cssModalCloseButton = styled(unstyledButton, `
   align-self: flex-end;
   margin: -8px;
   padding: 4px;

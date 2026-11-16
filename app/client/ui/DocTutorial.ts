@@ -5,14 +5,15 @@ import { logTelemetryEvent } from "app/client/lib/telemetry";
 import { getWelcomeHomeUrl } from "app/client/lib/urlUtils";
 import { urlState } from "app/client/models/gristUrlState";
 import { renderer } from "app/client/ui/DocTutorialRenderer";
-import { cssPopupBody, FLOATING_POPUP_TOOLTIP_KEY, FloatingPopup, PopupPosition } from "app/client/ui/FloatingPopup";
+import { cssPopupBody, FloatingPopup, PopupPosition } from "app/client/ui/FloatingPopup";
 import { sanitizeTutorialHTML } from "app/client/ui/sanitizeHTML";
-import { hoverTooltip, setHoverTooltip } from "app/client/ui/tooltips";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { basicButton, primaryButton, textButton } from "app/client/ui2018/buttons";
 import { mediaXSmall, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { loadingSpinner } from "app/client/ui2018/loaders";
 import { confirmModal, modal } from "app/client/ui2018/modals";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { parseUrlId } from "app/common/gristUrls";
 
 import { Disposable, dom, Holder, makeTestId, Observable, styled } from "grainjs";
@@ -136,11 +137,11 @@ export class DocTutorial extends Disposable {
               dom("div", (elem) => { elem.innerHTML = slide.boxContent!; }),
             ),
             dom.on("click", (ev) => {
-              if ((ev.target as HTMLElement).tagName !== "IMG") {
-                return;
-              }
-
-              this._openLightbox((ev.target as HTMLImageElement).src);
+              const thumb = (ev.target as HTMLElement).closest(".doc-tutorial-popup-thumbnail");
+              if (!(thumb instanceof HTMLButtonElement)) { return; }
+              const img = thumb.querySelector("img");
+              if (!img) { return; }
+              this._openLightbox(img.src);
             }),
             this._initializeImages(),
           ],
@@ -159,10 +160,12 @@ export class DocTutorial extends Disposable {
           return [
             cssProgressBar(
               range(slides.length).map(i => cssProgressBarDot(
-                hoverTooltip(slides[i].slideTitle, {
-                  closeOnClick: false,
-                  key: FLOATING_POPUP_TOOLTIP_KEY,
-                }),
+                { type: "button" },
+                iconLabel(
+                  t("{{- slideTitle}} (step {{n}}/{{total}})", {
+                    n: i + 1, total: numSlides, slideTitle: slides[i].slideTitle,
+                  }),
+                ),
                 cssProgressBarDot.cls("-current", i === slideIndex),
                 i === slideIndex ? null : dom.on("click", () => this._changeSlide(i)),
                 testId(`popup-slide-${i + 1}`),
@@ -370,21 +373,20 @@ export class DocTutorial extends Disposable {
   private _initializeImages() {
     return (element: HTMLElement) => {
       setTimeout(() => {
-        const imgs = element.querySelectorAll("img");
-        for (const img of imgs) {
-          // Re-assigning src to itself is a neat way to restart a GIF.
-          // eslint-disable-next-line no-self-assign
-          img.src = img.src;
-
-          setHoverTooltip(img, t("Click to expand"), {
-            key: FLOATING_POPUP_TOOLTIP_KEY,
-            modifiers: {
-              flip: {
-                boundariesElement: "scrollParent",
-              },
-            },
-            placement: "bottom",
-          });
+        // Make sure all thumbnails are buttons.
+        const thumbs = element.querySelectorAll<HTMLElement>(".doc-tutorial-popup-thumbnail");
+        for (const thumb of thumbs) {
+          const button = thumb.tagName === "BUTTON" ? thumb : upgradeThumbnailToButton(thumb);
+          const img = button.querySelector("img");
+          if (img) {
+            // Re-assigning src to itself is a neat way to restart a GIF.
+            // eslint-disable-next-line no-self-assign
+            img.src = img.src;
+            if (!img.hasAttribute("alt")) {
+              img.setAttribute("alt", "");
+            }
+          }
+          iconLabel(t("Click to expand"))(button);
         }
       }, 0);
     };
@@ -395,7 +397,10 @@ export class DocTutorial extends Disposable {
       this.onDispose(ctl.close);
       return [
         cssFullScreenModal.cls(""),
-        cssModalCloseButton("CrossBig",
+        cssModalCloseButton(
+          { type: "button" },
+          iconLabel(t("Close")),
+          icon("CrossBig"),
           dom.on("click", () => ctl.close()),
           testId("lightbox-close"),
         ),
@@ -410,6 +415,14 @@ export class DocTutorial extends Disposable {
       ],
     });
   }
+}
+
+function upgradeThumbnailToButton(thumb: HTMLElement): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = thumb.className;
+  thumb.replaceWith(button);
+  return button;
 }
 
 const cssPopupFooter = styled("div", `
@@ -436,7 +449,7 @@ const cssProgressBar = styled("div", `
   flex-wrap: wrap;
 `);
 
-const cssProgressBarDot = styled("div", `
+const cssProgressBarDot = styled(unstyledButton, `
   width: 10px;
   height: 10px;
   border-radius: 5px;
@@ -480,7 +493,7 @@ const cssFullScreenModal = styled("div", `
   padding: 0px;
 `);
 
-const cssModalCloseButton = styled(icon, `
+const cssModalCloseButton = styled(unstyledButton, `
   align-self: flex-end;
   flex-shrink: 0;
   height: 24px;

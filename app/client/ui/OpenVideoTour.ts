@@ -3,6 +3,7 @@ import { logTelemetryEvent } from "app/client/lib/telemetry";
 import { getMainOrgUrl } from "app/client/models/gristUrlState";
 import { cssLinkText, cssPageButton, cssPageEntry, cssPageIcon } from "app/client/ui/LeftPanelCommon";
 import { YouTubePlayer } from "app/client/ui/YouTubePlayer";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { cssModalCloseButton, modal } from "app/client/ui2018/modals";
@@ -45,6 +46,8 @@ export function openVideoTour(refElement: HTMLElement) {
       return [
         cssModal.cls(""),
         cssModalCloseButton(
+          { type: "button" },
+          iconLabel(t("Close")),
           cssCloseIcon("CrossBig"),
           dom.on("click", () => ctl.close()),
           testId("close"),

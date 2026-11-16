@@ -15,8 +15,8 @@ import { manageTeamUsersApp } from "app/client/ui/OpenUserManager";
 import { UpgradeButton } from "app/client/ui/ProductUpgrades";
 import { buildShareMenuButton } from "app/client/ui/ShareMenu";
 import { SupportGristButton } from "app/client/ui/SupportGristButton";
-import { hoverTooltip } from "app/client/ui/tooltips";
 import { cssHoverCircle, cssTopBarBtn } from "app/client/ui/TopBarCss";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { docBreadcrumbs } from "app/client/ui2018/breadcrumbs";
 import { basicButton } from "app/client/ui2018/buttons";
 import { isNarrowScreenObs, testId, theme } from "app/client/ui2018/cssVars";
@@ -133,19 +133,17 @@ export function createTopBarDoc(owner: MultiHolder, appModel: AppModel, pageMode
       topBarUndoBtn("Undo",
         dom.on("click", () => state.isUndoDisabled.get() || allCommands.undo.run()),
         dom.hide(use => use(isSearchOpen)),
-        hoverTooltip(t("Undo"), { key: "topBarBtnTooltip" }),
         cssHoverCircle.cls("-disabled", use => use(state.isUndoDisabled) || !use(isUndoRedoAvailable)),
         ariaDisabled(state.isUndoDisabled),
-        dom.attr("aria-label", t("Undo")),
+        iconLabel(t("Undo"), { instantTooltip: true }),
         testId("undo"),
       ),
       topBarUndoBtn("Redo",
         dom.on("click", () => state.isRedoDisabled.get() || allCommands.redo.run()),
         dom.hide(use => use(isSearchOpen)),
-        hoverTooltip(t("Redo"), { key: "topBarBtnTooltip" }),
         cssHoverCircle.cls("-disabled", use => use(state.isRedoDisabled) || !use(isUndoRedoAvailable)),
         ariaDisabled(state.isRedoDisabled),
-        dom.attr("aria-label", t("Redo")),
+        iconLabel(t("Redo"), { instantTooltip: true }),
         testId("redo"),
       ),
       cssSpacer(),
@@ -170,7 +168,7 @@ export function createTopBarDoc(owner: MultiHolder, appModel: AppModel, pageMode
 function buildShowDiscussionButton(gristDoc: GristDoc) {
   return cssHoverCircle({ style: `margin: 5px; position: relative;` },
     cssTopBarBtn("Chat", dom.cls("tour-share-icon")),
-    hoverTooltip("Comments", { key: "topBarBtnTooltip" }),
+    iconLabel(t("Comments"), { instantTooltip: true }),
     testId("open-discussion"),
     dom.on("click", () => {
       gristDoc.showTool("discussion");

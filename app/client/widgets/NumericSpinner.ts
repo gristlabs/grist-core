@@ -4,6 +4,7 @@ import { clamp, numberOrDefault } from "app/common/gutil";
 import { MaybePromise } from "app/plugin/gutil";
 
 import { BindableValue, dom, DomElementArg, IDomArgs, makeTestId, Observable, styled } from "grainjs";
+import { uniqueId } from "underscore";
 
 const testId = makeTestId("test-numeric-spinner-");
 
@@ -63,11 +64,12 @@ export function numericSpinner(
   const incrementValue = (opts: { saveValue?: boolean } = {}) => shiftValue(1, opts);
   const decrementValue = (opts: { saveValue?: boolean } = {}) => shiftValue(-1, opts);
 
+  const labelId = label ? uniqueId("numeric-spinner-label-") : undefined;
   return cssNumericSpinner(
     disabled ? cssNumericSpinner.cls("-disabled", disabled) : null,
-    label ? cssNumLabel(label) : null,
+    label ? cssNumLabel(label, { id: labelId }) : null,
     inputElement = cssNumInput(
-      { type: "number" },
+      { "type": "number", "aria-describedby": labelId },
       dom.prop("value", value),
       defaultValue !== undefined ? dom.prop("placeholder", defaultValue) : null,
       dom.onKeyDown({
@@ -146,6 +148,7 @@ const cssNumInput = styled("input", `
   color: ${theme.inputFg};
   background-color: transparent;
   border: none;
+  border-radius: 3px;
   outline: none;
   -moz-appearance: textfield;
 

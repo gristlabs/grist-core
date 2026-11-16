@@ -8,7 +8,7 @@ import { GristDoc } from "app/client/components/GristDoc";
 import { renderAllRows } from "app/client/components/Printing";
 import RecordLayout from "app/client/components/RecordLayout";
 import { viewCommands } from "app/client/components/RegionFocusSwitcher";
-import { isEventOnLink } from "app/client/lib/domUtils";
+import { ariaDisabled, isEventOnLink } from "app/client/lib/domUtils";
 import kd from "app/client/lib/koDom";
 import koDomScrolly from "app/client/lib/koDomScrolly";
 import { makeT } from "app/client/lib/localization";
@@ -23,8 +23,10 @@ import { ViewSectionRec } from "app/client/models/entities/ViewSectionRec";
 import { CardContextMenu } from "app/client/ui/CardContextMenu";
 import { FieldContextMenu } from "app/client/ui/FieldContextMenu";
 import { descriptionInfoTooltip } from "app/client/ui/tooltips";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { isNarrowScreen } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { indexOf } from "app/common/gutil";
 import { UIRowId } from "app/plugin/GristAPI";
 
@@ -448,23 +450,35 @@ export default class DetailView extends BaseView {
             `${this.cursor.rowIndex()! + 1} of ${this.getLastDataRowIndex() + 1}`),
         ),
         dom("div.detail-buttons",
-          dom("div.detail-button.detail-left",
+          unstyledButton(
+            iconLabel(t("Previous record")),
+            dom.cls("detail-button"),
+            dom.cls("detail-left"),
             icon("ArrowLeft"),
             dom.on("click", () => { this.cursor.rowIndex(this.cursor.rowIndex()! - 1); }),
             dom.cls("disabled", use => use(this.cursor.rowIndex) === 0),
+            ariaDisabled(use => use(this.cursor.rowIndex) === 0),
           ),
-          dom("div.detail-button.detail-right",
+          unstyledButton(
+            iconLabel(t("Next record")),
+            dom.cls("detail-button"),
+            dom.cls("detail-right"),
             icon("ArrowRight"),
             dom.on("click", () => { this.cursor.rowIndex(this.cursor.rowIndex()! + 1); }),
             dom.cls("disabled", use => use(this.cursor.rowIndex)! >= this.viewData.all().length - 1),
+            ariaDisabled(use => use(this.cursor.rowIndex)! >= this.viewData.all().length - 1),
           ),
-          dom("div.detail-button.detail-add-btn",
+          unstyledButton(
+            iconLabel(t("Add record")),
+            dom.cls("detail-button"),
+            dom.cls("detail-add-btn"),
             icon("Plus"),
             dom.on("click", () => {
               const addRowIndex = this.viewData.getRowIndex("new");
               this.cursor.rowIndex(addRowIndex);
             }),
             dom.cls("disabled", use => this.viewData.getRowId(use(this.cursor.rowIndex)!) === "new"),
+            ariaDisabled(use => this.viewData.getRowId(use(this.cursor.rowIndex)!) === "new"),
           ),
         ),
       )),

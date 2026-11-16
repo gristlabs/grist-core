@@ -4,6 +4,7 @@ import { urlState } from "app/client/models/gristUrlState";
 import { createUserImage } from "app/client/ui/UserImage";
 import { cssMemberImage, cssMemberListItem, cssMemberPrimary,
   cssMemberSecondary, cssMemberText } from "app/client/ui/UserItem";
+import { regionLabelledBy } from "app/client/ui2018/a11yLabels";
 import { testId, theme, vars } from "app/client/ui2018/cssVars";
 import { menu, menuGroup, menuItemLink } from "app/client/ui2018/menus";
 import { PermissionDataWithExtraUsers } from "app/common/ActiveDocAPI";
@@ -105,7 +106,7 @@ export class ACLUsersPopup extends Disposable {
     return menu(() => {
       this.load().catch(noop);
       return [
-        { "aria-labelledby": "view-as-menu-header" },
+        regionLabelledBy("view-as-menu-header"),
         cssMenuHeader("view as", {
           id: "view-as-menu-header",
           role: "presentation",

@@ -10,6 +10,7 @@ import { ViewSectionRec } from "app/client/models/DocModel";
 import { ObjObservable } from "app/client/models/modelUtil";
 import { cssIcon, cssRow, cssSortFilterColumn } from "app/client/ui/RightPanelStyles";
 import { dropdownWithSearch } from "app/client/ui/searchDropdown";
+import { clarifyingLabel, iconLabel } from "app/client/ui2018/a11yLabels";
 import { textButton } from "app/client/ui2018/buttons";
 import { labeledLeftSquareCheckbox } from "app/client/ui2018/checkbox";
 import { theme } from "app/client/ui2018/cssVars";
@@ -183,15 +184,6 @@ export class SortConfig extends Disposable {
     return cssSortRow(
       dom.autoDispose(holder),
       cssSortFilterColumn(
-        dom.attr("aria-label", (use) => {
-          const ascending = use(isAscending);
-          return [
-            t("{{- columnName }} column", { columnName: column!.label }),
-            ascending ?
-              t("Sort in descending order (current: ascending)") :
-              t("Sort in ascending order (current: descending)"),
-          ].join(" - ");
-        }),
         dom.domComputed(isAscending, ascending =>
           cssSortIcon(
             "Sort",
@@ -202,13 +194,20 @@ export class SortConfig extends Disposable {
           ),
         ),
         cssLabel(column!.label),
+        clarifyingLabel(use => use(isAscending) ?
+          t("Sort in descending order (current: ascending)") :
+          t("Sort in ascending order (current: descending)"),
+        ),
         dom.on("click", () => {
           this._saveSort(Sort.flipSort(sortSpec.peek(), colRef));
         }),
         testId("column"),
       ),
       cssMenu(
-        { "aria-label": t("Sort options - {{- columnName }} column", { columnName: column!.label }) },
+        iconLabel(
+          t("Sort options - {{- columnName }} column", { columnName: column!.label }),
+          { tooltipText: t("Sort options") },
+        ),
         cssBigIconWrapper(
           cssIcon("Dots", dom.cls(cssBgAccent.className, hasSpecs)),
           testId("options-icon"),
@@ -224,7 +223,10 @@ export class SortConfig extends Disposable {
         ], menuOptions),
       ),
       cssSortIconBtn(
-        { "aria-label": t("Remove sort setting - {{- columnName }} column", { columnName: column!.label }) },
+        iconLabel(
+          t("Remove sort setting - {{- columnName }} column", { columnName: column!.label }),
+          { tooltipText: t("Remove") },
+        ),
         cssIcon("Remove"),
         dom.on("click", () => {
           const specs = sortSpec.peek();
@@ -327,6 +329,8 @@ const cssSortIconBtn = styled(unstyledButton, `
   flex: none;
   margin: 0 6px;
   cursor: pointer;
+  border-radius: 3px;
+  outline-offset: 2px;
   & .${cssIcon.className} {
     background-color: ${theme.controlSecondaryFg};
   }

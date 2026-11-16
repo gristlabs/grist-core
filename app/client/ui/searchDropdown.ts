@@ -6,6 +6,7 @@ import { ACIndexImpl, ACIndexOptions, ACItem, buildHighlightedDom, HighlightFunc
   normalizeText } from "app/client/lib/ACIndex";
 import { makeT } from "app/client/lib/localization";
 import { getOptionFull, SimpleList } from "app/client/lib/simpleList";
+import { inputLabel } from "app/client/ui2018/a11yLabels";
 import { theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { menuDivider } from "app/client/ui2018/menus";
@@ -147,9 +148,8 @@ class DropdownWithSearch<T> extends Disposable {
             "role": "combobox",
             "aria-autocomplete": "list",
             "aria-expanded": "true",
-            "aria-label": this._options.ariaLabelInput ||
-              this._options.placeholder || t("Search"),
           },
+          inputLabel(this._options.ariaLabelInput || this._options.placeholder || t("Search"), { showTooltip: false }),
           dom.on("input", () => { this._update(); }),
           dom.on("blur", () => setTimeout(() => this._inputElem.focus(), 0)),
         ),

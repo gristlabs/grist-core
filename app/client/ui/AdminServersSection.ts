@@ -15,8 +15,8 @@ import {
   RowStatus,
 } from "app/client/ui/AdminPanelCss";
 import { SectionItem } from "app/client/ui/SettingsLayout";
-import { hoverTooltip } from "app/client/ui/tooltips";
 import { TopProblem } from "app/client/ui/TopProblems";
+import { clarifyingLabel, iconLabel } from "app/client/ui2018/a11yLabels";
 import { textButton } from "app/client/ui2018/buttons";
 import { theme, vars } from "app/client/ui2018/cssVars";
 import { IconName } from "app/client/ui2018/IconList";
@@ -353,13 +353,16 @@ so that every server is configured the same way."))),
       cssServerStatus(cssServerPill(
         cssServerPill.cls(pill.cls),
         pill.label(),
-        hoverTooltip(pill.tip(), { key: "serverPill" }),
+        clarifyingLabel(pill.tip(), { instantTooltip: true }),
         testId("pill"),
       )),
       cssServerAction(
         cssServerMenu(
           icon("Dots"),
-          dom.attr("aria-label", t("Options for {{workerId}}", { workerId: server.id })),
+          iconLabel(
+            t("Options for {{workerId}}", { workerId: server.id }),
+            { tooltipText: t("Options") },
+          ),
           menu(() => [
             menuItem(() => this._confirmDeregister(server),
               t("Deregister and release documents"), testId("deregister")),
@@ -666,7 +669,7 @@ const cssServerNoteIcon = styled("div", `
   margin-top: 2px;
 `);
 
-const cssServerPill = styled("div", `
+const cssServerPill = styled(unstyledButton, `
   flex-shrink: 0;
   padding: 3px 10px;
   border-radius: 999px;

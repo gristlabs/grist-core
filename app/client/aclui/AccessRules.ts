@@ -18,6 +18,7 @@ import { reportError, UserError } from "app/client/models/errors";
 import { TableData } from "app/client/models/TableData";
 import { shadowScroll } from "app/client/ui/shadowScroll";
 import { withInfoTooltip } from "app/client/ui/tooltips";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { bigBasicButton, bigPrimaryButton } from "app/client/ui2018/buttons";
 import { squareCheckbox } from "app/client/ui2018/checkbox";
 import { mediaSmall, testId, theme } from "app/client/ui2018/cssVars";
@@ -916,8 +917,14 @@ class TableRules extends Disposable {
   public buildDom() {
     return cssSection(
       cssSectionHeading(
-        dom("span", t("Rules for table "), cssTableName(this._accessRules.getTableTitle(this.tableId))),
+        dom("span",
+          { id: `rule-table-header-${this.tableId}` },
+          t("Rules for table "),
+          cssTableName(this._accessRules.getTableTitle(this.tableId)),
+        ),
         cssIconButton(icon("Dots"), { style: "margin-left: auto" },
+          { "aria-describedby": `rule-table-header-${this.tableId}` },
+          iconLabel(t("Context menu")),
           menu(() => [
             menuItemAsync(() => this._addColumnRuleSet(), t("Add column rule")),
             menuItemAsync(() => this._addDefaultRuleSet(), t("Add table-wide rule")),
@@ -1228,6 +1235,7 @@ abstract class ObsRuleSet extends Disposable {
             { style: "min-height: 28px" },
             cssCellIcon(
               cssIconButton(icon("Plus"),
+                iconLabel(t("Add a condition")),
                 dom.on("click", () => this.addRulePart(null)),
                 testId("rule-add"),
               ),
@@ -1585,6 +1593,7 @@ class SpecialObsRuleSet extends ColumnObsRuleSet {
                 cssCellIcon(
                   cssIconButton(
                     icon("Plus"),
+                    iconLabel(t("Add a condition")),
                     dom.on("click", () => this.addRulePart(null)),
                     testId("rule-add"),
                   ),
@@ -2060,6 +2069,7 @@ class ObsRulePart extends Disposable {
           (this._isNonFirstBuiltIn() ?
             null :
             cssIconButton(icon("Plus"),
+              iconLabel(t("Add a condition")),
               dom.on("click", () => this._ruleSet.addRulePart(this)),
               testId("rule-add"),
             )
@@ -2092,6 +2102,7 @@ class ObsRulePart extends Disposable {
         cssCellIconWithMargins(
           dom.maybe(use => !this.isBuiltIn() && !use(this._showMemoEditor), () =>
             cssIconButton(icon("Memo"),
+              iconLabel(t("Message")),
               dom.on("click", () => {
                 this._showMemoEditor.set(true);
                 // Note that focus is set when the memo icon is clicked, and not when
@@ -2108,6 +2119,7 @@ class ObsRulePart extends Disposable {
           (this.isBuiltIn() ?
             null :
             cssIconButton(icon("Remove"),
+              iconLabel(t("Remove")),
               dom.on("click", () => this._ruleSet.removeRulePart(this)),
               testId("rule-remove"),
             )

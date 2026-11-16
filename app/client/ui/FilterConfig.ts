@@ -4,10 +4,12 @@ import { ViewSectionRec } from "app/client/models/DocModel";
 import { attachColumnFilterMenu } from "app/client/ui/ColumnFilterMenu";
 import { addFilterMenu } from "app/client/ui/FilterBar";
 import { cssIcon, cssPinButton, cssRow, cssSortFilterColumn } from "app/client/ui/RightPanelStyles";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { textButton } from "app/client/ui2018/buttons";
 import { theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { unstyledButton } from "app/client/ui2018/unstyled";
+import { visuallyHidden } from "app/client/ui2018/visuallyHidden";
 
 import { Computed, Disposable, dom, makeTestId, styled } from "grainjs";
 import { IMenuOptions } from "popweasel";
@@ -51,12 +53,10 @@ export class FilterConfig extends Disposable {
               cssFilterIcon("FilterSimple",
                 cssFilterIcon.cls("-accent", use => !use(filter.isSaved) || !use(pinned.isSaved)),
                 testId("filter-icon"),
+                visuallyHidden(t("Filter")),
               ),
             ),
             cssLabel(dom.text(fieldOrColumn.label)),
-            dom.attr("aria-label", use =>
-              t("{{- columnName }} column filters", { columnName: use(fieldOrColumn.label) }),
-            ),
             attachColumnFilterMenu(filterInfo, {
               popupOptions: {
                 placement: "bottom-end",
@@ -71,9 +71,19 @@ export class FilterConfig extends Disposable {
           ),
           cssPinFilterButton(
             icon("PinTilted"),
-            dom.attr("aria-label", use => use(isPinned) ?
-              t("Unpin filter - {{- columnName}} column (current: pinned)", { columnName: use(fieldOrColumn.label) }) :
-              t("Pin filter - {{- columnName}} column (current: unpinned)", { columnName: use(fieldOrColumn.label) }),
+            iconLabel(
+              use => use(isPinned) ?
+                t("Unpin filter - {{- columnName}} column (current: pinned)", {
+                  columnName: use(fieldOrColumn.label),
+                }) :
+                t("Pin filter - {{- columnName}} column (current: unpinned)", {
+                  columnName: use(fieldOrColumn.label),
+                }),
+              {
+                tooltipText: use => use(isPinned) ?
+                  t("Unpin", { columnName: use(fieldOrColumn.label) }) :
+                  t("Pin", { columnName: use(fieldOrColumn.label) }),
+              },
             ),
             dom.on("click", () => this._section.setFilter(fieldOrColumn.origCol().origColRef(), {
               pinned: !isPinned.peek(),
@@ -84,8 +94,9 @@ export class FilterConfig extends Disposable {
           cssIconWrapper(
             cssRemoveFilterButton(
               cssIcon("Remove"),
-              dom.attr("aria-label", use =>
-                t("remove filter - {{- columnName}} column", { columnName: use(fieldOrColumn.label) }),
+              iconLabel(
+                use => t("remove filter - {{- columnName}} column", { columnName: use(fieldOrColumn.label) }),
+                { tooltipText: t("Remove") },
               ),
               dom.on("click",
                 () => this._section.setFilter(fieldOrColumn.origCol().origColRef(), {
@@ -144,6 +155,8 @@ const cssRemoveFilterButton = styled(unstyledButton, `
   flex: none;
   margin: 0 6px;
   cursor: pointer;
+  border-radius: 3px;
+  outline-offset: 2px;
   & .${cssIcon.className} {
     background-color: ${theme.controlSecondaryFg};
   }

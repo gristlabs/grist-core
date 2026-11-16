@@ -5,12 +5,13 @@ import { AppModel } from "app/client/models/AppModel";
 import { ConnectState } from "app/client/models/ConnectState";
 import { urlState } from "app/client/models/gristUrlState";
 import { Expirable, IAppError, Notification, Notifier, NotifyAction, Progress } from "app/client/models/NotifyModel";
-import { hoverTooltip } from "app/client/ui/tooltips";
 import { cssHoverCircle, cssTopBarBtn } from "app/client/ui/TopBarCss";
+import { clarifyingLabel, iconLabel } from "app/client/ui2018/a11yLabels";
 import { isNarrowScreenObs, theme, vars } from "app/client/ui2018/cssVars";
 import { IconName } from "app/client/ui2018/IconList";
 import { icon } from "app/client/ui2018/icons";
 import { menuCssClass } from "app/client/ui2018/menus";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { Memo, MemoKind } from "app/common/ACLPermissions";
 import { commonUrls } from "app/common/gristUrls";
 
@@ -102,13 +103,11 @@ function buildMemos(memos: Memo[]) {
     kinds.map((kind) => {
       const items = memos.filter(m => m.kind === kind);
       if (!items.length) { return null; }
-      // The icon carries the kind visually; give it a label and role so screen readers announce it.
       const label = memoKindTitle[kind]();
       return cssToastMemoGroup(
         testId(`toast-memo-group-${kind}`),
         items.map(memo => cssToastMemo(
-          cssToastMemoIcon(memoKindIcon[kind],
-            dom.attr("role", "img"), dom.attr("aria-label", label), dom.attr("title", label)),
+          cssToastMemoIcon(memoKindIcon[kind], { role: "button", tabindex: "0" }, iconLabel(label)),
           dom("div", memo.text, testId("toast-memo")),
         )),
       );
@@ -136,8 +135,11 @@ function buildNotificationDom(item: Notification, options: IBeaconOpenOptions) {
       item.options.memos.length ? buildMemos(item.options.memos) : null,
     ),
     dom.maybe(item.options.canUserClose, () =>
-      cssToastClose(testId("toast-close"),
-        "✕",
+      cssToastClose(
+        { type: "button" },
+        clarifyingLabel(t("Close")),
+        testId("toast-close"),
+        dom("span", "✕", { "aria-hidden": "true" }),
         dom.on("click", () => item.dispose()),
       ),
     ),
@@ -169,7 +171,7 @@ export function buildNotifyMenuButton(notifier: Notifier, appModel: AppModel | n
         setPopupToCreateDom(elem, ctl => buildNotifyDropdown(ctl, notifier, appModel),
           { ...defaultMenuOptions, placement: "bottom-end" });
       },
-      hoverTooltip("Notifications", { key: "topBarBtnTooltip" }),
+      iconLabel(t("Notifications"), { instantTooltip: true }),
       testId("menu-btn"),
     ),
   );
@@ -387,7 +389,7 @@ const cssToastTitle = styled(cssToastText, `
   margin-bottom: 8px;
 `);
 
-const cssToastClose = styled("div", `
+const cssToastClose = styled(unstyledButton, `
   cursor: pointer;
   user-select: none;
   width: 16px;

@@ -7,11 +7,13 @@ import { RuleOwner } from "app/client/models/RuleOwner";
 import { buildHighlightedCode } from "app/client/ui/CodeHighlight";
 import { cssFieldFormula } from "app/client/ui/RightPanelStyles";
 import { withInfoTooltip } from "app/client/ui/tooltips";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { textButton } from "app/client/ui2018/buttons";
 import { COLOR_OPTION_NONE_TEXTS, ColorOption, colorSelect } from "app/client/ui2018/ColorSelect";
 import { theme, vars } from "app/client/ui2018/cssVars";
 import { cssDragger } from "app/client/ui2018/draggableList";
 import { icon } from "app/client/ui2018/icons";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { setupEditorCleanup } from "app/client/widgets/FieldEditor";
 import { createFloatingEditorOwner, FloatingEditor } from "app/client/widgets/FloatingEditor";
 import { cssError, openFormulaEditor } from "app/client/widgets/FormulaEditor";
@@ -193,7 +195,9 @@ export class ConditionalStyle extends Disposable {
           ),
         ),
         cssRemoveButton(
-          "Remove",
+          { type: "button" },
+          iconLabel(t("Remove")),
+          icon("Remove"),
           testId(`remove-rule-${index}`),
           dom.on("click", () => this._ruleOwner.removeRule(index)),
           dom.hide(this._disableAddRemoveRules),
@@ -312,10 +316,6 @@ export class ConditionalStyle extends Disposable {
   }
 }
 
-const cssIcon = styled(icon, `
-  flex: 0 0 auto;
-`);
-
 const cssLabel = styled("div", `
   text-transform: uppercase;
   margin: 16px 16px 12px 0px;
@@ -335,12 +335,15 @@ const cssRow = styled("div", `
   }
 `);
 
-const cssRemoveButton = styled(cssIcon, `
+const cssRemoveButton = styled(unstyledButton, `
   flex: none;
   margin: 6px;
   margin-right: 0px;
   transform: translateY(4px);
   cursor: pointer;
+  line-height: 0;
+  border-radius: 3px;
+  outline-offset: 1px;
   --icon-color: ${theme.controlSecondaryFg};
   &:hover {
     --icon-color: ${theme.controlFg};

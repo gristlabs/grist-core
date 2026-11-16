@@ -21,6 +21,7 @@ import { cssBlockedCursor, cssLabel, cssRow } from "app/client/ui/RightPanelStyl
 import { textButton } from "app/client/ui2018/buttons";
 import { buttonSelect, cssButtonSelect } from "app/client/ui2018/buttonSelect";
 import { IOptionFull, menu, select } from "app/client/ui2018/menus";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { DiffBox } from "app/client/widgets/DiffBox";
 import { CommentPopup, DiscussionModelImpl } from "app/client/widgets/DiscussionEditor";
 import { buildErrorDom } from "app/client/widgets/ErrorDom";
@@ -269,7 +270,7 @@ export class FieldBuilder extends Disposable {
       defaultWidget.onWrite(value => this.field.config.widget(value));
       const disabled = Computed.create(null, use => !use(this.field.config.sameWidgets));
       return [
-        cssLabel(t("CELL FORMAT")),
+        cssLabel(t("CELL FORMAT"), { id: "cell-format-label" }),
         cssRow(
           grainjsDom.autoDispose(defaultWidget),
           widgetOptions.length <= 2 ?
@@ -278,14 +279,14 @@ export class FieldBuilder extends Disposable {
               widgetOptions,
               cssButtonSelect.cls("-disabled", disabled),
             ) :
-            select(
+            grainjsDom.update(select(
               defaultWidget,
               widgetOptions,
               {
                 disabled,
                 defaultLabel: t("Mixed format"),
               },
-            ),
+            ), { "aria-describedby": "cell-format-label" }),
           testId("widget-select"),
         ),
       ];
@@ -316,38 +317,41 @@ export class FieldBuilder extends Disposable {
     return [
       cssRow(
         grainjsDom.autoDispose(holder),
-        select(selectType, this._availableTypes, {
-          disabled: use =>
+        grainjsDom.update(
+          select(selectType, this._availableTypes, {
+            disabled: use =>
             // If we are transforming column at this moment (applying a formula to change data),
-            use(this._isTransformingFormula) ||
-            // If this is a summary column
-            use(this.origColumn.disableModifyBase) ||
-            // If this is a two-way reference and the other half can't be modified (type change modifies other col)
-            (use(this.origColumn.hasReverse) && use(use(this.origColumn.reverseColModel).disableModify)) ||
-            // If there are multiple column selected, but all have different type than Any.
-            (use(this.field.config.multiselect) && !use(allFormulas)) ||
-            // If we are waiting for a server response
-            use(this.isCallPending),
-          menuCssClass: cssTypeSelectMenu.className,
-          defaultLabel: t("Mixed types"),
-          renderOptionArgs: (op) => {
-            if (["Ref", "RefList"].includes(selectType.get())) {
+              use(this._isTransformingFormula) ||
+              // If this is a summary column
+              use(this.origColumn.disableModifyBase) ||
+              // If this is a two-way reference and the other half can't be modified (type change modifies other col)
+              (use(this.origColumn.hasReverse) && use(use(this.origColumn.reverseColModel).disableModify)) ||
+              // If there are multiple column selected, but all have different type than Any.
+              (use(this.field.config.multiselect) && !use(allFormulas)) ||
+              // If we are waiting for a server response
+              use(this.isCallPending),
+            menuCssClass: cssTypeSelectMenu.className,
+            defaultLabel: t("Mixed types"),
+            renderOptionArgs: (op) => {
+              if (["Ref", "RefList"].includes(selectType.get())) {
               // Don't show tip if a reference column type is already selected.
-              return;
-            }
+                return;
+              }
 
-            if (op.value === "Ref") {
-              return this.gristDoc.behavioralPromptsManager.attachPopup("referenceColumns", {
-                popupOptions: {
-                  attach: `.${cssTypeSelectMenu.className}`,
-                  placement: "left-start",
-                },
-              });
-            } else {
-              return null;
-            }
-          },
-        }),
+              if (op.value === "Ref") {
+                return this.gristDoc.behavioralPromptsManager.attachPopup("referenceColumns", {
+                  popupOptions: {
+                    attach: `.${cssTypeSelectMenu.className}`,
+                    placement: "left-start",
+                  },
+                });
+              } else {
+                return null;
+              }
+            },
+          }),
+          { "aria-describedby": "column-type-label" },
+        ),
         testId("type-select"),
         grainjsDom.cls("tour-type-selector"),
         grainjsDom.cls(cssBlockedCursor.className, use =>
@@ -559,7 +563,8 @@ export class FieldBuilder extends Disposable {
               kf.row(
                 kd.toggleClass("fieldbuilder_settings_header", true),
                 kf.label(
-                  dom("div.fieldbuilder_settings_button",
+                  unstyledButton(
+                    grainjsDom.cls("fieldbuilder_settings_button"),
                     dom.testId("FieldBuilder_settings"),
                     kd.text(() => this.field.useColOptions() ? t("Common") : t("Separate")), " ▾",
                     menu(() => FieldSettingsMenu(

@@ -3,11 +3,13 @@ import { obsPropWithSaveOnWrite } from "app/client/lib/obsPropWithSaveOnWrite";
 import { ViewSectionRec } from "app/client/models/DocModel";
 import { cssGroupLabel, cssRow } from "app/client/ui/RightPanelStyles";
 import { rowNumbersMenu } from "app/client/ui/RowNumbersMenu";
+import { regionLabelledBy } from "app/client/ui2018/a11yLabels";
 import { labeledSquareCheckbox } from "app/client/ui2018/checkbox";
 import { testId, theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { menu } from "app/client/ui2018/menus";
 import { unstyledButton } from "app/client/ui2018/unstyled";
+import { visuallyHidden } from "app/client/ui2018/visuallyHidden";
 import { RowNumbersMode } from "app/common/widgetTypes";
 
 import { Computed, Disposable, dom, Observable, styled } from "grainjs";
@@ -38,7 +40,8 @@ export class GridOptions extends Disposable {
       .onWrite(show => rowNumbers.set(show ? shownMode.get() : "hidden"));
 
     return dom("div",
-      { "role": "group", "aria-labelledby": "grid-options-label" },
+      { role: "group" },
+      regionLabelledBy("grid-options-label"),
       cssGroupLabel(t("Grid Options"), { id: "grid-options-label" }),
       dom("div", [
         cssRow(
@@ -66,7 +69,16 @@ export class GridOptions extends Disposable {
         ),
 
         cssRow(
-          labeledSquareCheckbox(showRowNumbers, t("Show"), testId("row-numbers-show")),
+          labeledSquareCheckbox(
+            showRowNumbers,
+            [
+              dom("span", t("Show"), { "aria-hidden": "true" }),
+              visuallyHidden(dom.text(
+                use => use(shownMode) === "rowId" ? t("Show row IDs") : t("Show row numbers"),
+              )),
+            ],
+            testId("row-numbers-show"),
+          ),
           cssModeLink(
             dom.text(use => use(shownMode) === "rowId" ? t("row IDs") : t("row numbers")),
             icon("Dropdown"),
@@ -89,5 +101,7 @@ const cssModeLink = styled(unstyledButton, `
   margin-left: 4px;
   color: ${theme.controlFg};
   --icon-color: ${theme.controlFg};
+  border-radius: 2px;
+  outline-offset: 1px;
   cursor: pointer;
 `);

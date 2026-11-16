@@ -14,12 +14,14 @@ import { INotification } from "app/client/models/NotifyModel";
 import { RowSource, RowWatcher } from "app/client/models/rowset";
 import { renderCellMarkdown } from "app/client/ui/MarkdownCellRenderer";
 import { createUserImage } from "app/client/ui/UserImage";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { basicButton, primaryButton, textButton } from "app/client/ui2018/buttons";
 import { labeledSquareCheckbox } from "app/client/ui2018/checkbox";
 import { theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { handleGristLinkClick } from "app/client/ui2018/links";
 import { menu, menuItem, menuItemCheckbox } from "app/client/ui2018/menus";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { cssMarkdown } from "app/client/widgets/MarkdownTextBox";
 import { buildMentionTextBox, CommentWithMentions } from "app/client/widgets/MentionTextBox";
 import { CommentContent } from "app/common/DocComments";
@@ -46,6 +48,7 @@ import * as ko from "knockout";
 import flatMap from "lodash/flatMap";
 import moment from "moment";
 import { PopupControl, popupOpen } from "popweasel";
+import { uniqueId } from "underscore";
 
 const testId = makeTestId("test-discussion-");
 const t = makeT("DiscussionEditor");
@@ -645,7 +648,7 @@ class Comment extends Disposable {
   public buildDom() {
     const comment = this.props.comment;
     const topic = this.props.cell;
-
+    const commentId = uniqueId("discussion-comment-");
     const wasUpdated = Computed.create(null, use => use(comment.timeUpdated) !== use(comment.timeCreated));
 
     const containerClass = () => this.props.panel ? cssDiscussionPanel.className : cssCommentPopup.className;
@@ -671,6 +674,7 @@ class Comment extends Disposable {
             // User name date and buttons
             cssCommentBodyHeader(
               cssCommentBodyText(
+                { id: commentId },
                 buildNick(user(comment), testId("comment-nick")),
                 dom.domComputed(use => cssTime(
                   formatTime(use(comment.timeUpdated) || use(comment.timeCreated) || 0),
@@ -681,6 +685,8 @@ class Comment extends Disposable {
               // if this is reply in a resolved comment, don't show menu
               dom.maybe(use => !(this._isReply && use(this._resolved)), () => [
                 cssIconButton(
+                  { "aria-describedby": commentId },
+                  iconLabel(t("Context menu")),
                   icon("Dots"),
                   testId("comment-menu"),
                   dom.style("margin-left", `3px`),
@@ -1125,6 +1131,7 @@ export class DiscussionPanel extends Disposable implements IDomComponent {
     return cssPanelHeader(
       dom("span", dom.text(use => t("{{count}} comments", { count: use(this._length) })), testId("comment-count")),
       cssIconButtonMenu(
+        iconLabel(t("Context menu - Discussions"), { tooltipText: t("Context menu") }),
         icon("Dots"),
         testId("panel-menu"),
         menu((ctl) => {
@@ -1485,7 +1492,7 @@ const cssCommentBodyText = styled("div", `
   min-width: 0px;
 `);
 
-const cssIconButton = styled("div", `
+const cssIconButton = styled(unstyledButton, `
   flex: none;
   margin: 0 4px 0 auto;
   height: 24px;
@@ -1500,7 +1507,7 @@ const cssIconButton = styled("div", `
   }
 `);
 
-const cssIconButtonMenu = styled("div", `
+const cssIconButtonMenu = styled(unstyledButton, `
   flex: none;
   margin: 0 4px 0 auto;
   height: 24px;

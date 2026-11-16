@@ -29,8 +29,8 @@ export function sanitizeHTMLIntoDOM(source: string | Node, config: Config = {}):
 
 export function sanitizeTutorialHTML(source: string | Node): string {
   return tutorialPurifier.sanitize(source, {
-    ADD_TAGS: ["iframe"],
-    ADD_ATTR: ["allowFullscreen"],
+    ADD_TAGS: ["iframe", "button"],
+    ADD_ATTR: ["allowFullscreen", "type"],
   });
 }
 

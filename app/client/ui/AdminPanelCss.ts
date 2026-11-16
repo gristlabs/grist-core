@@ -1,6 +1,7 @@
 import { makeT } from "app/client/lib/localization";
 import { textarea } from "app/client/ui/inputs";
 import { cssSettingsPage, cssValueLabel } from "app/client/ui/SettingsLayout";
+import { inputLabelledBy } from "app/client/ui2018/a11yLabels";
 import { textButton } from "app/client/ui2018/buttons";
 import { testId, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
@@ -28,7 +29,7 @@ export function HidableToggle(
 ) {
   return toggleSwitch(value, {
     args: [dom.hide(use => use(value) === null)],
-    inputArgs: [options.labelId ? { "aria-labelledby": options.labelId } : undefined],
+    inputArgs: [options.labelId ? inputLabelledBy(options.labelId) : undefined],
   });
 }
 

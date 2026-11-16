@@ -1,8 +1,8 @@
 import { lockFocusUntilRemoved } from "app/client/lib/focusUtils";
 import { makeT } from "app/client/lib/localization";
 import { UserPresenceModel } from "app/client/models/UserPresenceModel";
-import { hoverTooltip } from "app/client/ui/tooltips";
 import { createUserImage, cssUserImage } from "app/client/ui/UserImage";
+import { clarifyingLabel, regionLabel } from "app/client/ui2018/a11yLabels";
 import { cssHideForNarrowScreen } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { cssMenuElem, gristFloatingMenuClass } from "app/client/ui2018/menus";
@@ -86,7 +86,7 @@ export function buildActiveUserList(owner: IDisposableOwner, userPresenceModel: 
     cssHideForNarrowScreen.cls(""),
     remainingUsersIndicator,
     computedUserIcons,
-    { "aria-label": t("active user list") },
+    regionLabel(t("active user list")),
     testId("container"),
   );
 }
@@ -98,9 +98,13 @@ function createUserIndicator(
   return createUserListImage(
     user,
     dom.hide(isRemainingUsersMenuOpen),
-    hoverTooltip(createTooltipContent(user), { key: "topBarBtnTooltip" }),
-    { "aria-label": `${t("active user")}: ${user.name}` },
     testId("user-icon"),
+    { role: "button", tabindex: "0" }, // Make the image focusable so that the tooltip can be shown with keyboard.
+    clarifyingLabel(user.name, {
+      tooltipText: createTooltipContent(user),
+      instantTooltip: true,
+      forceAriaHiddenTooltip: true,
+    }),
   );
 }
 
@@ -121,6 +125,7 @@ function createRemainingUsersIndicator(
       cssUserImage.cls("-medium"),
       dom.style("font-size", "12px"),
     ),
+    clarifyingLabel(t("open full active user list")),
     (elem) => {
       setPopupToCreateDom(elem, (ctl) => {
         isRemainingUsersMenuOpen.set(true);
@@ -128,7 +133,6 @@ function createRemainingUsersIndicator(
         return buildRemainingUsersList(ctl, usersObs);
       }, defaultMenuOptions);
     },
-    { "aria-label": t("open full active user list") },
     dom.attr("aria-expanded", use => use(isRemainingUsersMenuOpen) ? "true" : "false"),
     testId("all-users-button"),
   );

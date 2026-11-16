@@ -3,10 +3,15 @@
  * add a new column, and allows removing already-added columns.
  */
 import { aclSelect, cssSelect } from "app/client/aclui/ACLSelect";
+import { makeT } from "app/client/lib/localization";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { testId, theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 
 import { Computed, dom, Observable, styled } from "grainjs";
+
+const t = makeT("ACLColumnList");
 
 export function aclColumnList(colIds: Observable<string[]>, validColIds: string[]) {
   // Define some helpers functions.
@@ -24,7 +29,21 @@ export function aclColumnList(colIds: Observable<string[]>, validColIds: string[
       selectBox.focus();
     }
   }
-  function onBlur() {
+  // Exit edit mode only once focus has left the whole widget. Remove buttons are focusable, so a
+  // select-only blur would hide the add-column control mid-edit.
+  // Deferred: the widget (and colIds) may already be disposed by then (e.g. removeTable while
+  // "[Add Column]" is focused), so bail out if observables are gone.
+  function endEditingIfOut() {
+    setTimeout(() => {
+      if (colIds.isDisposed() || editing.isDisposed()) { return; }
+      if (selectBox.matches(".weasel-popup-open")) { return; }
+      if (colIds.get().length === 0) { return; }
+      if (widgetEl.contains(document.activeElement)) { return; }
+      editing.set(false);
+    }, 0);
+  }
+  function endEditing() {
+    if (colIds.isDisposed() || editing.isDisposed()) { return; }
     if (!selectBox.matches(".weasel-popup-open") && colIds.get().length > 0) {
       editing.set(false);
     }
@@ -46,15 +65,27 @@ export function aclColumnList(colIds: Observable<string[]>, validColIds: string[
   const editing = Observable.create(null, !colIds.get().length);
 
   let selectBox: HTMLElement;
+  let widgetEl: HTMLElement;
   return cssColListWidget({ tabIndex: "0" },
+    (elem) => { widgetEl = elem; },
     dom.autoDispose(unusedColIds),
     cssColListWidget.cls("-editing", editing),
     dom.on("focus", onFocus),
+    dom.on("focusout", endEditingIfOut),
     dom.forEach(colIds, colId =>
       cssColItem(
         cssColId(colId),
-        cssColItemIcon(icon("CrossSmall"),
-          dom.on("click", () => removeColId(colId)),
+        cssColItemIcon(
+          { type: "button" },
+          iconLabel(t("Remove column")),
+          icon("CrossSmall"),
+          // Keep select focused on mouse remove so edit mode does not end.
+          dom.on("mousedown", (ev) => { ev.preventDefault(); }),
+          dom.on("click", () => {
+            removeColId(colId);
+            // Column item is gone; for keyboard activation restore focus to the select.
+            selectBox.focus();
+          }),
           testId("acl-col-remove"),
         ),
         testId("acl-column"),
@@ -64,8 +95,7 @@ export function aclColumnList(colIds: Observable<string[]>, validColIds: string[
       dom.update(
         selectBox = aclSelect(newColId, unusedColIds, { defaultLabel: "[Add Column]" }),
         cssSelect.cls("-active"),
-        dom.on("blur", onBlur),
-        dom.onKeyDown({ Escape: onBlur }),
+        dom.onKeyDown({ Escape: endEditing }),
         // If starting out in edit mode, focus the select box.
         (editing.get() ? (elem) => { setTimeout(() => elem.focus(), 0); } : null),
       ),
@@ -120,13 +150,14 @@ const cssNewColItem = styled("div", `
   }
 `);
 
-const cssColItemIcon = styled("div", `
+const cssColItemIcon = styled(unstyledButton, `
   flex: none;
   height: 16px;
   width: 16px;
   border-radius: 16px;
   display: none;
   cursor: default;
+  line-height: 0;
   --icon-color: ${theme.accessRulesColumnItemIconFg};
   &:hover {
     background-color: ${theme.accessRulesColumnItemIconHoverBg};

@@ -16,10 +16,11 @@ import {
 } from "app/client/lib/focusUtils";
 import { makeT } from "app/client/lib/localization";
 import { App } from "app/client/ui/App";
+import { regionLabel } from "app/client/ui2018/a11yLabels";
 import { SpecialDocPage } from "app/common/gristUrls";
 import { mod } from "app/common/gutil";
 
-import { Disposable, dom, DomElementArg, Holder, Observable, styled, UseCBOwner } from "grainjs";
+import { BindableValue, Disposable, dom, DomElementArg, Holder, Observable, styled, UseCBOwner } from "grainjs";
 import isEqual from "lodash/isEqual";
 
 const t = makeT("RegionFocusSwitcher");
@@ -121,14 +122,14 @@ export class RegionFocusSwitcher extends Disposable {
     }
   }
 
-  public panelAttrs(id: Panel, ariaLabel: string) {
+  public panelAttrs(id: Panel, ariaLabel: BindableValue<string>) {
     return [
       dom.attr("role", id === "main" ?
         "main" :
         id === "top" ?
           "banner" :
           "region"),
-      dom.attr("aria-label", ariaLabel),
+      regionLabel(ariaLabel),
       dom.attr(ATTRS.regionId, id),
       dom.cls(cssPanel.className),
       dom.cls(kbFocusHighlighterClass, (use) => {
@@ -810,7 +811,7 @@ export const kbJumperAnchor = (): DomElementArg => ([
     setTimeout(() => {
       // Make the element programmatically focusable if necessary, ignoring the disabled elements.
       // That means, we automatically add a tabindex="-1" on non-interactive elements that are jump anchors, like
-      // <nav[aria-label]>, <[role="group"][aria-label]>, etc. But we don't interfer with already [disabled] inputs.
+      // <nav>, <[role="group"]>, etc. But we don't interfer with already [disabled] inputs.
       if (
         !(el as HTMLInputElement).disabled &&
         !isProgrammaticallyFocusable(el, true) &&

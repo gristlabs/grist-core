@@ -1,14 +1,13 @@
-import { Clipboard } from "app/client/components/Clipboard";
-import * as commands from "app/client/components/commands";
 import { copyToClipboard } from "app/client/lib/clipboardUtils";
-import { FocusLayer } from "app/client/lib/FocusLayer";
+import { ariaDisabled } from "app/client/lib/domUtils";
+import { lockFocusUntilRemoved } from "app/client/lib/focusUtils";
 import { makeT } from "app/client/lib/localization";
 import { setTestState } from "app/client/lib/testState";
 import { ViewFieldRec } from "app/client/models/DocModel";
 import { LIMITED_COLUMN_OPTIONS } from "app/client/ui/FieldConfig";
 import { autoGrow } from "app/client/ui/forms";
 import { cssInput, cssLabel, cssRenamePopup, cssTextArea } from "app/client/ui/RenamePopupStyles";
-import { descriptionInfoTooltip, hoverTooltip, showTransientTooltip } from "app/client/ui/tooltips";
+import { descriptionInfoTooltip, showTransientTooltip } from "app/client/ui/tooltips";
 import { basicButton, primaryButton, textButton } from "app/client/ui2018/buttons";
 import { theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
@@ -30,10 +29,6 @@ interface IColumnTitleOptions {
    * An observable that triggers the popup to open when set to true.
    */
   isEditing: ko.Computed<boolean>;
-  /**
-   * Optional commands to bind when the popup is open.
-   */
-  optCommands?: any;
   /**
    * Optional computed or boolean to determine if the column can be renamed. Defaults to true.
    */
@@ -86,7 +81,7 @@ export function columnHeaderWithInfo(
 }
 
 function buildColumnRenamePopup(ctrl: IOpenController, options: IColumnTitleOptions) {
-  const { field, isEditing, optCommands } = options;
+  const { field, isEditing } = options;
   // Store temporary values for the label and description.
   const editedLabel = Observable.create(ctrl, field.displayLabel.peek());
   const editedDesc = Observable.create(ctrl, field.description.peek());
@@ -147,60 +142,6 @@ function buildColumnRenamePopup(ctrl: IOpenController, options: IColumnTitleOpti
     isEditing(false);
   };
 
-  // User interface for the popup.
-  const myCommands = {
-    // Escape key: just close the popup.
-    cancel,
-    // Enter key: save and close the popup, unless the description input is focused.
-    // There is also a variant for Ctrl+Enter which will always save.
-    accept: () => {
-      // Enters are ignored in the description input (unless ctrl is pressed)
-      if (document.activeElement === descInput) { return true; }
-      close();
-    },
-    // Tab: save and close the popup, and move to the next field.
-    nextField: () => {
-      close();
-      optCommands?.nextField?.();
-    },
-    // Shift + Tab: save and close the popup, and move to the previous field.
-    prevField: () => {
-      close();
-      optCommands?.prevField?.();
-    },
-    // ArrowUp: moves focus to the label if it is already at the top
-    cursorUp: () => {
-      if (document.activeElement === descInput && descInput?.selectionStart === 0) {
-        labelInput?.focus();
-        labelInput?.select();
-      } else {
-        return true;
-      }
-    },
-    // ArrowDown: move to the description input, only if the label input is focused.
-    cursorDown: () => {
-      if (document.activeElement === labelInput) {
-        const focus = () => {
-          descInput?.focus();
-          descInput?.select();
-        };
-        showDesc.set(true);
-        focus();
-      } else {
-        return true;
-      }
-    },
-  };
-
-  // Create this group and attach it to the popup and both inputs.
-  const commandGroup = commands.createGroup({ ...optCommands, ...myCommands }, ctrl, true);
-  ctrl.autoDispose(commandGroup);
-
-  // We will still focus from other elements and restore it on either the label or description input.
-  let lastFocus: HTMLElement | undefined;
-  const rememberFocus = (el: HTMLElement) => dom.on("focus", () => lastFocus = el);
-  const restoreFocus = (el: HTMLElement) => dom.on("focus", () => lastFocus?.focus());
-
   const showDesc = Observable.create(ctrl, Boolean(field.description.peek() !== ""));
 
   const defaultTrue = (val: boolean | ko.Computed<boolean> | undefined) => {
@@ -217,22 +158,36 @@ function buildColumnRenamePopup(ctrl: IOpenController, options: IColumnTitleOpti
   let labelInput: HTMLInputElement | undefined;
   let descInput: HTMLTextAreaElement | undefined;
   return cssRenamePopup(
+    lockFocusUntilRemoved(ctrl),
+    // After showing the popup, focus the label input and select its content.
+    () => {
+      setTimeout(() => {
+        if (ctrl.isDisposed()) { return; }
+        if (canRename.get()) {
+          labelInput?.focus();
+          labelInput?.select();
+        } else if (canChangeDesc.get()) {
+          descInput?.focus();
+          descInput?.select();
+        }
+      }, 0);
+    },
     dom.onDispose(onClose),
     testId("popup"),
     dom.cls(menuCssClass),
-    cssLabel(t("Column label")),
+    cssLabel(t("Column label"), { for: "column-title-label-input" }),
     cssColLabelBlock(
       labelInput = cssInput(
         editedLabel,
         updateOnKey,
-        { placeholder: t("Provide a column label") },
+        { placeholder: t("Provide a column label"), id: "column-title-label-input" },
         testId("label"),
-        commandGroup.attach(),
-        rememberFocus,
-        hoverTooltip(LIMITED_COLUMN_OPTIONS, { hidden: canRename }),
         dom.boolAttr("disabled", not(canRename)),
         dom.style("pointer-events", "all"),
       ),
+      dom.maybe(not(canRename), () => [
+        cssColId(LIMITED_COLUMN_OPTIONS),
+      ]),
       cssColId(
         t("COLUMN ID: "),
         colId,
@@ -260,23 +215,14 @@ function buildColumnRenamePopup(ctrl: IOpenController, options: IColumnTitleOpti
       ),
     )),
     dom.maybe(showDesc, () => [
-      cssLabel(t("Column description")),
+      cssLabel(t("Column description"), { for: "column-title-description-input" }),
       descInput = cssTextArea(editedDesc, updateOnKey,
         testId("description"),
-        commandGroup.attach(),
-        rememberFocus,
+        { id: "column-title-description-input" },
         autoGrow(editedDesc),
         dom.boolAttr("disabled", not(canChangeDesc)),
       ),
     ]),
-    dom.onKeyDown({
-      Enter$: (e) => {
-        if (e.ctrlKey || e.metaKey) {
-          close();
-          return false;
-        }
-      },
-    }),
     cssButtons(
       primaryButton(
         dom.on("click", cancel),
@@ -285,10 +231,13 @@ function buildColumnRenamePopup(ctrl: IOpenController, options: IColumnTitleOpti
         t("Close"),
       ),
       primaryButton(t("Save"),
-        dom.on("click", close),
+        dom.on("click", () => {
+          if (cantSave.get()) { return; }
+          close();
+        }),
         testId("save"),
         dom.show(hasChange),
-        dom.boolAttr("disabled", cantSave),
+        ariaDisabled(cantSave),
       ),
       basicButton(t("Cancel"),
         testId("cancel"),
@@ -296,31 +245,24 @@ function buildColumnRenamePopup(ctrl: IOpenController, options: IColumnTitleOpti
         dom.show(hasChange),
       ),
     ),
-    // After showing the popup, focus the label input and select it's content.
-    (elem) => {
-      setTimeout(() => {
-        if (ctrl.isDisposed()) { return; }
-        if (canRename.get()) {
-          labelInput?.focus();
-          labelInput?.select();
-        } else if (canChangeDesc.get()) {
-          descInput?.focus();
-          descInput?.select();
+    // Mousetrap is paused (via lockFocusUntilRemoved), so handle Enter/Escape here.
+    dom.onKeyDown({
+      Enter$: (e) => {
+        if (e.ctrlKey || e.metaKey) {
+          close();
+          return false;
         }
-      }, 0);
-    },
-    // Create a FocusLayer to keep focus in this popup while it's active, by default when focus is stolen
-    // by someone else, we will bring back it to the label element. Clicking anywhere outside the popup
-    // will close it, but not when we click on the header itself (as it will reopen it). So this one
-    // makes sure that the focus is restored in the label.
-    (elem) => {
-      FocusLayer.create(ctrl, {
-        defaultFocusElem: elem,
-        pauseMousetrap: false,
-        allowFocus: Clipboard.allowFocus,
-      });
-    },
-    restoreFocus,
+        // Native newline in the description; native button activation for Save/Cancel/Add.
+        if (document.activeElement === descInput) { return; }
+        if (document.activeElement instanceof HTMLButtonElement) { return; }
+        close();
+        return false;
+      },
+      Escape$: () => {
+        cancel();
+        return false;
+      },
+    }),
   );
 }
 

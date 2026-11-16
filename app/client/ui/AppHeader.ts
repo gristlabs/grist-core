@@ -9,6 +9,7 @@ import { manageTeamUsersApp } from "app/client/ui/OpenUserManager";
 import { cssLeftPane } from "app/client/ui/PagePanels";
 import { maybeAddSiteSwitcherSection } from "app/client/ui/SiteSwitcher";
 import { createUserImage, cssUserImage } from "app/client/ui/UserImage";
+import { clarifyingLabel } from "app/client/ui2018/a11yLabels";
 import { colors, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { menu, menuGroup, menuItem, menuItemLink } from "app/client/ui2018/menus";
@@ -109,13 +110,11 @@ export class AppHeader extends Disposable {
       null :
       image();
 
-    const altText = t("{{- organizationName }} - Back to home", { organizationName: this._appLogoOrg.get().name });
-
     return cssAppHeader(
       cssAppHeader.cls("-widelogo", productFlavor.wideLogo || false),
       cssAppHeaderBox(
         dom.domComputed(this._appLogoOrgLink, orgLink => cssAppLogo(
-          { "aria-label": altText },
+          clarifyingLabel(t("Back to home")),
           this._setHomePageUrl(orgLink),
           content(),
           testId("logo"),
@@ -139,6 +138,7 @@ export class AppHeader extends Disposable {
       return cssOrg(
         dom.cls("_cssOrg"),
         cssOrgName(dom.text(this._appLogoOrgName), testId("orgname")),
+        clarifyingLabel(t("Switch site")),
         productPill(this._currentOrg),
         dom.maybe(this._appLogoOrgName, () => [
           cssSpacer(),

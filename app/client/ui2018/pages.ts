@@ -4,6 +4,7 @@ import { makeT } from "app/client/lib/localization";
 import { cssEditorInput } from "app/client/ui/HomeLeftPane";
 import { hoverTooltip, overflowTooltip } from "app/client/ui/tooltips";
 import { itemHeader, itemHeaderWrapper, treeViewContainer } from "app/client/ui/TreeViewComponentCss";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { menu, menuDivider, menuItem, menuItemAsync, menuText } from "app/client/ui2018/menus";
@@ -157,6 +158,7 @@ export function buildPageDom(name: Observable<string>, options: PageOptions, ...
               href,
               cssPageInitial(
                 testId("initial"),
+                { "aria-hidden": "true" },
                 dom.text(use => use(splitName).initial),
                 cssPageInitial.cls("-emoji", use => use(splitName).hasEmoji),
               ),
@@ -168,7 +170,10 @@ export function buildPageDom(name: Observable<string>, options: PageOptions, ...
               ),
             ),
             cssPageMenuTrigger(
-              dom.attr("aria-label", use => t("context menu - {{- pageName }}", { pageName: use(name) })),
+              iconLabel(
+                use => t("Context menu - {{- pageName }}", { pageName: use(name) }),
+                { tooltipText: t("Context menu"), tooltipPlacement: "right" },
+              ),
               cssPageMenuIcon("Dots"),
               menu(pageMenu, { placement: "bottom-start", parentSelectorToMark: "." + itemHeader.className }),
               dom.on("click", (ev) => { ev.stopPropagation(); ev.preventDefault(); }),
