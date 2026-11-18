@@ -32,6 +32,44 @@ const PERMIT_TTL_MSEC = 1 * 60 * 1000;  // 1 minute
 // Default doc worker group.
 const DEFAULT_GROUP = "default";
 
+// Documents cleared per round trip when retiring a worker.
+const UNLINK_BATCH = 500;
+
+// How many times to retry claiming a document before giving up.
+const ASSIGN_ATTEMPTS = 10;
+
+// Claims a document for a worker, failing if it is already claimed.
+// Keeps concurrent callers from colliding without a cluster-wide lock.
+// KEYS: doc hash, doc checksum, worker's doc set, worker contact hash.
+// ARGV: worker contact json, doc id, checksum ttl in seconds.
+export const CLAIM_SCRIPT = `
+if redis.call("EXISTS", KEYS[4]) == 0 then
+  return {-1}
+end
+if redis.call("EXISTS", KEYS[1]) == 1 then
+  return {0}
+end
+local checksum = redis.call("GET", KEYS[2]) or "null"
+redis.call("HSET", KEYS[1], "docWorker", ARGV[1], "isActive", "true")
+redis.call("SETEX", KEYS[2], ARGV[3], checksum)
+redis.call("SADD", KEYS[3], ARGV[2])
+return {1, checksum}
+`;
+
+// Clears a retired worker's documents, leaving any that have been assigned elsewhere.
+// KEYS: doc hashes. ARGV: worker id.
+const FREE_SCRIPT = `
+local freed = 0
+for i = 1, #KEYS do
+  local info = redis.call("HGET", KEYS[i], "docWorker")
+  if info and cjson.decode(info).id == ARGV[1] then
+    redis.call("UNLINK", KEYS[i])
+    freed = freed + 1
+  end
+end
+return freed
+`;
+
 // How long a worker's word that it is running lasts, kept here rather than taken from callers,
 // the claim being this map's to keep. Several turns of the timer that reports it, since a worker
 // briefly too busy to report has not gone anywhere. Read when needed rather than at load, since
@@ -268,16 +306,24 @@ export class DocWorkerMap implements IDocWorkerMap {
    */
   public async removeWorker(workerId: string, incarnation?: string): Promise<number | null> {
     log.info(`DocWorkerMap.removeWorker ${workerId}${incarnation === undefined ? "" : ` ${incarnation}`}`);
+    let assignments: string[] = [];
     const lock = await this._redlock.lock("workers-lock", LOCK_TIMEOUT);
     try {
       if (incarnation !== undefined) {
         const info = await this._client.hgetallAsync(`worker-${workerId}`);
         if (info?.incarnation !== incarnation) { return null; }
       }
-      return await this._removeWorkerUnderLock(workerId);
+      assignments = await this._removeWorkerUnderLock(workerId);
     } finally {
       await lock.unlock();
     }
+
+    let freed = 0;
+    for (let i = 0; i < assignments.length; i += UNLINK_BATCH) {
+      const keys = assignments.slice(i, i + UNLINK_BATCH).map(docId => `doc-${docId}`);
+      freed += await this._client.evalAsync(FREE_SCRIPT, keys.length, ...keys, workerId);
+    }
+    return freed;
   }
 
   public async getRegisteredWorkerCount(): Promise<number> {
@@ -468,26 +514,20 @@ export class DocWorkerMap implements IDocWorkerMap {
       return docStatus;
     }
 
-    // No assignment yet, so let's lock and set an assignment up.
-    const lock = await this._redlock.lock(`workers-lock`, LOCK_TIMEOUT);
+    if (workerId && !await this._client.sismemberAsync("workers-available", workerId)) {
+      throw new Error(`worker ${workerId} not known or not available`);
+    }
 
-    try {
-      // Now that we've locked, recheck that the worker hasn't been reassigned
-      // in the meantime.  Return immediately if it has.
-      const docAndChecksum = await this._getDocAndChecksum(docId);
-      docStatus = docAndChecksum.doc;
-      if (docStatus) {
-        log.info(`DocWorkerMap.assignDocWorker ${docId} assigned while acquiring lock ${docStatus.docWorker.id}`);
-        return docStatus;
-      }
-
-      if (!workerId) {
+    // No assignment yet, so pick a worker and claim the document.
+    for (let attempt = 0; attempt < ASSIGN_ATTEMPTS; attempt++) {
+      let candidateId = workerId;
+      if (!candidateId) {
         // Check if document has a preferred worker group set.
         const group = await this._client.getAsync(`doc-${docId}-group`) || DEFAULT_GROUP;
 
         // Let's start off by assigning documents to available workers.
-        workerId = await this._getAvailableWorkerId(group) || undefined;
-        if (!workerId) {
+        candidateId = await this._getAvailableWorkerId(group) || undefined;
+        if (!candidateId) {
           // No workers available in the desired worker group.  Rather than refusing to
           // open the document, we fall back on assigning a worker from any of the workers
           // available, regardless of grouping.
@@ -495,38 +535,41 @@ export class DocWorkerMap implements IDocWorkerMap {
           // or not starting enough workers).  It has the downside of potentially disguising
           // problems, so we log a warning.
           log.warn(`DocWorkerMap.assignDocWorker ${docId} found no workers for group ${group}`);
-          workerId = await this._client.srandmemberAsync("workers-available") || undefined;
+          candidateId = await this._client.srandmemberAsync("workers-available") || undefined;
         }
-        if (!workerId) { throw new Error("no doc workers available"); }
-      } else {
-        if (!await this._client.sismemberAsync("workers-available", workerId)) {
-          throw new Error(`worker ${workerId} not known or not available`);
-        }
+        if (!candidateId) { throw new Error("no doc workers available"); }
       }
 
       // Look up how to contact the worker.
-      const docWorker = await this._client.hgetallAsync(`worker-${workerId}`) as DocWorkerInfo | null;
-      if (!docWorker) { throw new Error("no doc worker contact info available"); }
+      const docWorker = await this._client.hgetallAsync(`worker-${candidateId}`) as DocWorkerInfo | null;
+      if (!docWorker) {
+        if (workerId) { throw new Error("no doc worker contact info available"); }
+        continue;
+      }
 
-      // We can now construct a DocStatus, preserving any existing checksum.
-      const checksum = docAndChecksum.checksum;
-      const newDocStatus = { docMD5: checksum, docWorker, isActive: true };
+      const [status, storedChecksum] = await this._client.evalAsync(CLAIM_SCRIPT, 4,
+        `doc-${docId}`, `doc-${docId}-checksum`, `worker-${candidateId}-docs`, `worker-${candidateId}`,
+        JSON.stringify(docWorker), docId, Math.ceil(CHECKSUM_TTL_MSEC / 1000.0)) as [number, string];
+      const checksum = storedChecksum === "null" ? null : storedChecksum;
 
-      // We add the assignment to worker-{workerId}-docs and save doc-{docId}.
-      const result = await this._client.multi()
-        .sadd(`worker-${workerId}-docs`, docId)
-        .hmset(`doc-${docId}`, {
-          docWorker: JSON.stringify(docWorker),  // redis can't store nested objects, strings only
-          isActive: JSON.stringify(true),         // redis can't store booleans, strings only
-        })
-        .setex(`doc-${docId}-checksum`, CHECKSUM_TTL_MSEC / 1000.0, checksum || "null")
-        .execAsync();
-      if (!result) { throw new Error("failed to store new assignment"); }
-      log.info(`DocWorkerMap.assignDocWorker ${docId} assigned to ${newDocStatus.docWorker.id}`);
-      return newDocStatus;
-    } finally {
-      await lock.unlock();
+      if (status === 1) {
+        log.info(`DocWorkerMap.assignDocWorker ${docId} assigned to ${docWorker.id}`);
+        return { docMD5: checksum, docWorker, isActive: true };
+      }
+
+      if (status === -1) {
+        if (workerId) { throw new Error(`worker ${workerId} not known or not available`); }
+        continue;
+      }
+
+      // Another caller claimed it first: report what they chose.
+      docStatus = await this.getDocWorker(docId);
+      if (docStatus) {
+        log.info(`DocWorkerMap.assignDocWorker ${docId} assigned concurrently to ${docStatus.docWorker.id}`);
+        return docStatus;
+      }
     }
+    throw new Error(`could not assign a worker to ${docId}`);
   }
 
   /**
@@ -742,10 +785,9 @@ export class DocWorkerMap implements IDocWorkerMap {
   }
 
   /**
-   * Removes the worker and frees its documents. The caller holds workers-lock. Returns how many
-   * documents were freed.
+   * Removes the worker and frees its documents. The caller holds workers-lock.
    */
-  private async _removeWorkerUnderLock(workerId: string): Promise<number> {
+  private async _removeWorkerUnderLock(workerId: string): Promise<string[]> {
     // Drop out of available set first.
     await this._client.sremAsync("workers-available", workerId);
     const group = await this._client.getAsync(`worker-${workerId}-group`) || DEFAULT_GROUP;
@@ -755,23 +797,17 @@ export class DocWorkerMap implements IDocWorkerMap {
     // At this point, this worker should no longer be receiving new doc assignments, though
     // clients may still be directed to the worker.
 
-    // Now, we start removing the assignments.
-    const assignments = await this._client.smembersAsync(`worker-${workerId}-docs`);
-    if (assignments) {
-      const op = this._client.multi();
-      for (const doc of assignments) { op.del(`doc-${doc}`); }
-      await op.execAsync();
-    }
+    await this._client.delAsync(`worker-${workerId}`);
+    const assignments = await this._client.smembersAsync(`worker-${workerId}-docs`) || [];
 
     // Now remove worker-{workerId}* keys.
     await this._client.delAsync(`worker-${workerId}-docs`);
     await this._client.delAsync(`worker-${workerId}-group`);
-    await this._client.delAsync(`worker-${workerId}`);
 
     // Forget about this worker completely.
     await this._client.sremAsync("workers", workerId);
     await this._client.delAsync(`worker-${workerId}-alive`);
-    return assignments?.length ?? 0;
+    return assignments;
   }
 }
 
