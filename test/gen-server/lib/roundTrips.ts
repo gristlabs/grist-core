@@ -41,6 +41,15 @@ describe("roundTrips", function() {
     const { count } = stop();
 
     assert.equal(user.name, "Kiwi");
-    assert.equal(count, 3);
+    assert.equal(count, 1);
+  });
+
+  it("reads a known user in one statement when SSO extra info is unchanged", async function() {
+    const profile = { email: "kiwi@getgrist.com", name: "Kiwi", extra: {} };
+    await home.getUserByLogin("kiwi@getgrist.com", { profile });
+
+    const stop = testStartQueryCounting();
+    await home.getUserByLogin("kiwi@getgrist.com", { profile });
+    assert.equal(stop().count, 1);
   });
 });
