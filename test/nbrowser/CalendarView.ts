@@ -286,7 +286,8 @@ describe("CalendarView", function() {
     // still settling the press can land on the wrong pixel: TUI then ignores the gesture entirely
     // and nothing is written, so retry rather than waiting on a write that will never come. Each
     // attempt first resets the row to its starting time, so a retry drags from the same place and
-    // the duration check below stays meaningful. (waitToPass re-runs the body until it passes.)
+    // the duration check below stays meaningful. The calendar can redraw the event, so each try
+    // finds it again. (waitToPass re-runs the body until it passes.)
     const rowId = await driver.executeScript<number>(`
       const table = window.gristDocPageModel.gristDoc.get().docData.getTable("Table1");
       return table.getRowIds().find(id => table.getValue(id, "Label") === "DragMe");
@@ -294,12 +295,13 @@ describe("CalendarView", function() {
     await gu.waitToPass(async () => {
       await gu.sendActions([["UpdateRecord", "Table1", rowId,
         { From: sec(day, 9), To: sec(day, 10) }]]);
+      const target = await driver.findContentWait("[data-event-id]", /DragMe/, 2000);
       await driver.withActions(a => a
-        .move({ origin: eventEl })
+        .move({ origin: target })
         .press()
-        .move({ origin: eventEl, x: 0, y: 6 })
+        .move({ origin: target, x: 0, y: 6 })
         .pause(120)
-        .move({ origin: eventEl, x: 0, y: 100 })
+        .move({ origin: target, x: 0, y: 100 })
         .pause(120)
         .release());
       await gu.waitForServer();
