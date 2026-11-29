@@ -323,7 +323,8 @@ describe("CalendarView", function() {
     await driver.executeScript("arguments[0].scrollIntoView({block: 'center'})", eventEl);
     await driver.withActions(a => a.doubleClick(eventEl));
     assert.isTrue(await driver.findWait(".test-record-card-popup-overlay", 2000).isDisplayed());
-    assert.isTrue(await driver.findContent(".g_record_detail_value", /CardMe/).isPresent());
+    // The card opens before it moves to the double-clicked row.
+    await driver.findContentWait(".g_record_detail_value", /CardMe/, 2000);
     // Double-clicking an event opens the Record Card, not TUI's create-event form popup. TUI still
     // opens that popup for the same double-click (mispositioned off to the side), so we close it as
     // soon as it appears; assert it isn't left on screen.
