@@ -42,7 +42,7 @@ export class User extends BaseEntity {
   @Column({ name: "disabled_reason", type: String, nullable: true })
   public disabledReason: string | null;
 
-  @Column({ name: "external_id", type: String, nullable: true })
+  @Column({ name: "external_id", type: String, nullable: true, select: false })
   public externalId: string | null;
 
   @OneToOne(type => Organization, organization => organization.owner)

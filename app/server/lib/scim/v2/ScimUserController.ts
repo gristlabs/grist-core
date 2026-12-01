@@ -37,6 +37,7 @@ class ScimUserController extends BaseController {
       if (user?.type !== "login") {
         throw new SCIMMY.Types.Error(404, null!, `User with ID ${id} not found`);
       }
+      user.externalId = await this.dbManager.getUserExternalId(id);
       return toSCIMMYUser(user);
     });
   }
@@ -82,6 +83,12 @@ class ScimUserController extends BaseController {
       // Otherwise we fetch all the users and let Scimmy apply the potential filter.
       } else {
         users = await this.dbManager.getUsers({ type: "login" });
+      }
+
+      // The externalId column is not selected by the regular user queries; add it for SCIM.
+      const externalIds = await this.dbManager.getUserExternalIds(users.map(user => user.id));
+      for (const user of users) {
+        user.externalId = externalIds.get(user.id) ?? null;
       }
 
       const scimmyUsers = users.map(user => toSCIMMYUser(user));
@@ -183,9 +190,15 @@ class ScimUserController extends BaseController {
    * cannot clear it by accident.
    */
   private async _applyExternalId(user: User, externalId?: string): Promise<User> {
-    if (externalId === undefined || externalId === user.externalId) { return user; }
-    const { current } = await this.dbManager.updateUser(user.id, { externalId });
-    return current;
+    // The column is not part of the user object loaded above, so read its current value.
+    const current = await this.dbManager.getUserExternalId(user.id);
+    if (externalId === undefined || externalId === current) {
+      user.externalId = current;
+      return user;
+    }
+    await this.dbManager.updateUser(user.id, { externalId });
+    user.externalId = externalId;
+    return user;
   }
 
   private _extractOpAndEmailFromSimpleFilter(
