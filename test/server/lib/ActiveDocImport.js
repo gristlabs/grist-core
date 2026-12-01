@@ -40,6 +40,7 @@ describe("ActiveDocImport", function() {
   const emptyData = path.resolve(testUtils.fixturesRoot, "uploads/empty_data.jgrist");
   const booleanData = path.resolve(testUtils.fixturesRoot, "uploads/BooleanData.xlsx");
   const dateTimeData = path.resolve(testUtils.fixturesRoot, "uploads/DateTimeData.xlsx");
+  const dateTextCsvPath = path.resolve(testUtils.fixturesRoot, "uploads/date_text.csv");
 
   const expectedCommaSeparatedData = [ "TableData", "GristHidden_import", [ 1, 2, 3 ], {
     manualSort: [ 1, 2, 3 ],
@@ -476,6 +477,35 @@ describe("ActiveDocImport", function() {
       .then(() => activeDoc.fetchTable(docSession, "UploadedData1"))
       .then(result => result.tableData)
       .then(tableData => assert.deepEqual(tableData, expectedFinalDestinationData));
+  });
+
+  it("should keep date-like text when importing into a Text column", function() {
+    let activeDoc;
+    let dataSource;
+    return docTools.createDoc("temp(11)").then(adoc => { activeDoc = adoc; })
+    // The destination table holds both columns as Text.
+      .then(() => activeDoc.applyUserActions(docSession, [
+        ["AddTable", "DateText", [{ id: "Stamp", type: "Text" }, { id: "Note", type: "Text" }]],
+      ]))
+      .then(() => createDataSource(activeDoc, dateTextCsvPath))
+      .then(dataSrc => {
+        dataSource = dataSrc;
+        dataSource.transforms[0] = {"": {
+          destTableId: "DateText",
+          destCols: [
+            {label: "Stamp", colId: "gristHelper_Import_Stamp", type: "Text", formula: "$Stamp"},
+            {label: "Note", colId: "gristHelper_Import_Note", type: "Text", formula: "$Note"},
+          ],
+          sourceCols: ["Stamp", "Note"],
+        }};
+      })
+      .then(() => activeDoc.finishImportFiles(fakeSession, dataSource, [], {}))
+      .then(() => activeDoc.fetchTable(docSession, "DateText"))
+      .then(result => {
+        // Values stay as they appear in the file: a Text column must not receive timestamps.
+        assert.deepEqual(result.tableData[3].Stamp, ["04/11/2026 16:09", "05/11/2026 15:15"]);
+        assert.deepEqual(result.tableData[3].Note, ["first", "second"]);
+      });
   });
 
   it("should apply merge options and update existing records in destination table", function() {
