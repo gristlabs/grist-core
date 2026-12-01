@@ -361,6 +361,12 @@ describe("FormView1", function() {
         await gu.sendKeys("Hello");
         assert.equal(await driver.find('input[name="D"]').value(), "Hello");
         assert.equal(await driver.find(".test-form-text-constraint").getText(), "(5 / 5)");
+        // The label keeps the field's title styling even with the counter next to it (#2636).
+        const labelStyle = await driver.executeScript<string[]>(() => {
+          const style = getComputedStyle(document.querySelector('label[for="D"]')!);
+          return [style.fontWeight, style.fontSize];
+        });
+        assert.deepEqual(labelStyle, ["700", "13px"]);
         await driver.find(".test-form-reset").click();
         await driver.find(".test-modal-confirm").click();
         assert.equal(await driver.find('input[name="D"]').value(), "");
