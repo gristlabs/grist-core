@@ -3881,6 +3881,13 @@ export class HomeDBManager implements HomeDBAuth {
     return this._usersManager.createApiKey(userId, force, transaction);
   }
 
+  /**
+   * @see UsersManager.prototype.setApiKey
+   */
+  public async setApiKey(userId: number, apiKey: string, transaction?: EntityManager) {
+    return this._usersManager.setApiKey(userId, apiKey, transaction);
+  }
+
   public async deleteApiKey(userId: number, transaction?: EntityManager) {
     return this._usersManager.deleteApiKey(userId, transaction);
   }

@@ -174,7 +174,7 @@ export class MergedServer {
         this.flexServer.addWidgetRepository();
         // todo: add support for home api to standalone app
         this.flexServer.addHomeApi();
-        this.flexServer.addScimApi();
+        await this.flexServer.addScimApi();
         this.flexServer.addBillingApi();
         this.flexServer.addNotifier();
         this.flexServer.addAuditLogger();

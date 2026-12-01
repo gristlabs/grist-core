@@ -1031,6 +1031,21 @@ export class UsersManager {
     });
   }
 
+  /**
+   * Sets the API key of a user to a specific value, rather than generating one. Used when the key
+   * is supplied by the environment (see GRIST_SCIM_API_KEY).
+   */
+  public async setApiKey(userId: number, apiKey: string, transaction?: EntityManager): Promise<User> {
+    return await this._runInTransaction(transaction, async (manager) => {
+      const user = await manager.findOne(User, { where: { id: userId } });
+      if (!user) {
+        throw new ApiError("user not known", 404);
+      }
+      user.apiKey = apiKey;
+      return await manager.save(User, user);
+    });
+  }
+
   public async deleteApiKey(userId: number, transaction?: EntityManager): Promise<User> {
     return await this._runInTransaction(transaction, async (manager) => {
       const user = await manager.findOne(User, { where: { id: userId } });
