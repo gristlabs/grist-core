@@ -16,7 +16,7 @@ import { RowRecord } from "app/plugin/GristData";
 import { decodeObject } from "app/plugin/objtypes";
 import { ActiveDoc } from "app/server/lib/ActiveDoc";
 import log from "app/server/lib/log";
-import { fetchUntrustedWithAgent } from "app/server/lib/ProxyAgent";
+import { fetchUntrustedWithAgent, UntrustedUrlBlockedError } from "app/server/lib/ProxyAgent";
 import { delayAbort } from "app/server/lib/serverUtils";
 import { isWebhookUrlAllowed } from "app/server/lib/Triggers";
 import { LogSanitizer } from "app/server/utils/LogSanitizer";
@@ -452,6 +452,9 @@ export class WebhookQueue implements ActionQueue<WebhookActionPayload> {
       }
       let meta: { webhookId: string; host: string, quantity: number } | undefined;
       let success: boolean;
+      // Set if the destination of the webhook is invalid (e.g. blocked by egress rules).
+      // Allows the batch to be dropped without retrying endlessly.
+      let isDestinationInvalid: boolean | undefined;
       if (!url) {
         success = true;
       } else {
@@ -461,8 +464,9 @@ export class WebhookQueue implements ActionQueue<WebhookActionPayload> {
         this._activeDoc.logTelemetryEvent(null, "sendingWebhooks", {
           limited: { numEvents: meta.quantity },
         });
-        success = await this._sendWebhookWithRetries(
-          id, url, authorization, body, batch.length, this._loopAbort.signal);
+        ({ success, isDestinationInvalid } = await this._sendWebhookWithRetries(
+          id, url, authorization, body, batch.length, this._loopAbort.signal,
+        ));
         if (this._loopAbort.signal.aborted) {
           continue;
         }
@@ -482,7 +486,10 @@ export class WebhookQueue implements ActionQueue<WebhookActionPayload> {
 
       if (!success) {
         this._log("Failed to send batch of webhook events", { ...meta, level: "warn" });
-        if (!this._drainingQueue) {
+        if (isDestinationInvalid) {
+          // Target is blocked or otherwise permanently unreachable - avoid re-queuing.
+          await this._stats.logInvalid(id, "destination is invalid / blocked by rules");
+        } else if (!this._drainingQueue) {
           // Put the failed events at the end of the queue to try again later
           // while giving other URLs a chance to receive events.
           this._webHookEventQueue.push(...batch);
@@ -531,7 +538,8 @@ export class WebhookQueue implements ActionQueue<WebhookActionPayload> {
           actionType: "webhook",
           destination: meta.host,
           rowIds: batch.map(e => e.payload.id),
-          status: success ? "success" : (this._drainingQueue ? "rejected" : "failed"),
+          status: success ? "success" :
+            ((this._drainingQueue || isDestinationInvalid) ? "rejected" : "failed"),
           httpStatus: usage?.lastEventBatch?.httpStatus ?? null,
           errorMessage: usage?.lastEventBatch?.errorMessage ?? "",
         }]]);
@@ -568,12 +576,13 @@ export class WebhookQueue implements ActionQueue<WebhookActionPayload> {
   }
 
   private async _sendWebhookWithRetries(
-    id: string, url: string, authorization: string, body: string, size: number, signal: AbortSignal) {
+    id: string, url: string, authorization: string, body: string, size: number, signal: AbortSignal,
+  ): Promise<{ success: boolean, isDestinationInvalid?: boolean }> {
     const maxWait = 64;
     let wait = 1;
     for (let attempt = 0; attempt < this._maxWebhookAttempts; attempt++) {
       if (this._shuttingDown) {
-        return false;
+        return { success: false };
       }
       try {
         if (attempt > 0) {
@@ -592,7 +601,7 @@ export class WebhookQueue implements ActionQueue<WebhookActionPayload> {
           await this._stats.logBatch(id, "success", {
             size, httpStatus: response.status, error: null, attempts: attempt + 1,
           });
-          return true;
+          return { success: true };
         }
         await this._stats.logBatch(id, "failure", {
           httpStatus: response.status,
@@ -609,34 +618,38 @@ export class WebhookQueue implements ActionQueue<WebhookActionPayload> {
           size,
         });
         this._log(`Webhook sending error: ${e}`, { level: "warn", attempt });
+        if (e instanceof UntrustedUrlBlockedError) {
+          // Target was blocked by egress rules (e.g. an internal network address).
+          return { success: false, isDestinationInvalid: true };
+        }
       }
 
       if (signal.aborted) {
-        return false;
+        return { success: false };
       }
 
       // Don't wait any more if this is the last attempt.
       if (attempt >= this._maxWebhookAttempts - 1) {
-        return false;
+        return { success: false };
       }
 
       // Wait `wait` seconds, checking this._shuttingDown every second.
       for (let waitIndex = 0; waitIndex < wait; waitIndex++) {
         if (this._shuttingDown) {
-          return false;
+          return { success: false };
         }
         try {
           await delayAbort(TRIGGER_WAIT_DELAY, signal);
         } catch (e) {
           // If signal was aborted, don't log anything as we probably was cleared.
-          return false;
+          return { success: false };
         }
       }
       if (wait < maxWait) {
         wait *= 2;
       }
     }
-    return false;
+    return { success: false };
   }
 }
 

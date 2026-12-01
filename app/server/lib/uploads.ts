@@ -11,7 +11,7 @@ import { downloadFromGDrive, isDriveUrl } from "app/server/lib/GoogleImport";
 import { GristServer, RequestWithGrist } from "app/server/lib/GristServer";
 import { guessExt } from "app/server/lib/guessExt";
 import log from "app/server/lib/log";
-import { fetchUntrustedWithAgent } from "app/server/lib/ProxyAgent";
+import { fetchUntrustedWithAgent, UntrustedUrlBlockedError } from "app/server/lib/ProxyAgent";
 import { optStringParam } from "app/server/lib/requestUtils";
 import { canonicalPath, isPathWithin } from "app/server/lib/serverUtils";
 import * as shutdown from "app/server/lib/shutdown";
@@ -499,6 +499,9 @@ async function _fetchURL(
     const uploadId = globalUploadSet.registerUpload([uploadedFile], tmpDir, cleanupCallback, accessId);
     return { uploadId, files: [pick(uploadedFile, ["origName", "size", "ext"])] };
   } catch (err) {
+    if (err instanceof UntrustedUrlBlockedError) {
+      throw new ApiError(err.message, 400);
+    }
     if (err?.code === "EPROTO" || // https vs http error
       err?.code === "ECONNREFUSED" || // server does not listen
       err?.code === "ENOTFOUND") { // could not resolve domain

@@ -19,6 +19,11 @@ describe("WebhookOverflow", function() {
   before(async function() {
     oldEnv = new EnvironmentSnapshot();
     process.env.ALLOWED_WEBHOOK_DOMAINS = "*";
+    // The webhook target is a loopback URL that intentionally fails. Internal addresses
+    // are blocked by default, and that block has to be lifted so the failure stays a
+    // connection error, which is retried and fills the queue, rather than a terminal
+    // "invalid" drop.
+    process.env.GRIST_EGRESS_ALLOWED_INTERNAL_IPS = "127.0.0.1,::1";
     process.env.GRIST_MAX_QUEUE_SIZE = "4";
     await server.restart();
     session = await gu.session().teamSite.login();

@@ -81,7 +81,7 @@ import { IPermitStore } from "app/server/lib/Permit";
 import { getAppPathTo, getAppRoot, getInstanceRoot, getUnpackedAppRoot } from "app/server/lib/places";
 import { addPluginEndpoints, limitToPlugins } from "app/server/lib/PluginEndpoint";
 import { PluginManager } from "app/server/lib/PluginManager";
-import { getProxyAgentConfiguration } from "app/server/lib/ProxyAgent";
+import { getEgressAllowedInternalIpsConfig, getProxyAgentConfiguration } from "app/server/lib/ProxyAgent";
 import { createPubSubManager, IPubSubManager } from "app/server/lib/PubSubManager";
 import { adaptServerUrl, getOrgUrl, getOriginUrl, getScope, integerParam, isParameterOn, optIntegerParam,
   optStringParam, RequestWithGristInfo, stringArrayParam, stringParam,
@@ -2135,6 +2135,10 @@ export class FlexServer implements GristServer {
     // to the empty string.
     if (allowedWebhookDomains === "*" && proxyForUntrustedRequestsUrl === undefined) {
       log.warn("Setting an ALLOWED_WEBHOOK_DOMAINS wildcard without GRIST_PROXY_FOR_UNTRUSTED_URLS " +
+        "exposes your internal network");
+    }
+    if (getEgressAllowedInternalIpsConfig().allowAll && proxyForUntrustedRequestsUrl === undefined) {
+      log.warn("Setting a GRIST_EGRESS_ALLOWED_INTERNAL_IPS wildcard without GRIST_PROXY_FOR_UNTRUSTED_URLS " +
         "exposes your internal network");
     }
   }

@@ -1,4 +1,5 @@
 import { DocAPI, UserAPI } from "app/common/UserAPI";
+import { clearEgressCaches } from "app/server/lib/ProxyAgent";
 import { DocTriggers } from "app/server/lib/Triggers";
 import { TestServer } from "test/gen-server/apiUtils";
 import { configForUser } from "test/gen-server/testUtils";
@@ -53,6 +54,11 @@ describe("Triggers", function() {
     process.env.GRIST_DATA_DIR = await createTmpDir();
     // Allow any webhook domain
     process.env.ALLOWED_WEBHOOK_DOMAINS = "*";
+    // The webhook target is a loopback test server, and internal addresses are blocked by default.
+    process.env.GRIST_EGRESS_ALLOWED_INTERNAL_IPS = "127.0.0.1,::1";
+    // That config, and the agents built from it, are memoized - and this suite runs the server
+    // in-process, so a value cached by another suite would be used instead.
+    clearEgressCaches();
     // Use the TEST_REDIS_URL as the global redis url, if supplied.
     if (process.env.TEST_REDIS_URL && !process.env.REDIS_URL) {
       process.env.REDIS_URL = process.env.TEST_REDIS_URL;
@@ -97,6 +103,7 @@ describe("Triggers", function() {
     oldEnv.restore();
     await serving.shutdown();
     sandbox.restore();
+    clearEgressCaches();
   });
 
   async function autoSubscribe(

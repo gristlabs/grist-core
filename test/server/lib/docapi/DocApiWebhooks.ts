@@ -69,6 +69,9 @@ describe("DocApiWebhooks", function() {
   addAllScenarios(addWebhooksTests, "docapi-webhooks", {
     extraEnv: {
       ALLOWED_WEBHOOK_DOMAINS: `example.com,localhost:${webhooksTestPort}`,
+      // These tests deliver to the loopback test server, and internal addresses are
+      // blocked by default.
+      GRIST_EGRESS_ALLOWED_INTERNAL_IPS: "127.0.0.1,::1",
     },
   });
 });

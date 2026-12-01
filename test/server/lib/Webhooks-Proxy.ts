@@ -93,6 +93,9 @@ describe("Webhooks-Proxy", function() {
   function runServerConfigurations(additionaEnvConfiguration: NodeJS.ProcessEnv, subTestCall: Function) {
     additionaEnvConfiguration = {
       ALLOWED_WEBHOOK_DOMAINS: `example.com,localhost:${webhooksTestPort}`,
+      // The "Proxy not configured" scenario delivers directly to the loopback test server,
+      // and internal addresses are blocked by default.
+      GRIST_EGRESS_ALLOWED_INTERNAL_IPS: "127.0.0.1,::1",
       GRIST_DATA_DIR: dataDir!,
       ...additionaEnvConfiguration,
     };

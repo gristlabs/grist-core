@@ -1,8 +1,10 @@
+import { ApiError } from "app/common/ApiError";
+import { clearEgressCaches, fetchUntrustedWithAgent } from "app/server/lib/ProxyAgent";
 import { canonicalPath } from "app/server/lib/serverUtils";
 import { createTmpDir, Deps, fetchDoc, fetchURL, moveUpload, UploadSet } from "app/server/lib/uploads";
 import { globalUploadSet } from "app/server/lib/uploads";
 import { createFile } from "test/server/docTools";
-import { setTmpLogLevel } from "test/server/testUtils";
+import { EnvironmentSnapshot, setTmpLogLevel } from "test/server/testUtils";
 
 import * as path from "path";
 import { Readable } from "stream";
@@ -284,6 +286,29 @@ describe("uploads", function() {
         sinon.assert.calledOnce(Deps.fetch as any);
         sinon.assert.notCalled(Deps.fetchInternal as any);
         assert.equal(result.files.length, 1);
+      });
+
+      it("should report a blocked internal address as a user error", async function() {
+        // Pins that a target blocked by the egress IP filter reaches the user as a 400, rather
+        // than as an unclassified 500.
+        const oldEnv = new EnvironmentSnapshot();
+        try {
+          // The allowlist and the agents built from it are memoized process-wide, so a value
+          // cached by another suite would otherwise exempt loopback here.
+          delete process.env.GRIST_EGRESS_ALLOWED_INTERNAL_IPS;
+          clearEgressCaches();
+          (Deps.fetch as sinon.SinonStub).callsFake(fetchUntrustedWithAgent);
+
+          const err = await fetchURL("http://127.0.0.1:1/data.csv", null)
+            .then(() => undefined, e => e);
+
+          assert.instanceOf(err, ApiError);
+          assert.equal((err as ApiError).status, 400);
+          assert.match((err as Error).message, /internal network target/);
+        } finally {
+          oldEnv.restore();
+          clearEgressCaches();
+        }
       });
     });
 

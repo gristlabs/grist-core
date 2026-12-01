@@ -21,6 +21,9 @@ describe("WebhookPage", function() {
     oldEnv = new EnvironmentSnapshot();
     host = new URL(server.getHost()).host;
     process.env.ALLOWED_WEBHOOK_DOMAINS = "*";
+    // Webhooks here target the local server (loopback), and internal addresses are
+    // blocked by default.
+    process.env.GRIST_EGRESS_ALLOWED_INTERNAL_IPS = "127.0.0.1,::1";
     await server.restart();
     session = await gu.session().teamSite.login();
     const api = session.createHomeApi();
