@@ -517,4 +517,122 @@ function addFormsTests(getCtx: () => TestContext) {
       assert.sameMembers(refValuesFor(resp.data, "Pick"), ["Alpha", "Beta", "Gamma"]);
     });
   });
+
+  describe("POST /s/{key}/tables/{table}", function() {
+    const longText = "x".repeat(50);
+
+    /** Set the "Maximum characters" of a field on the form over Table1. */
+    async function setFormTextMaximumLength(
+      docUrl: string, cfg: AxiosRequestConfig, sectionId: number, colId: string, maximum: number,
+    ) {
+      const sectionsResp = await axios.get(`${docUrl}/tables/_grist_Views_section/records`, cfg);
+      const section = sectionsResp.data.records.find((r: any) => r.id === sectionId);
+      assert.ok(section, `section ${sectionId} not found`);
+
+      const columnsResp = await axios.get(`${docUrl}/tables/_grist_Tables_column/records`, cfg);
+      const column = columnsResp.data.records.find((r: any) =>
+        r.fields.colId === colId && r.fields.parentId === section.fields.tableRef);
+      assert.ok(column, `column ${colId} not found`);
+
+      const fieldsResp = await axios.get(`${docUrl}/tables/_grist_Views_section_field/records`, cfg);
+      const field = fieldsResp.data.records.find((r: any) =>
+        r.fields.parentId === sectionId && r.fields.colRef === column.id);
+      assert.ok(field, `field for ${colId} not found`);
+
+      const resp = await axios.post(`${docUrl}/apply`, [
+        ["UpdateRecord", "_grist_Views_section_field", field.id, {
+          widgetOptions: JSON.stringify({ formTextMaximumLength: maximum }),
+        }],
+      ], cfg);
+      assert.equal(resp.status, 200);
+    }
+
+    /** Publish a form over Table1, optionally with a maximum length on column A. */
+    async function setupFormWithMaximum(name: string, maximum?: number) {
+      const { serverUrl, userApi, chimpy } = getCtx();
+      const wid = (await userApi.getOrgWorkspaces("current")).find(w => w.name === "Private")!.id;
+      const docId = await userApi.newDoc({ name }, wid);
+      const docUrl = `${serverUrl}/api/docs/${docId}`;
+      const sectionId = await getPrimarySectionId(docUrl, chimpy, "Table1");
+      await makeForm(docUrl, chimpy, sectionId);
+      const key = await publishForm(docUrl, docId, chimpy, sectionId);
+      if (maximum !== undefined) {
+        await setFormTextMaximumLength(docUrl, chimpy, sectionId, "A", maximum);
+      }
+      return { serverUrl, docUrl, sectionId, key };
+    }
+
+    function submitUrlFor(serverUrl: string, key: string) {
+      return `${serverUrl}/api/s/${key}/tables/Table1/records?utm_source=grist-forms`;
+    }
+
+    async function countRecords(docUrl: string, cfg: AxiosRequestConfig) {
+      const resp = await axios.get(`${docUrl}/tables/Table1/records`, cfg);
+      assert.equal(resp.status, 200);
+      return resp.data.records.length;
+    }
+
+    it("refuses text longer than the field's maximum characters", async function() {
+      const { chimpy, nobody } = getCtx();
+      const { serverUrl, docUrl, key } = await setupFormWithMaximum("FormsMaxLengthRefused", 5);
+      const before = await countRecords(docUrl, chimpy);
+
+      const resp = await axios.post(submitUrlFor(serverUrl, key), {
+        records: [{ fields: { A: longText } }],
+      }, nobody);
+      assert.equal(resp.status, 400);
+      assert.equal(resp.data.details?.code, "FormValueTooLong");
+      assert.equal(resp.data.details?.formValueTooLong?.maximum, 5);
+      assert.equal(resp.data.details?.formValueTooLong?.length, longText.length);
+      assert.match(resp.data.error, /allows at most 5/);
+
+      // The refused submission wrote nothing.
+      assert.equal(await countRecords(docUrl, chimpy), before);
+    });
+
+    it("accepts text at the maximum, and text of any length without a maximum", async function() {
+      const { nobody } = getCtx();
+
+      let form = await setupFormWithMaximum("FormsMaxLengthAccepted", 5);
+      let resp = await axios.post(submitUrlFor(form.serverUrl, form.key), {
+        records: [{ fields: { A: "abcde" } }],
+      }, nobody);
+      assert.equal(resp.status, 200);
+
+      form = await setupFormWithMaximum("FormsNoMaxLength");
+      resp = await axios.post(submitUrlFor(form.serverUrl, form.key), {
+        records: [{ fields: { A: longText } }],
+      }, nobody);
+      assert.equal(resp.status, 200);
+    });
+
+    it("does not apply a form's maximum to writes through the document API", async function() {
+      const { chimpy } = getCtx();
+      const { docUrl } = await setupFormWithMaximum("FormsMaxLengthDocApi", 5);
+
+      const resp = await axios.post(`${docUrl}/tables/Table1/records`, {
+        records: [{ fields: { A: longText } }],
+      }, chimpy);
+      assert.equal(resp.status, 200);
+    });
+
+    it("checks column-oriented records written through the form share", async function() {
+      const { chimpy, nobody } = getCtx();
+      const { serverUrl, docUrl, key } = await setupFormWithMaximum("FormsMaxLengthBulk", 5);
+      const before = await countRecords(docUrl, chimpy);
+
+      const resp = await axios.post(`${serverUrl}/api/s/${key}/tables/Table1/data`, {
+        A: [longText],
+      }, nobody);
+      assert.equal(resp.status, 400);
+      assert.equal(resp.data.details?.code, "FormValueTooLong");
+      assert.equal(await countRecords(docUrl, chimpy), before);
+
+      const okResp = await axios.post(`${serverUrl}/api/s/${key}/tables/Table1/data`, {
+        A: ["abc"],
+      }, nobody);
+      assert.equal(okResp.status, 200);
+      assert.equal(await countRecords(docUrl, chimpy), before + 1);
+    });
+  });
 }

@@ -22,6 +22,18 @@ export interface ApiLimit {
 }
 
 /**
+ * Details of a form value rejected because it is longer than the form allows.
+ */
+export interface FormValueTooLongDetails {
+  /** The question of the form field, to tell the respondent which field to shorten. */
+  question: string;
+  /** The number of characters the form allows. */
+  maximum: number;
+  /** The number of characters that were submitted. */
+  length: number;
+}
+
+/**
  * Structured details about an API error.
  */
 export interface ApiErrorDetails {
@@ -31,6 +43,9 @@ export interface ApiErrorDetails {
 
   // If set, this is the more user-friendly message to show to the user than error.message.
   userError?: string;
+
+  // If set, describes a form submission rejected as too long.
+  formValueTooLong?: FormValueTooLongDetails;
 
   // If set, contains suggestions for fixing a problem.
   tips?: ApiTip[];
@@ -42,6 +57,7 @@ export type ApiErrorCode =
   | "UserNotConfirmed" |
   "FormNotFound" |
   "FormNotPublished" |
+  "FormValueTooLong" |
   "ContextLimitExceeded" |
   "RestartUnavailable" |
   "AttachmentFileMissing" |
