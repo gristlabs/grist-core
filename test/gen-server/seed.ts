@@ -675,7 +675,7 @@ export async function createServer(
   flexServer.addApiMiddleware();
   flexServer.addWidgetRepository();
   flexServer.addHomeApi();
-  flexServer.addScimApi();
+  await flexServer.addScimApi();
   await flexServer.addTelemetry();
   flexServer.addApiErrorHandlers();
   flexServer.summary();
