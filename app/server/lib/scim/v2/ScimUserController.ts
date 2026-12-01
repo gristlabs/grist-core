@@ -104,7 +104,7 @@ class ScimUserController extends BaseController {
       const newUser = await this.dbManager.getUserByLoginWithRetry(userProfile.email, {
         profile: userProfile,
       });
-      return toSCIMMYUser(newUser);
+      return toSCIMMYUser(await this._applyExternalId(newUser, data.externalId));
     });
   }
 
@@ -127,7 +127,7 @@ class ScimUserController extends BaseController {
       }
       await this._checkEmailCanBeUsed(data.userName, id);
       const updatedUser = await this.dbManager.overwriteUser(id, toUserProfile(data));
-      return toSCIMMYUser(updatedUser);
+      return toSCIMMYUser(await this._applyExternalId(updatedUser, data.externalId));
     });
   }
 
@@ -172,6 +172,20 @@ class ScimUserController extends BaseController {
     if (existingUser !== undefined && existingUser.id !== userIdToUpdate) {
       throw new SCIMMY.Types.Error(409, "uniqueness", "An existing user with the passed email exist.");
     }
+  }
+
+  /**
+   * Applies the SCIM `externalId` attribute, which is the provisioning client's own stable
+   * identifier for a user (e.g. an OIDC subject). It is what clients filter on to find the users
+   * they created, instead of matching on the mutable email address.
+   *
+   * Returns the user unchanged when `externalId` is omitted, so a client that does not manage it
+   * cannot clear it by accident.
+   */
+  private async _applyExternalId(user: User, externalId?: string): Promise<User> {
+    if (externalId === undefined || externalId === user.externalId) { return user; }
+    const { current } = await this.dbManager.updateUser(user.id, { externalId });
+    return current;
   }
 
   private _extractOpAndEmailFromSimpleFilter(

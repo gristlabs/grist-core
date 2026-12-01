@@ -324,6 +324,10 @@ export class UsersManager {
         user.disabledReason = props.disabledReason;
         needsSave = true;
       }
+      if (props.externalId !== undefined && props.externalId !== user.externalId) {
+        user.externalId = props.externalId;
+        needsSave = true;
+      }
       if (props.isFirstTimeUser !== undefined && props.isFirstTimeUser !== user.isFirstTimeUser) {
         user.isFirstTimeUser = props.isFirstTimeUser;
         needsSave = true;

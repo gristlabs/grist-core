@@ -290,6 +290,7 @@ export class GroupsManager {
       const group = Group.create({
         type: groupDescriptor.type,
         name: groupDescriptor.name,
+        externalId: groupDescriptor.externalId ?? null,
         memberUsers: await this._usersManager.getUsersByIdsStrict(groupDescriptor.memberUsers ?? [], manager),
         memberGroups: await this._getGroupsByIdsStrict(groupDescriptor.memberGroups ?? [], manager),
       });
@@ -430,6 +431,8 @@ export class GroupsManager {
       id: existing.id,
       type: groupDescriptor.type,
       name: groupDescriptor.name,
+      // Keep the externalId when the caller does not manage it (e.g. a rename from the UI).
+      externalId: groupDescriptor.externalId === undefined ? existing.externalId : groupDescriptor.externalId,
       memberUsers: await this._usersManager.getUsersByIdsStrict(groupDescriptor.memberUsers ?? [], optManager),
       memberGroups: await this._getGroupsByIdsStrict(groupDescriptor.memberGroups ?? [], optManager),
     });
@@ -482,6 +485,7 @@ export class GroupsManager {
     let queryBuilder = optManager.createQueryBuilder()
       .select("groups")
       .addSelect("groups.type")
+      .addSelect("groups.externalId")
       .addSelect("memberGroups.type")
       .from(Group, "groups")
       .leftJoinAndSelect("groups.memberUsers", "memberUsers")
