@@ -50,6 +50,8 @@ export class AccessTokenCredential implements AuthCredential {
   }
 
   public permissionMask() { return undefined; }
+
+  public canReadDocUsers() { return true; }
 }
 
 /**

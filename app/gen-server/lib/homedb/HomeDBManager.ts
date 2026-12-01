@@ -5566,7 +5566,9 @@ export class HomeDBManager implements HomeDBAuth {
         .leftJoinAndSelect("doc_group_users.logins", "doc_user_logins");
       const aclDoc: Document = (await aclQuery.getOne())!;
       doc.aclRules = aclDoc.aclRules;
-      doc.workspace = await this._loadWorkspaceAccess(scope, doc.workspace.id, { transaction: manager });
+      // The filter applies to the doc only; its workspace and org are loaded as parents.
+      doc.workspace = await this._loadWorkspaceAccess({ ...scope, filter: undefined }, doc.workspace.id,
+        { transaction: manager });
       return doc;
     });
   }

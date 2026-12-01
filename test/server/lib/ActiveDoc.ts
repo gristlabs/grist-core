@@ -1523,6 +1523,7 @@ describe("ActiveDoc", async function() {
       permissionMask: (): PermissionSet => ({
         read: "allow", create: "allow", update: "allow", delete: "allow", schemaEdit: "deny",
       }),
+      canReadDocUsers: () => false,
     };
 
     async function setup(docName: string) {

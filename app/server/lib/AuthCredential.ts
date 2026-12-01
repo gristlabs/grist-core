@@ -40,6 +40,11 @@ export interface AuthCredential {
    * Used by `GranularAccess` to enforce scopes in document access rules.
    */
   permissionMask(): PermissionSet | undefined;
+
+  /**
+   * Whether the credential may see who has access to a document.
+   */
+  canReadDocUsers(): boolean;
 }
 
 /**

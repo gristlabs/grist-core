@@ -6,6 +6,7 @@ import { RequestWithLogin } from "app/server/lib/Authorizer";
 import { AuthSession } from "app/server/lib/AuthSession";
 import { OptDocSession } from "app/server/lib/DocSession";
 import { ILogMeta } from "app/server/lib/log";
+import { getScope } from "app/server/lib/requestUtils";
 
 import { IncomingMessage } from "http";
 
@@ -136,4 +137,12 @@ export function getDocSessionAccessOrNull(docSession: OptDocSession): Role | nul
  */
 export function getDocSessionCachedDoc(docSession: OptDocSession): Document | undefined {
   return (docSession.req)?.docAuth?.cachedDoc;
+}
+
+/**
+ * User ID to check permissions against. With restricted credentials (like OAuth) the request
+ * itself is anonymous, and the user comes from the credential via getScope().
+ */
+export function getDocSessionUserId(docSession: OptDocSession): number | null {
+  return docSession.req ? getScope(docSession.req).userId : docSession.userId;
 }

@@ -180,6 +180,7 @@ import {
   getDocSessionReadOnlyReason,
   getDocSessionShare,
   getDocSessionUsage,
+  getDocSessionUserId,
   getLogMeta,
   RequestOrSession,
 } from "app/server/lib/sessionUtils";
@@ -2152,7 +2153,7 @@ export class ActiveDoc extends EventEmitter {
     };
     const isShared = new Set<string>();
 
-    const userId = docSession.userId;
+    const userId = getDocSessionUserId(docSession);
     if (!userId) { throw new Error("Cannot determine user"); }
 
     const parsed = parseUrlId(this.docName);
