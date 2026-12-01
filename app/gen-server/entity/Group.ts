@@ -16,6 +16,12 @@ export class Group extends BaseEntity {
   @Column({ type: String })
   public name: string;
 
+  // The identifier a SCIM client stored for this group (#2706).
+  // We must set select to false because of older migrations (like 1556726945436-Billing.ts)
+  // which select all group columns before this one exists.
+  @Column({ name: "external_id", type: String, nullable: true, select: false })
+  public externalId: string | null;
+
   @ManyToMany(type => User)
   @JoinTable({
     name: "group_users",

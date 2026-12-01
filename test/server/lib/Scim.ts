@@ -522,6 +522,34 @@ describe("Scim", () => {
           });
         });
 
+        it("should keep and return the externalId", async function() {
+          await withUserName("external.id.user", async (userName) => {
+            const res = await axios.post(scimUrl("/Users"),
+              { ...toSCIMUserWithoutId(userName), externalId: "ext-42" }, chimpy);
+            assert.equal(res.status, 201);
+            assert.equal(res.data.externalId, "ext-42");
+
+            // It is returned on read, and can be filtered on: that is how clients find the users
+            // they provisioned without matching on the mutable email address.
+            const userId = await getOrCreateUserId(userName);
+            const getRes = await axios.get(scimUrl(`/Users/${userId}`), chimpy);
+            assert.equal(getRes.data.externalId, "ext-42");
+            const search = await axios.get(
+              scimUrl("/Users?filter=" + encodeURIComponent('externalId eq "ext-42"')), chimpy);
+            assert.equal(search.status, 200);
+            assert.equal(search.data.totalResults, 1);
+            assert.equal(search.data.Resources[0].userName, userName + "@getgrist.com");
+
+            // Updating it works, and omitting it keeps the stored value.
+            const putRes = await axios.put(scimUrl(`/Users/${userId}`),
+              { ...toSCIMUserWithoutId(userName), externalId: "ext-43" }, chimpy);
+            assert.equal(putRes.data.externalId, "ext-43");
+            const keptRes = await axios.put(scimUrl(`/Users/${userId}`),
+              toSCIMUserWithoutId(userName), chimpy);
+            assert.equal(keptRes.data.externalId, "ext-43");
+          });
+        });
+
         it("should allow creating a new user given only their email passed as username", async function() {
           await withUserName("new.user2", async (userName) => {
             const res = await axios.post(scimUrl("/Users"), {
@@ -998,6 +1026,33 @@ describe("Scim", () => {
                 ],
                 meta: { resourceType: "Group", location: `/api/scim/v2/Groups/${newGroupId}` },
               });
+            });
+          });
+
+          it("should keep and return the externalId", async function() {
+            await withGroupName("test-group-external-id", async (groupName) => {
+              const res = await axios.post(scimUrl("/Groups"), {
+                schemas: ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+                displayName: groupName,
+                externalId: "grp-ext-42",
+              }, chimpy);
+              assert.equal(res.status, 201);
+              assert.equal(res.data.externalId, "grp-ext-42");
+
+              // Clients find the groups they provisioned by filtering on it.
+              const search = await axios.get(
+                scimUrl("/Groups?filter=" + encodeURIComponent('externalId eq "grp-ext-42"')), chimpy);
+              assert.equal(search.status, 200);
+              assert.equal(search.data.totalResults, 1);
+              assert.equal(search.data.Resources[0].displayName, groupName);
+
+              // An update that does not mention it keeps the stored value.
+              const putRes = await axios.put(scimUrl(`/Groups/${res.data.id}`), {
+                schemas: ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+                displayName: groupName,
+              }, chimpy);
+              assert.equal(putRes.status, 200);
+              assert.equal(putRes.data.externalId, "grp-ext-42");
             });
           });
 

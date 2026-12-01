@@ -189,6 +189,34 @@ export class UsersManager {
     return await User.findOne({ where: { id: userId }, relations }) || undefined;
   }
 
+  /**
+   * Reads the SCIM externalId of a user. The column is `select: false`, so it is not part of the
+   * user objects returned by the regular queries; SCIM is its only consumer.
+   */
+  public async getUserExternalId(userId: number): Promise<string | null> {
+    const user = await User.createQueryBuilder("user")
+      .select(["user.id", "user.externalId"])
+      .where("user.id = :userId", { userId })
+      .getOne();
+    return user?.externalId ?? null;
+  }
+
+  /**
+   * Reads the SCIM externalId of several users at once, keyed by user id.
+   */
+  public async getUserExternalIds(userIds: number[]): Promise<Map<number, string>> {
+    const result = new Map<number, string>();
+    if (userIds.length === 0) { return result; }
+    const users = await User.createQueryBuilder("user")
+      .select(["user.id", "user.externalId"])
+      .where("user.id IN (:...userIds)", { userIds })
+      .getMany();
+    for (const user of users) {
+      if (user.externalId) { result.set(user.id, user.externalId); }
+    }
+    return result;
+  }
+
   public async getFullUser(userId: number): Promise<FullUser> {
     const user = await User.findOne({ where: { id: userId }, relations: ["logins"] });
     if (!user) { throw new ApiError("unable to find user", 400); }
@@ -322,6 +350,10 @@ export class UsersManager {
       }
       if (props.disabledReason !== undefined && props.disabledReason !== user.disabledReason) {
         user.disabledReason = props.disabledReason;
+        needsSave = true;
+      }
+      if (props.externalId !== undefined && props.externalId !== user.externalId) {
+        user.externalId = props.externalId;
         needsSave = true;
       }
       if (props.isFirstTimeUser !== undefined && props.isFirstTimeUser !== user.isFirstTimeUser) {
