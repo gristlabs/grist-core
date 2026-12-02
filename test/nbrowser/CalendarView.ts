@@ -253,27 +253,18 @@ describe("CalendarView", function() {
   it("opens on today and does not jump to the cursor row when unlinked", async function() {
     // Regression test for grist-core#2661 / grist-widget#198: CalendarLegacy.grist has an unlinked
     // calendar whose rows sit in January 2024. Opening it must stay on today rather than jumping to
-    // row 1's 2024 date, and moving the grid cursor must highlight without moving the viewport.
-    const unlinkedSession = await gu.session().login();
-    await unlinkedSession.tempDoc(cleanup, "CalendarLegacy.grist");
-    await driver.findWait(".test-calendar-widget", 2000);
-    await driver.wait(() => driver.executeScript("return Boolean(window.gristCalendarView?.getViewName())"), 2000);
+    // row 1's 2024 date.
+    await session.tempDoc(cleanup, "CalendarLegacy.grist");
+    await waitForCalendar();
 
     const openedDate = new Date(await getCalendarDate());
     const now = new Date();
     assert.equal(openedDate.getFullYear(), now.getFullYear());
     assert.equal(openedDate.getMonth(), now.getMonth());
 
-    // Reload our main linked doc for the remaining tests in this suite.
-    await session.tempDoc(cleanup, "Calendar.grist");
-    await gu.addNewSection(/Calendar/, /Table1/, { selectBy: /TABLE1/ });
-    await driver.findWait(".test-calendar-setup-start", 2000);
-    await driver.find(".test-modal-cancel").click();
-    await gu.openWidgetPanel();
-    await setMapping("startDate", /From/);
-    await setMapping("endDate", /To/);
-    await setMapping("title", /Label/);
-    await setMapping("isAllDay", /IsFullDay/);
+    // Return to the suite's shared docId so later tests operate on the same document.
+    await session.loadDoc(`/doc/${docId}`);
+    await waitForCalendar();
   });
 
   it("selects the calendar event for the linked grid row", async function() {
