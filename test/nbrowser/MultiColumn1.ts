@@ -398,6 +398,7 @@ describe("MultiColumn1", function() {
       // Make sure they stick.
       await driver.navigate().refresh();
       await gu.waitForDocToLoad();
+      await gu.waitForAsyncContent();
       assert.equal(await cellColorLabel(), "Default cell style");
       await gu.assertFillColor(await gu.getCell("Test1", 1).find(".field_clip"), blue);
       await gu.assertFillColor(await gu.getCell("Test2", 1).find(".field_clip"), blue);
@@ -448,6 +449,7 @@ describe("MultiColumn1", function() {
       // Make sure they stick.
       await driver.navigate().refresh();
       await gu.waitForDocToLoad();
+      await gu.waitForAsyncContent();
       assert.equal(await headerColorLabel(), "Default header style");
       await gu.assertHeaderFillColor("Test1", blue);
       await gu.assertHeaderFillColor("Test2", blue);
