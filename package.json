@@ -174,7 +174,7 @@
     "double-ended-queue": "2.1.0-0",
     "emoji-mart": "5.6.0",
     "emoji-regex": "10.4.0",
-    "engine.io": "6.6.7",
+    "engine.io": "6.6.12",
     "engine.io-client": "6.6.2",
     "exceljs": "4.2.1",
     "express": "4.21.2",
