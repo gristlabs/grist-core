@@ -587,6 +587,9 @@ const cssTokenInput = styled("input", `
   -moz-appearance: none;
   border: none;
   outline: none;
+  &::-webkit-search-cancel-button {
+    display: none;
+  }
 `);
 
 const cssInputWrapper = styled("div", `
