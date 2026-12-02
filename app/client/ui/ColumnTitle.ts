@@ -157,21 +157,23 @@ function buildColumnRenamePopup(ctrl: IOpenController, options: IColumnTitleOpti
 
   let labelInput: HTMLInputElement | undefined;
   let descInput: HTMLTextAreaElement | undefined;
+  function focusPreferredField(): boolean {
+    if (ctrl.isDisposed()) { return false; }
+    if (canRename.get() && labelInput) {
+      labelInput.focus();
+      labelInput.select();
+      return true;
+    }
+    if (canChangeDesc.get() && descInput) {
+      descInput.focus();
+      descInput.select();
+      return true;
+    }
+    return false;
+  }
+
   return cssRenamePopup(
-    lockFocusUntilRemoved(ctrl),
-    // After showing the popup, focus the label input and select its content.
-    () => {
-      setTimeout(() => {
-        if (ctrl.isDisposed()) { return; }
-        if (canRename.get()) {
-          labelInput?.focus();
-          labelInput?.select();
-        } else if (canChangeDesc.get()) {
-          descInput?.focus();
-          descInput?.select();
-        }
-      }, 0);
-    },
+    lockFocusUntilRemoved(ctrl, { onActivate: focusPreferredField }),
     dom.onDispose(onClose),
     testId("popup"),
     dom.cls(menuCssClass),

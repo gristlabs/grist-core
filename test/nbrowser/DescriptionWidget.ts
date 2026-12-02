@@ -74,13 +74,12 @@ describe("DescriptionWidget", function() {
     assert.isFalse(await getWidgetTooltip("Single card").isPresent());
     assert.isTrue(await getWidgetTooltip("Table").isPresent());
 
-    await getWidgetTooltip("Table").click();
-    await waitForTooltip();
+    await openWidgetTooltip("Table");
     const descriptionTooltip = await driver
       .find(".test-widget-info-tooltip-popup");
-    assert.equal(await descriptionTooltip.getText(), "Some text with a \nhttps://www.grist.com link");
+    assert.equal(await gu.getVisibleText(descriptionTooltip), "Some text with a \nhttps://www.grist.com link");
     assert.equal(await descriptionTooltip.find(".test-text-link a").getAttribute("href"), "https://www.grist.com/");
-    assert.equal(await descriptionTooltip.find(".test-text-link").getText(), "https://www.grist.com");
+    assert.equal(await gu.getVisibleText(await descriptionTooltip.find(".test-text-link")), "https://www.grist.com");
   });
 });
 
@@ -97,7 +96,7 @@ async function waitForTooltip() {
 }
 
 function getWidgetTitle(widgetName: string) {
-  return driver.findContent(".test-widget-title-text", `${widgetName}`);
+  return gu.findVisibleContent(".test-widget-title-text", `${widgetName}`);
 }
 
 function getWidgetTooltip(widgetName: string) {
@@ -124,10 +123,14 @@ async function addWidgetDescription(widgetName: string, desc: string, descSecond
   await gu.waitForServer();
 }
 
-async function checkDescValueInWidgetTooltip(widgetName: string, desc: string) {
-  await getWidgetTooltip(widgetName).click();
+async function openWidgetTooltip(widgetName: string) {
+  // Prefer hover: openOnClick can race with focus/blur on the new <button> trigger.
+  await getWidgetTooltip(widgetName).mouseMove();
   await waitForTooltip();
-  const descriptionTooltip = await driver
-    .find(".test-widget-info-tooltip-popup");
-  assert.equal(await descriptionTooltip.getText(), desc);
+}
+
+async function checkDescValueInWidgetTooltip(widgetName: string, desc: string) {
+  await openWidgetTooltip(widgetName);
+  const descriptionTooltip = await driver.find(".test-widget-info-tooltip-popup");
+  assert.equal(await gu.getVisibleText(descriptionTooltip), desc);
 }

@@ -1150,7 +1150,7 @@ async function visibleTables() {
   await gu.findOpenMenu();
   await driver.find(".test-dp-add-new-page").doClick();
   await driver.findWait(".test-wselect-heading", 100);
-  const titles = await driver.findAll(".test-wselect-table", e => e.getText());
+  const titles = await driver.findAll(".test-wselect-table", e => gu.getVisibleText(e));
   await gu.sendKeys(Key.ESCAPE);
   return titles.map(x => x.trim()).filter(Boolean).filter(x => x !== "New Table");
 }

@@ -152,9 +152,9 @@ export async function formSchema(): Promise<FormElement[]> {
     let content: string | undefined;
 
     if (type === "Field") {
-      label = await el.find(".test-forms-label").getText();
+      label = await gu.getVisibleText(await el.find(".test-forms-label"));
     } else {
-      content = await el.getText();
+      content = await gu.getVisibleText(el);
     }
 
     const children: FormElement[] = [];

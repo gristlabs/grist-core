@@ -447,7 +447,8 @@ export class GristWebDriverUtils {
 
     const sectionElem = section ? await this.getSection(section) : await this.driver.findWait(".active_section", 4000);
     const colIndexes = await Promise.all(cols.map(async col => typeof col === "number" ? col :
-      await sectionElem.findContentWait(".column_name", this.exactMatch(col), 1000).index()));
+      await sectionElem.findContentWait(".column_name .test-column-title-text", this.exactMatch(col), 1000)
+        .findClosest(".column_name").index()));
 
     // Take each cell from the row that shows its number. Reading the row numbers and the cells in
     // separate passes, and lining the two up by position, gives a cell from a layout that is gone

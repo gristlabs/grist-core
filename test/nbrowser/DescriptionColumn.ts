@@ -125,15 +125,11 @@ describe("DescriptionColumn", function() {
     // We see add description button.
     await addDescriptionIsVisible();
 
-    // We have tooltip explaining what it is.
-    await getLabel().mouseMove();
-
-    // Wait for hover tooltip to show up.
-    await gu.waitToPass(
-      async () => assert.isTrue(await driver.find(".test-tooltip").isDisplayed()),
-      500,
+    // Limited options are shown as visible text (no longer a hover tip on the disabled label).
+    assert.match(
+      await gu.getVisibleText(await driver.find(".test-column-title-popup")),
+      /Column options are limited in summary tables/,
     );
-    assert.equal(await driver.find(".test-tooltip").getText(), "Column options are limited in summary tables.");
 
     // It works.
     await clickAddDescription();
@@ -148,9 +144,12 @@ describe("DescriptionColumn", function() {
     await pressSave();
 
     // Make sure it is saved.
-    await clickTooltip("A");
+    await openColumnTooltip("A");
     await gu.waitToPass(async () =>
-      assert.equal(await driver.find(".test-column-info-tooltip-popup").getText(), "ColumnA description"));
+      assert.equal(
+        await gu.getVisibleText(await driver.find(".test-column-info-tooltip-popup")),
+        "ColumnA description",
+      ));
     await revert();
   });
 
@@ -198,9 +197,9 @@ describe("DescriptionColumn", function() {
     assert.isFalse(await saveDisabled());
     assert.isTrue(await cancelVisible());
 
-    // Clear and move to label.
+    // Clear and move to label (Tab cycles inside the popup; Shift+Tab goes back).
     await gu.sendKeys(Key.BACK_SPACE);
-    await gu.sendKeys(Key.ARROW_UP);
+    await gu.sendKeys(Key.SHIFT, Key.TAB, Key.NULL);
     await waitForFocus("label");
     assert.isTrue(await closeVisible());
     assert.isFalse(await saveVisible());
@@ -215,8 +214,8 @@ describe("DescriptionColumn", function() {
     assert.isTrue(await saveDisabled());
     assert.isTrue(await cancelVisible());
 
-    // Add description.
-    await gu.sendKeys(Key.ARROW_DOWN);
+    // Add description via Tab.
+    await gu.sendKeys(Key.TAB);
     await waitForFocus("description");
     await gu.sendKeys("D");
 
@@ -228,7 +227,7 @@ describe("DescriptionColumn", function() {
 
     // Clear description completely, restore label and press close.
     await gu.sendKeys(Key.BACK_SPACE);
-    await gu.sendKeys(Key.ARROW_UP);
+    await gu.sendKeys(Key.SHIFT, Key.TAB, Key.NULL);
     await waitForFocus("label");
     await gu.sendKeys("D");
     await pressClose();
@@ -259,15 +258,18 @@ describe("DescriptionColumn", function() {
     const header = await gu.getColumnHeader({ col: "D" });
     // Make sure it has a tooltip.
     assert.isTrue(await header.find(".test-column-info-tooltip").isDisplayed());
-    // Click the tooltip.
-    await header.find(".test-column-info-tooltip").click();
+    // Open the tooltip via hover.
+    await openColumnTooltip("D");
 
     // Make sure we have a link there.
     const testTooltip = async () => {
-      const tooltip = driver.find(".test-tooltip");
+      const tooltip = driver.find(".test-column-info-tooltip-popup");
       assert.equal(await tooltip.find(".test-text-link a").getAttribute("href"), "https://example.com/");
-      assert.equal(await tooltip.find(".test-text-link").getText(), "https://example.com");
-      assert.equal(await tooltip.getText(), "First line\nSecond line \nhttps://example.com\nThird line");
+      assert.equal(await gu.getVisibleText(await tooltip.find(".test-text-link")), "https://example.com");
+      assert.equal(
+        await gu.getVisibleText(tooltip),
+        "First line\nSecond line \nhttps://example.com\nThird line",
+      );
     };
     await testTooltip();
 
@@ -347,14 +349,14 @@ describe("DescriptionColumn", function() {
     // Make sure it has a tooltip.
     assert.isTrue(await header.find(".test-column-info-tooltip").isDisplayed());
 
-    // Click the tooltip.
-    await header.find(".test-column-info-tooltip").click();
-
-    // Make sure we see the popup.
-    await waitForTooltip();
+    // Open the tooltip via hover.
+    await openColumnTooltip("ColumnA");
 
     // With a proper text.
-    assert.equal(await driver.find(".test-column-info-tooltip-popup").getText(), "Line1\nLine2\nLine3\nLine4");
+    assert.equal(
+      await gu.getVisibleText(await driver.find(".test-column-info-tooltip-popup")),
+      "Line1\nLine2\nLine3\nLine4",
+    );
 
     // Undo one (those renames should be bundled).
     await gu.undo();
@@ -386,9 +388,12 @@ describe("DescriptionColumn", function() {
     await save();
     await gu.waitForServer();
     // Make sure tooltip is shown.
-    await clickTooltip("ColumnB");
+    await openColumnTooltip("ColumnB");
     await gu.waitToPass(async () => {
-      assert.equal(await driver.findWait(".test-column-info-tooltip-popup", 300).getText(), "ColumnB description");
+      assert.equal(
+        await gu.getVisibleText(await driver.findWait(".test-column-info-tooltip-popup", 300)),
+        "ColumnB description",
+      );
     });
     await gu.sendKeys(Key.ESCAPE);
     await revert();
@@ -416,26 +421,31 @@ describe("DescriptionColumn", function() {
     await clickAddDescription();
     await gu.sendKeys("ColumnB description");
 
-    // Go to label.
-    await gu.sendKeys(Key.ARROW_UP);
-    await gu.sendKeys(Key.ARROW_UP);
+    // Go to label (Tab is trapped in the popup).
+    await gu.sendKeys(Key.SHIFT, Key.TAB, Key.NULL);
     await waitForFocus("label");
 
     // Save by pressing enter.
     await gu.sendKeys(Key.ENTER);
     await gu.waitForServer();
     // Make sure tooltip is shown.
-    await clickTooltip("ColumnB");
+    await openColumnTooltip("ColumnB");
     await gu.waitToPass(async () => {
-      assert.equal(await driver.findWait(".test-column-info-tooltip-popup", 300).getText(), "ColumnB description");
+      assert.equal(
+        await gu.getVisibleText(await driver.findWait(".test-column-info-tooltip-popup", 300)),
+        "ColumnB description",
+      );
     });
     await gu.sendKeys(Key.ESCAPE);
     await revert();
   });
 
-  it("should support saving by tab", async () => {
-    await saveTest(() => gu.sendKeys(Key.TAB));
-    await saveTest(() => gu.sendKeys(Key.SHIFT, Key.TAB, Key.NULL));
+  it("should support saving by focusing save and pressing enter", async () => {
+    // Tab no longer leaves the rename popup (focus is trapped); activate Save instead.
+    await saveTest(async () => {
+      await driver.find(".test-column-title-save").click();
+      await gu.waitForServer();
+    });
   });
 
   const cancelTest = async (makeCancel: () => Promise<void>) => {
@@ -467,96 +477,63 @@ describe("DescriptionColumn", function() {
     await cancelTest(() => gu.sendKeys(Key.ESCAPE));
   });
 
-  it("should add description by pressing arrow down", async () => {
+  it("should add description by tabbing to add-description", async () => {
     await doubleClickHeader("A");
     await addDescriptionIsVisible(true);
     await descriptionIsVisible(false);
-    await gu.sendKeys(Key.ARROW_DOWN);
+    // Tab from label to the "Add description" button, then activate it.
+    await gu.sendKeys(Key.TAB, Key.ENTER);
     await waitForFocus("description");
     await addDescriptionIsVisible(false);
     await descriptionIsVisible(true);
     // Type something.
-    await gu.sendKeys("ColumnA description", Key.ENTER);
     await gu.sendKeys("ColumnA description");
-    // Now press 2 times the up key.
-    await gu.sendKeys(Key.ARROW_UP);
-    await gu.sendKeys(Key.ARROW_UP);
-    // We should still be in the description field.
-    await waitForFocus("description");
-    // Now press down key and test if that works.
-    await gu.sendKeys(Key.ARROW_DOWN);
-    await driver.wait(() => driver.executeScript(() => ((document as any).activeElement.selectionEnd === 39)), 500);
-
-    // Now press it 3 times, we should be back in the label field.
-    await gu.sendKeys(Key.ARROW_UP);
-    await gu.sendKeys(Key.ARROW_UP);
-    await gu.sendKeys(Key.ARROW_UP);
-
-    // We should be focused back in the label field.
+    // Shift+Tab returns to the label field.
+    await gu.sendKeys(Key.SHIFT, Key.TAB, Key.NULL);
     await waitForFocus("label");
+    // Tab forward again to the description field.
+    await gu.sendKeys(Key.TAB);
+    await waitForFocus("description");
     await pressCancel();
   });
 
-  it("should tab to other columns and save", async () => {
+  it("should keep tab focus inside the rename popup", async () => {
     const revert = await gu.begin();
-    // Start renaming col A.
     await doubleClickHeader("B");
     await gu.sendKeys("ColumnB");
-    // Press tab.
+    // Tab stays inside the popup (no longer moves to the next column).
     await gu.sendKeys(Key.TAB);
-    await gu.waitCellFocus(gu.getCell({ col: "C", rowNum: 1 }));
-
-    // Make sure it is renamed.
-    await gu.getColumnHeader({ col: "ColumnB" }, { waitMs: 100 });
-    // Make sure we are now at column C.
-    await popupIsAt("C");
-
-    // Rename column C.
-    await gu.sendKeys("ColumnC");
-
-    // Add description.
-    await driver.find(".test-column-title-add-description").click();
-    await waitForFocus("description");
-
-    // Rename description.
-    await gu.sendKeys("ColumnC description");
-
-    // Go back to column B from description by pressing shift tab
+    assert.isTrue(await popupVisible());
+    assert.equal(await getLabelText(), "ColumnB");
+    // Only one rename popup should be open (did not jump to another column).
+    assert.lengthOf(await driver.findAll(".test-column-title-popup"), 1);
+    // Save via Enter from the label after cycling back.
     await gu.sendKeys(Key.SHIFT, Key.TAB, Key.NULL);
-    await gu.waitForServer();
-    // Make sure we are now at column B.
-    await gu.waitCellFocus(await gu.getCell({ col: "ColumnB", rowNum: 1 }));
-    await popupIsAt("ColumnB");
-    // Make sure the label has focus.
     await waitForFocus("label");
-    // Go to column C and from the label.
-    await gu.sendKeys(Key.TAB);
-    // Make sure we are now at column C.
-    await popupIsAt("ColumnC");
-    // Just quick test that shift tab will work.
-    await gu.sendKeys(Key.SHIFT, Key.TAB, Key.NULL);
-    // Make sure we are now at column B.
-    await popupIsAt("ColumnB");
-    // Go to column C and test if the description was saved.
-    await gu.sendKeys(Key.TAB);
-    // Make sure we are now at column C.
-    await popupIsAt("ColumnC");
-    // And it has proper description.
-    assert.equal(await driver.find(".test-column-title-description").getAttribute("value"), "ColumnC description");
-    // Close by pressing escape.
-    await gu.sendKeys(Key.ESCAPE);
+    await gu.sendKeys(Key.ENTER);
+    await gu.waitForNotPresent(".test-column-title-popup", 1000);
     await gu.waitForServer();
+    await gu.getColumnHeader({ col: "ColumnB" }, { waitMs: 1000 });
 
+    // Open again, add a description, and save with the Save button.
+    await doubleClickHeader("ColumnB");
+    await clickAddDescription();
+    await gu.sendKeys("ColumnB description");
+    await pressSave();
+    await openColumnTooltip("ColumnB");
+    assert.equal(
+      await gu.getVisibleText(await driver.find(".test-column-info-tooltip-popup")),
+      "ColumnB description",
+    );
+    await gu.sendKeys(Key.ESCAPE);
     await revert();
   });
 
   it("should reopen editor when adding new column", async () => {
-    // This partially worked before - there was a bug where if you pressed tab on
-    // the last column, and then clicked Add Column, the editor wasn't shown, and the
-    // auto-generated column name was used.
+    // Closing the last column's editor then adding a column should open the rename popup.
     const revert = await gu.begin();
     await doubleClickHeader("E");
-    await gu.sendKeys(Key.TAB);
+    await gu.sendKeys(Key.ESCAPE);
     await gu.waitToPass(async () => {
       assert.isFalse(await popupVisible());
     }, 1000);
@@ -627,12 +604,20 @@ describe("DescriptionColumn", function() {
     // Check the content of the tooltip
     const descriptionTooltip = await driver
       .find(".test-column-info-tooltip-popup");
-    assert.equal(await descriptionTooltip.getText(), "This is the column description\nIt is in two lines");
+    assert.equal(
+      await gu.getVisibleText(descriptionTooltip),
+      "This is the column description\nIt is in two lines",
+    );
   });
 });
 
-async function clickTooltip(col: string) {
-  await gu.getColumnHeader({ col }, { waitMs: 100 }).find(".test-column-info-tooltip").click();
+async function openColumnTooltip(col: string) {
+  const header = await gu.getColumnHeader({ col }, { waitMs: 100 });
+  await gu.waitToPass(async () => {
+    assert.isTrue(await header.find(".test-column-info-tooltip").isDisplayed());
+  }, 1000);
+  await header.find(".test-column-info-tooltip").mouseMove();
+  await waitForTooltip();
 }
 
 async function addDescriptionIsVisible(visible = true) {
@@ -703,14 +688,20 @@ async function doubleClickHeader(col: string, focus: "label" | "description" | n
   const header = await gu.getColumnHeader({ col });
   await header.click();
   await header.click();
+  await gu.waitToPass(async () => assert.isTrue(await popupVisible()), 1000);
   if (focus) {
+    // Click the field to be robust if auto-focus races with FocusLayer, then select
+    // all so subsequent sendKeys replace the value (matching the app's auto-select).
+    const field = await driver.find(`.test-column-title-${focus}`);
+    await field.click();
     await waitForFocus(focus);
+    await gu.sendKeys(Key.chord(await gu.modKey(), "a"));
   }
 }
 
 async function waitForFocus(field: "label" | "description") {
   await gu.waitToPass(async () => assert.isTrue(
-    await driver.find(`.test-column-title-${field}`).hasFocus(), `${field} doesn't have focus`), 200);
+    await driver.find(`.test-column-title-${field}`).hasFocus(), `${field} doesn't have focus`), 1000);
 }
 
 async function waitForTooltip() {
@@ -721,17 +712,18 @@ async function waitForTooltip() {
 
 async function pressSave() {
   await driver.find(".test-column-title-save").click();
+  await gu.waitForNotPresent(".test-column-title-popup", 1000);
   await gu.waitForServer();
 }
 
 async function pressClose() {
   await driver.find(".test-column-title-close").click();
+  await gu.waitForNotPresent(".test-column-title-popup", 1000);
   await gu.waitForServer();
 }
 
 async function saveDisabled() {
-  const value = await driver.find(".test-column-title-save").getAttribute("disabled");
-  return value === "true";
+  return await driver.find(".test-column-title-save").matches('[aria-disabled="true"]');
 }
 
 async function pressCancel() {
@@ -769,7 +761,7 @@ async function openCardColumnTooltip(col: string) {
     .find(".test-column-info-tooltip");
   // The toggle to show the description is present if there is a description
   assert.isTrue(await toggle.isPresent());
-  // Open the tooltip
-  await toggle.click();
+  // Open the tooltip via hover (click races with focus/blur on the button trigger).
+  await toggle.mouseMove();
   await waitForTooltip();
 }

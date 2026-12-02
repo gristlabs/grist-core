@@ -52,10 +52,11 @@ describe("GranularAccess", function() {
       `.test-notifier-toast-memo-group-${kind} .test-notifier-toast-memo`, el => el.getText());
     assert.deepEqual(await memosInGroup("reason"), ["Editing is locked"]);
     assert.deepEqual(await memosInGroup("remedy"), ["Owners can edit"]);
-    // The kind icon carries an accessible label for screen readers (copy not pinned).
-    const iconLabel = await toast.find('.test-notifier-toast-memo-group-reason [role="img"]')
-      .getAttribute("aria-label");
-    assert.isNotEmpty(iconLabel);
+    // The kind icon is an SVG with role=button; its accessible name is a hidden iconLabel (copy not pinned).
+    const iconLabel = await toast
+      .find('.test-notifier-toast-memo-group-reason [role="button"] .test-vh-text')
+      .getAttribute("textContent");
+    assert.isNotEmpty(iconLabel?.trim() ?? "");
   });
 
   it("restores formula data column after rejection", async function() {
@@ -870,7 +871,7 @@ describe("GranularAccess", function() {
     }, 10000);
 
     // Leave recovery mode.
-    await driver.find(".test-recovery-mode-tag a").click();
+    await driver.find(".test-recovery-mode-tag button").click();
     await gu.waitToPass(async () => {
       assert.match(await driver.findWait(".test-modal-dialog", 5000).getText(),
         /Error accessing document.*You can try.*recovery mode.*UnknownVariable/s);
@@ -951,7 +952,9 @@ describe("GranularAccess", function() {
         await gu.getCell({ rowNum, col: col + 1 }).click();
       }
       await gu.waitForServer();
-      const message = await driver.findWait(".test-notifier-toast-wrapper", 2000).getText();
+      const message = await gu.getVisibleText(
+        await driver.findWait(".test-notifier-toast-wrapper", 2000),
+      );
 
       // A memo shows only if it explains this denial: the rule that blocks you (reason), or a
       // would-allow rule not overruled by a higher-precedence denial (remedy). Column: rule3 blocks

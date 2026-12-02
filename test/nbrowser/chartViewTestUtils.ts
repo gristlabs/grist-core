@@ -39,7 +39,7 @@ export function getAxisTitle(axis: Partial<LayoutAxis>): string | undefined {
 }
 
 export function findYAxis(name: string) {
-  return driver.findContent(".test-chart-y-axis", name);
+  return gu.findVisibleContent(".test-chart-y-axis", name);
 }
 
 export async function removeYAxis(name: string) {
@@ -50,15 +50,17 @@ export async function removeYAxis(name: string) {
 export async function checkAxisConfig(expected: { groupingByColumn?: string | false,
   xaxis: string | undefined, yaxis: string[] }) {
   const isGroupByPresent = await driver.find(".test-chart-group-by-column").isPresent();
-  let groupingByColumn = isGroupByPresent ? await driver.find(".test-chart-group-by-column").getText() : false;
+  let groupingByColumn = isGroupByPresent ?
+    await gu.getVisibleText(await driver.find(".test-chart-group-by-column")) :
+    false;
   if (groupingByColumn === "Pick a column") {
     groupingByColumn = false;
   }
-  const xaxis = await driver.find(".test-chart-x-axis").getText();
+  const xaxis = await gu.getVisibleText(await driver.find(".test-chart-x-axis"));
   assert.deepEqual({
     groupingByColumn,
     xaxis: xaxis === "Pick a column" ? undefined : xaxis,
-    yaxis: await driver.findAll(".test-chart-y-axis", e => e.getText()),
+    yaxis: await driver.findAll(".test-chart-y-axis", e => gu.getVisibleText(e)),
   }, { ...expected, groupingByColumn: expected.groupingByColumn || false });
 }
 
@@ -88,7 +90,7 @@ export async function selectXAxis(name: string, opt: { noWait?: boolean } = {}) 
 
 export async function setYAxis(names: string[]) {
   // let's first remove all yaxis and then add new ones
-  const toRemove = await driver.findAll(".test-chart-y-axis", e => e.getText());
+  const toRemove = await driver.findAll(".test-chart-y-axis", e => gu.getVisibleText(e));
   for (const n of toRemove) { await removeYAxis(n); }
   for (const n of names) { await addYAxis(n); }
 }

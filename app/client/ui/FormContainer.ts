@@ -1,5 +1,5 @@
 import { makeT } from "app/client/lib/localization";
-import { colors, mediaSmall } from "app/client/ui2018/cssVars";
+import { colors, mediaSmall, testId } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { visuallyHidden } from "app/client/ui2018/visuallyHidden";
 import { commonUrls } from "app/common/gristUrls";
@@ -31,6 +31,7 @@ export function buildFormFooter() {
         dom("span", t("Powered by"), { "aria-hidden": "true" }),
         cssGristLogo({ "aria-hidden": "true" }),
       ),
+      testId("forms-powered-by"),
     ),
     cssBuildForm(
       cssBuildFormLink(

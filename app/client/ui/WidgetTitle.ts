@@ -137,7 +137,7 @@ export function buildLockedTableIcon(...domArgs: DomElementArg[]) {
   return cssLockIcon(
     "Lock",
     { role: "button", tabindex: "0" },
-    iconLabel(t("This table is managed by Grist and cannot be modified")),
+    iconLabel(t("This table is managed by Grist and cannot be modified"), { instantTooltip: true }),
     ...domArgs,
   );
 }
@@ -216,22 +216,24 @@ function buildRenameTitlePopup(ctrl: IOpenController, vs: ViewSectionRec, option
     saveWidgetDesc(),
   ]);
 
-  function initialFocus() {
+  function focusPreferredField(): boolean {
+    if (ctrl.isDisposed()) { return false; }
     const isRawView = !widgetInput;
     const isWidgetTitleEmpty = !vs.title.peek();
     function focus(inputEl?: HTMLInputElement) {
-      inputEl?.focus();
-      inputEl?.select();
+      if (!inputEl) { return false; }
+      inputEl.focus();
+      inputEl.select();
+      return true;
     }
     if (isSummary) {
-      focus(widgetInput);
+      return focus(widgetInput);
     } else if (isRawView) {
-      focus(tableInput);
+      return focus(tableInput);
     } else if (isWidgetTitleEmpty) {
-      focus(tableInput);
-    } else {
-      focus(widgetInput);
+      return focus(tableInput);
     }
+    return focus(widgetInput);
   }
 
   // When the popup is closing we will save everything, unless the user has pressed the cancel button.
@@ -255,12 +257,8 @@ function buildRenameTitlePopup(ctrl: IOpenController, vs: ViewSectionRec, option
   let descInput: HTMLTextAreaElement | undefined;
   return cssRenamePopup(
     // Keep focus in this popup, pause Grist shortcuts (so Tab can move between fields),
-    // and trap Tab inside the popup.
-    lockFocusUntilRemoved(ctrl),
-    () => {
-      // Focus the preferred rename field (table vs widget title) on open.
-      setTimeout(initialFocus, 0);
-    },
+    // trap Tab inside the popup, and focus a specific field on open
+    lockFocusUntilRemoved(ctrl, { onActivate: focusPreferredField }),
     dom.onDispose(onClose),
     testId("popup"),
     dom.cls(menuCssClass),

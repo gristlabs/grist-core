@@ -108,7 +108,7 @@ async function checkSortMenu(state: "empty" | "modified" | "customized" | "empty
   } else {
     assert.isFalse(await driver.find(".test-section-menu-btn-save").isPresent());
   }
-  const text = await driver.find(".test-section-menu-custom-options").getText();
+  const text = await gu.getVisibleText(await driver.find(".test-section-menu-custom-options"));
   if (state === "empty" || state === "emptyNotSaved") {
     assert.equal(text, "(empty)");
   } else if (state === "modified") {

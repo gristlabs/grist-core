@@ -183,7 +183,7 @@ describe("LockedTables", function() {
     assert.isTrue(await lock().isPresent());
     await lock().mouseMove();
     await gu.waitToPass(async () => assert.equal(
-      await driver.find(".test-tooltip").getText(),
+      await gu.getVisibleText(await driver.find(".test-tooltip")),
       "This table is managed by Grist and cannot be modified",
     ), 1000);
 
@@ -210,10 +210,10 @@ describe("LockedTables", function() {
 
   it("disables renaming and removing the table on the Raw Data page", async function() {
     // Resolved lazily: the title re-renders when the flag flips.
-    const renamePencil = () => driver.findContent(".test-raw-data-table-id", /^Films$/)
-      .findClosest(".test-raw-data-table").find(".test-raw-data-widget-title");
-    const lock = () => driver.findContent(".test-raw-data-table-id", /^Films$/)
-      .findClosest(".test-raw-data-table").find(".test-raw-data-lock");
+    // Table id has a clarifyingLabel sibling; match via visible title text instead.
+    const filmsRow = () => gu.findVisibleContent(".test-raw-data-table", /Films/);
+    const renamePencil = () => filmsRow().find(".test-raw-data-widget-title");
+    const lock = () => filmsRow().find(".test-raw-data-lock");
 
     await driver.find(".test-tools-raw").click();
     await driver.findWait(".test-raw-data-list", 2000);
@@ -237,7 +237,7 @@ describe("LockedTables", function() {
     await closeMenu();
 
     // The right panel saves a raw section's title as a table rename, which the engine blocks.
-    await driver.findContent(".test-raw-data-table-title .test-widget-title-visible-text", /^Films$/).click();
+    await gu.findVisibleContent(".test-raw-data-table-title", /^Films$/).click();
     await gu.waitForServer();
     await gu.openWidgetPanel();
     assert.equal(await driver.find(".test-right-widget-title").getAttribute("disabled"), "true");
@@ -275,9 +275,14 @@ describe("LockedTables", function() {
 
     await publish().mouseMove();
     await gu.waitToPass(async () => assert.equal(
-      await driver.find(".test-tooltip").getText(),
+      await gu.getVisibleText(await driver.find(".test-tooltip")),
       "This table does not accept new records.",
     ), 1000);
+    // Dismiss the tooltip
+    await gu.sendKeys(Key.ESCAPE);
+    await gu.waitToPass(async () => {
+      assert.isFalse(await driver.find(".test-tooltip").isPresent());
+    }, 1000);
 
     const questions = await questionLabels();
     await rightClickThroughOverlay(await question("Title"));

@@ -418,8 +418,12 @@ function setHoverTooltip(
   });
 
   if (openOnClick) {
-    // If requested, re-open on click.
-    dom.onElem(refElem, "click", () => { close(); open(); });
+    // Open on click. If already open (e.g. from hover), keep it; do not close+reopen,
+    // which races with focus/blur and dispose handlers and can leave no tip visible.
+    dom.onElem(refElem, "click", () => {
+      clearTimer();
+      if (!tipControl) { open(); }
+    });
   } else if (closeOnClick) {
     // If requested, close on click and stay closed until the pointer leaves.
     dom.onElem(refElem, "click", () => { dismiss(); });

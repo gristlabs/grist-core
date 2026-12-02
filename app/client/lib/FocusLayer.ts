@@ -35,6 +35,10 @@ export interface FocusLayerOptions {
 
   // Called when the defaultFocusElem gets blurred.
   onDefaultBlur?: () => void;
+
+  // Optional one-shot focus setup when the layer first becomes active.
+  // Returns true to mark that the focus was handled in order to avoid default FocusLayer behavior
+  onActivate?: () => boolean;
 }
 
 // Use RefCountMap to have a reference-counted instance of the global FocusLayerManager. It will
@@ -88,6 +92,12 @@ class FocusLayerManager extends Disposable {
     // attached to the page. If the focus is already inside the new layer (e.g. after a click), it
     // stays there.
     setTimeout(() => {
+      // Exit early if the onActivate callback is there and returns true; it means
+      // focus was manually handled for a specific use case, maybe to focus a specific child on init.
+      if (layer.onActivate?.()) {
+        this.grabFocus();
+        return;
+      }
       if (layer.defaultFocusElem.contains(document.activeElement)) {
         this.grabFocus();
       } else {
@@ -185,6 +195,7 @@ export class FocusLayer extends Disposable implements FocusLayerOptions {
 
   public defaultFocusElem: HTMLElement;
   public allowFocus: (elem: Element) => boolean;
+  public onActivate?: () => boolean;
   public _onDefaultFocus?: () => void;
   public _onDefaultBlur?: () => void;
   private _isDefaultFocused: boolean | null = null;
@@ -193,6 +204,7 @@ export class FocusLayer extends Disposable implements FocusLayerOptions {
     super();
     this.defaultFocusElem = options.defaultFocusElem;
     this.allowFocus = options.allowFocus || (elem => elem !== document.body);
+    this.onActivate = options.onActivate;
     this._onDefaultFocus = options.onDefaultFocus;
     this._onDefaultBlur = options.onDefaultBlur;
 

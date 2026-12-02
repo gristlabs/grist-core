@@ -159,6 +159,7 @@ namespace gristUtils {
   export async function getVisibleText(element: WebElement): Promise<string> {
     await driver.executeScript(`
       const el = arguments[0];
+      if (!el || typeof el.querySelectorAll !== "function") { return; }
       const nodes = [...el.querySelectorAll(arguments[1])];
       for (const node of nodes) {
         node.__gristPrevDisplay = node.style.display;
@@ -171,7 +172,8 @@ namespace gristUtils {
     } finally {
       await driver.executeScript(`
         const el = arguments[0];
-        for (const node of (el.__gristVhNodes || [])) {
+        if (!el || !el.__gristVhNodes) { return; }
+        for (const node of el.__gristVhNodes) {
           node.style.display = node.__gristPrevDisplay;
           delete node.__gristPrevDisplay;
         }
@@ -3754,7 +3756,7 @@ namespace gristUtils {
   }
 
   export async function renameActiveSection(name: string) {
-    await driver.find(".active_section .test-widget-title-text").click();
+    await driver.find(".active_section .test-widget-title-visible-text").click();
     await doRenameSection(name);
     if (name) {
       await waitToPass(async () => {
@@ -3781,7 +3783,7 @@ namespace gristUtils {
  * Renames active data table using widget title popup (from active section).
  */
   export async function renameActiveTable(name: string) {
-    await driver.find(".active_section .test-widget-title-text").click();
+    await driver.find(".active_section .test-widget-title-visible-text").click();
     await driver.findWait(".test-widget-title-popup", 1000);
     // Keys sent before the focus has left the app are lost. See addNewTable.
     await waitAppFocus(false);

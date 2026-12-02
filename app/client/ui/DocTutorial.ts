@@ -165,6 +165,7 @@ export class DocTutorial extends Disposable {
                   t("{{- slideTitle}} (step {{n}}/{{total}})", {
                     n: i + 1, total: numSlides, slideTitle: slides[i].slideTitle,
                   }),
+                  { instantTooltip: true },
                 ),
                 cssProgressBarDot.cls("-current", i === slideIndex),
                 i === slideIndex ? null : dom.on("click", () => this._changeSlide(i)),

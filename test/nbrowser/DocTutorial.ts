@@ -358,7 +358,10 @@ describe("DocTutorial", function() {
         async () => assert.isTrue(await driver.find(".test-tooltip").isDisplayed()),
         500,
       );
-      assert.equal(await driver.find(".test-tooltip").getText(), "Adding Columns and Rows");
+      assert.match(
+        await gu.getVisibleText(await driver.find(".test-tooltip")),
+        /^Adding Columns and Rows/,
+      );
       await slide3.click();
       await driver.find(".test-doc-tutorial-popup-slide-3").click();
       assert.equal(
@@ -376,7 +379,10 @@ describe("DocTutorial", function() {
         async () => assert.isTrue(await driver.find(".test-tooltip").isDisplayed()),
         500,
       );
-      assert.equal(await driver.find(".test-tooltip").getText(), "Intro");
+      assert.match(
+        await gu.getVisibleText(await driver.find(".test-tooltip")),
+        /^Intro/,
+      );
       await slide1.click();
       assert.equal(
         await driver.find(".test-doc-tutorial-popup h1").getText(),

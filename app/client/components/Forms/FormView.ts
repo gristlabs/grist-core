@@ -742,7 +742,7 @@ your form via that link will see an error.",
                 isFork ?
                   t("Save your document to publish this form.") :
                   t("This table does not accept new records."),
-                { tooltipPlacement: "top" },
+                { tooltipPlacement: "top", instantTooltip: true },
               ),
               dom.show(this._isOwner),
               cssButton.cls("-primary"),
