@@ -103,7 +103,12 @@ const cssContent = styled("div", `
   column-gap: 13px;
   align-items: center;
   & .${cssSelectBtn.className} {
-    width: 184px;
+    /* Let the button grow to fit the impersonated user's name and role, instead of clipping them
+       at a fixed width. Keep a readable minimum for short names, and a cap so that a long one
+       cannot crowd out the "View as Yourself" action on narrow screens (#2445). */
+    width: auto;
+    min-width: 184px;
+    max-width: 50vw;
   }
 `);
 const cssIcon = styled(icon, `
