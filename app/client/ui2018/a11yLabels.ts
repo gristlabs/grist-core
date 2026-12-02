@@ -13,7 +13,7 @@
  * See https://ericwbailey.website/published/aria-label-is-a-code-smell/
  */
 import { onceAttached } from "app/client/lib/domUtils";
-import { hoverTooltip, type ITipOptions } from "app/client/ui/tooltips";
+import { applyTooltipAriaAttrs, hoverTooltip, type ITipOptions, removeTooltipAriaAttrs } from "app/client/ui/tooltips";
 import { visuallyHidden } from "app/client/ui2018/visuallyHidden";
 
 import { BindableValue, ComputedCallback, dom, DomArg, DomElementMethod, DomMethod, Observable,
@@ -120,8 +120,6 @@ const ACTION_ROLES = new Set([
 const COLD_TOOLTIP_DELAY_MS = 1200;
 const INSTANT_TOOLTIP_DELAY_MS = 200;
 const TOOLTIP_CLOSE_DELAY_MS = 500;
-
-let nextTipId = 0;
 
 /**
  * Add a hidden label to a "region" element, to add context to the region, mostly for screen reader users.
@@ -329,14 +327,8 @@ function attachLabelTooltip(elem: Element, text: BindableValue<string>, options:
     openOnFocus: true,
     closeOnPopup: true,
     onOpen: (tipDom) => {
-      // The tip only restates the trigger, so the pointer should stay with the trigger.
       tipDom.style.pointerEvents = "none";
-      syncTipAria(elem, tipDom, text, tooltipText, forceAriaHiddenTooltip);
-      dom.onDisposeElem(tipDom, () => {
-        if (elem.getAttribute("aria-describedby") === tipDom.id) {
-          elem.removeAttribute("aria-describedby");
-        }
-      });
+      improveTooltipAria(elem, tipDom, text, tooltipText, forceAriaHiddenTooltip);
     },
   })(elem as HTMLElement);
 }
@@ -440,7 +432,11 @@ function renderTip(text: BindableValue<string>, tooltipText: AltTooltipContent |
   return dom("span", tooltipText);
 }
 
-function syncTipAria(
+/**
+ * Clear the default aria-describedby (and mark the tip aria-hidden) when the tip
+ * would only restate the accessible name. Re-link if live tip text later diverges.
+ */
+function improveTooltipAria(
   trigger: Element,
   tipDom: HTMLElement,
   text: BindableValue<string>,
@@ -449,13 +445,12 @@ function syncTipAria(
 ) {
   if (forceAriaHiddenTooltip || tooltipText === undefined) {
     tipDom.setAttribute("aria-hidden", "true");
+    removeTooltipAriaAttrs(trigger, tipDom);
     return;
   }
   if (!isLiveText(tooltipText)) {
-    describeWithTip(trigger, tipDom);
     return;
   }
-  // Hide when the tip is a prefix of the name; otherwise point aria-describedby at it.
   subscribeElem(tipDom, (use) => {
     const alt = readBindable(use, text);
     const tip = readBindable(use, tooltipText);
@@ -463,21 +458,12 @@ function syncTipAria(
   }, (isPrefix) => {
     if (isPrefix) {
       tipDom.setAttribute("aria-hidden", "true");
-      if (trigger.getAttribute("aria-describedby") === tipDom.id) {
-        trigger.removeAttribute("aria-describedby");
-      }
+      removeTooltipAriaAttrs(trigger, tipDom);
       return;
     }
     tipDom.removeAttribute("aria-hidden");
-    describeWithTip(trigger, tipDom);
+    applyTooltipAriaAttrs(trigger, tipDom);
   });
-}
-
-function describeWithTip(trigger: Element, tipDom: HTMLElement) {
-  if (!tipDom.id) {
-    tipDom.id = `a11y-label-tip-${++nextTipId}`;
-  }
-  trigger.setAttribute("aria-describedby", tipDom.id);
 }
 
 function readBindable(use: UseCBOwner, value: BindableValue<string>) {

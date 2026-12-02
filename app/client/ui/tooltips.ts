@@ -122,6 +122,11 @@ export interface IHoverTipOptions extends ITransientTipOptions {
 
   /** Called with the tooltip element each time it is shown. */
   onOpen?: (tipDom: HTMLElement) => void;
+
+  /**
+   * Tie the tooltip to its trigger element through `aria-describedby`. True by default.
+   */
+  useAriaDescribedBy?: boolean;
 }
 
 export type ITooltipContent = ITooltipContentFunc | DomContents;
@@ -226,14 +231,16 @@ export function showTooltip(
 }
 
 /**
- * Render a tooltip on hover. Suitable for use during dom construction, e.g.
- *    dom('div', 'Trigger', hoverTooltip('Hello!')
+ * Render a tooltip on hover and optionally on focus.
+ * Suitable for use during dom construction, e.g. dom('div', 'Trigger', hoverTooltip('Hello!')
  *
- * ⚠ For most use-cases, use a11yLabels.ts helpers to add alternative texts and additional descriptions
- * that should appear as tooltips, in order to support screen readers and keyboard navigation.
+ * ⚠ For most use-cases, using a11yLabels.ts helpers is preferable, so that tooltips are set as alternative texts,
+ * and so that they open on keyboard focus by default, to better support screen readers and keyboard navigation.
  *
- * hoverTooltip should be used for specific use-cases where customizing tooltip
- * behavior is needed. Pass openOnFocus to also open on keyboard focus.
+ * hoverTooltip is useful to:
+ *   - create specific tooltip behaviors,
+ *   - create tooltips having content that is truly additional description (not alt text). In that case,
+ *     don't forget to set openOnFocus to true to support keyboard navigation.
  */
 export function hoverTooltip(tipContent: ITooltipContent, options?: IHoverTipOptions): DomElementMethod {
   const defaultOptions: IHoverTipOptions = { placement: "bottom" };
@@ -249,9 +256,25 @@ export function overflowTooltip(options?: IHoverTipOptions): DomElementMethod {
   const defaultOptions: IHoverTipOptions = {
     placement: "bottom-start",
     overflowOnly: true,
+    useAriaDescribedBy: false,
     modifiers: { offset: { offset: "40, 0" } },
   };
   return elem => setHoverTooltip(elem, () => elem.textContent,  { ...defaultOptions, ...options });
+}
+
+let nextHoverTipId = 0;
+
+export function applyTooltipAriaAttrs(trigger: Element, tipDom: HTMLElement) {
+  if (!tipDom.id) {
+    tipDom.id = `hover-tip-${++nextHoverTipId}`;
+  }
+  trigger.setAttribute("aria-describedby", tipDom.id);
+}
+
+export function removeTooltipAriaAttrs(trigger: Element, tipDom: HTMLElement) {
+  if (trigger.getAttribute("aria-describedby") === tipDom.id) {
+    trigger.removeAttribute("aria-describedby");
+  }
 }
 
 /**
@@ -336,6 +359,10 @@ function setHoverTooltip(
       skipFade: fromKeyboard || options.skipFade,
     });
     const tipDom = tipControl.getDom();
+    if (options.useAriaDescribedBy !== false) {
+      applyTooltipAriaAttrs(refElem, tipDom);
+      dom.onDisposeElem(tipDom, () => removeTooltipAriaAttrs(refElem, tipDom));
+    }
     options.onOpen?.(tipDom);
     dom.onElem(tipDom, "pointerenter", clearTimer);
     dom.onElem(tipDom, "pointerleave", () => scheduleCloseIfOpen());
@@ -622,7 +649,8 @@ export function withInfoTooltip(
 }
 
 /**
- * Renders an description info icon that shows a tooltip with the specified `content` on click.
+ * Renders a description info icon that shows a tooltip with the specified `content` on hover,
+ * click, or keyboard focus.
  */
 export function descriptionInfoTooltip(
   content: string,
@@ -633,7 +661,20 @@ export function descriptionInfoTooltip(
     testId(`${testPrefix}-info-tooltip`),
     dom.on("mousedown", e => e.stopPropagation()),
     dom.on("click", e => e.stopPropagation()),
-    iconLabel(t("Info"), { tooltipText: makeLinks(content) }),
+    // Name only; description tip (with test hooks) is attached below.
+    iconLabel(t("Info"), { showTooltip: false }),
+    hoverTooltip(() => cssInfoTooltipTransientPopup(
+      makeLinks(content),
+      // Used in tests to find the origin of the tooltip regardless of webdriver
+      // implementation (some of them start).
+      cssTooltipCorner(testId("tooltip-origin")),
+      testId(`${testPrefix}-info-tooltip-popup`),
+      { tabIndex: "-1" },
+    ), {
+      closeDelay: 200,
+      openOnClick: true,
+      openOnFocus: true,
+    }),
     dom.cls("info_toggle_icon_wrapper"),
     ...domArgs,
   );
