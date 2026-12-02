@@ -64,7 +64,7 @@ export const waitForDiffPreviewToLoad = async (): Promise<void> => {
 export const getColumnMatchingRows = stackWrapFunc(async (): Promise<{ source: string, destination: string }[]> => {
   return await driver.findAll(".test-importer-column-match-source-destination", async (el) => {
     const source = await el.find(".test-importer-column-match-formula").getAttribute("textContent");
-    const destination = await el.find(".test-importer-column-match-destination").getText();
+    const destination = await gu.getVisibleText(el.find(".test-importer-column-match-destination"));
     return { source, destination };
   });
 });

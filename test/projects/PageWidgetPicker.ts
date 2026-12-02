@@ -1,4 +1,5 @@
 import { delay } from "app/common/delay";
+import * as gu from "test/nbrowser/gristUtils";
 import { openFixture, setupTestSuite } from "test/projects/testUtils";
 
 import { assert, driver, Key } from "mocha-webdriver";
@@ -360,7 +361,7 @@ describe("PageWidgetPicker", () => {
     await assertActiveEl(/test-wselect-pivot/);
     assert.equal(await driver.findContent(".test-wselect-heading", /Group by/).isDisplayed(), false);
 
-    await driver.sendKeys(Key.ESCAPE);
+    await gu.closeTooltipAndPressEscape();
     await assertActiveEl(/test-wselect-type/);
     assert.equal((await findAllSelected("table")).length, 0);
     assert.equal((await findAllSelected("pivot")).length, 0);

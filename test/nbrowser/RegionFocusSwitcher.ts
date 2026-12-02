@@ -275,11 +275,11 @@ describe("RegionFocusSwitcher", function() {
     assert.isTrue(await isNormalElementFocused(".test-left-panel"));
 
     // when pressing escape in that case, first focus back to the panel…
-    await driver.sendKeys(Key.ESCAPE);
+    await gu.closeTooltipAndPressEscape();
     await assertPanelFocus("left");
 
     // … then reset the kb focus as usual
-    await driver.sendKeys(Key.ESCAPE);
+    await gu.closeTooltipAndPressEscape();
     await expectClipboardFocus(true);
   });
 
@@ -315,10 +315,10 @@ describe("RegionFocusSwitcher", function() {
       "focus should not have stayed on the doc input after pressing Tab",
     );
 
-    await driver.sendKeys(Key.ESCAPE);
+    await gu.closeTooltipAndPressEscape();
     await assertPanelFocus("top");
 
-    await driver.sendKeys(Key.ESCAPE);
+    await gu.closeTooltipAndPressEscape();
     await assertPanelFocus("top", false);
     await expectClipboardFocus(true);
   });
@@ -399,10 +399,10 @@ describe("RegionFocusSwitcher", function() {
     await assertSectionHeaderFocus(sectionId);
     await assertTabToNavigate(`[data-grist-region-id="section-header-${sectionId}"]`);
 
-    await driver.sendKeys(Key.ESCAPE);
+    await gu.closeTooltipAndPressEscape();
     await assertSectionHeaderFocus(sectionId);
 
-    await driver.sendKeys(Key.ESCAPE);
+    await gu.closeTooltipAndPressEscape();
     await assertSectionFocus(sectionId);
 
     await jump();
@@ -460,10 +460,10 @@ describe("RegionFocusSwitcher", function() {
     await cycle();
     await assertActiveElementMatches(".test-dp-add-new");
 
-    await driver.sendKeys(Key.ESCAPE);
+    await gu.closeTooltipAndPressEscape();
     await assertPanelFocus("left");
 
-    await driver.sendKeys(Key.ESCAPE);
+    await gu.closeTooltipAndPressEscape();
     await expectClipboardFocus(true);
   });
 

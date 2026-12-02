@@ -133,7 +133,7 @@ describe("ColumnOps.ntest", function() {
 
     // Refresh the page and check that the rename sticks.
     await driver.navigate().refresh();
-    assert.equal(await $(".active_section .test-viewsection-title").wait().text(), "CITY");
+    assert.equal(await $(".active_section .test-widget-title-visible-text").wait().text(), "CITY");
     await gu.waitForServer(5000);
     await gu.clickCellRC(1, 4);
     await shouldHaveColumnHeader("Renamed");

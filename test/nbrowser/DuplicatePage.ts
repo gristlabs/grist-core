@@ -69,11 +69,11 @@ describe("DuplicatePage", async function() {
 
     // check layout is correct
     assert.deepEqual(
-      await driver.find(".layout_hbox").findAll(".test-viewsection-title", e => e.getText()),
+      await driver.find(".layout_hbox").findAll(".test-widget-title-visible-text", e => e.getText()),
       ["COUNTRY"],
     );
     assert.deepEqual(
-      await driver.find(".layout_hbox:nth-child(2)").findAll(".test-viewsection-title", e => e.getText()),
+      await driver.find(".layout_hbox:nth-child(2)").findAll(".test-widget-title-visible-text", e => e.getText()),
       ["COUNTRY Card List", "CITY", "COUNTRYLANGUAGE"],
     );
 
@@ -81,10 +81,10 @@ describe("DuplicatePage", async function() {
     await gu.selectSectionByTitle("COUNTRYLANGUAGE");
     await gu.toggleSidePanel("right", "open");
     assert.deepEqual(
-      await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => e.getText()),
+      await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => gu.getVisibleText(e)),
       ["Language", "IsOfficial", "Percentage"]);
     assert.deepEqual(
-      await driver.findAll(".test-vfc-hidden-fields .kf_draggable", e => e.getText()),
+      await driver.findAll(".test-vfc-hidden-fields .kf_draggable", e => gu.getVisibleText(e)),
       ["Country"]);
     await gu.toggleSidePanel("right", "close");
 
@@ -132,7 +132,7 @@ describe("DuplicatePage", async function() {
 
   it("should copy filters", async () => {
     const clickPlus = () => driver.find(".active_section .test-add-filter-btn").click();
-    const openFilter = (name: string) => driver.findContent(".active_section .test-filter-field", name).click();
+    const openFilter = (name: string) => gu.findVisibleContent(".active_section .test-filter-field", name).click();
     const selectedFilters = async () =>
       (
         await driver.findAll(".test-filter-menu-list label",
@@ -159,7 +159,10 @@ describe("DuplicatePage", async function() {
       await driver.find(".active_section .test-section-menu-small-btn-save").click();
       await gu.waitForServer();
     };
-    const filters = () => driver.findAll(".active_section .test-filter-bar .test-filter-field", e => e.getText());
+    const filters = () => driver.findAll(
+      ".active_section .test-filter-bar .test-filter-field",
+      e => gu.getVisibleText(e),
+    );
 
     // Filter Country Section.
     await gu.getPageItem("Country").click();

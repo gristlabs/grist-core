@@ -126,7 +126,7 @@ describe("Summaries.ntest", function() {
     await assert.equal(await $(".test-pwc-groupedBy").isDisplayed(), false);
 
     // Verify that the title of the section has changed.
-    assert.equal(await $(".active_section .test-viewsection-title").parent().text(),
+    assert.equal(await gu.getVisibleText(await $(".active_section .test-viewsection-title").parent()),
       "By Category");
     assert.deepEqual(await gu.actions.getTabs().array().text(), ["Summaries", "Sheet1", "Table1"]);
 
@@ -155,7 +155,7 @@ describe("Summaries.ntest", function() {
 
     // Undo everything. Make sure we have our summary table back.
     await gu.undo(3);
-    assert.equal(await $(".active_section .test-viewsection-title").parent().text(),
+    assert.equal(await gu.getVisibleText(await $(".active_section .test-viewsection-title").parent()),
       "By Category");
     assert.deepEqual(await $(".test-pwc-groupedBy-col").array().text(), ["Category"]);
     assert.deepEqual(await gu.actions.getTabs().array().text(), ["Summaries", "Sheet1"]);

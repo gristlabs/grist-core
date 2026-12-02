@@ -106,7 +106,7 @@ describe("ActiveUserList", async function() {
     await gu.waitToPass(async () => {
       const userIcons = await driver.findAll(".test-aul-container .test-aul-user-icon");
       assert.equal(userIcons.length, 3);
-      assert.equal(await driver.find(".test-aul-all-users-button").getText(), "+2");
+      assert.equal(await gu.getVisibleText(driver.find(".test-aul-all-users-button")), "+2");
     }, 5000);
   });
 

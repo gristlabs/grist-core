@@ -9,7 +9,7 @@ describe("DocMenu", function() {
   setupTestSuite();
 
   const openWorkspaceMenu = stackWrapFunc(async function(wsRegex: RegExp) {
-    await driver.findContent(".test-dm-workspace", wsRegex).mouseMove()
+    await gu.findVisibleContent(".test-dm-workspace", wsRegex).mouseMove()
       .find(".test-dm-workspace-options").click();
   });
 
@@ -32,7 +32,7 @@ describe("DocMenu", function() {
     if (workspace) {
       const results = await Promise.all(
         docs.map(
-          async d => (await d.find(".test-dm-doc-workspace").getText()) === "Workspace\n" + workspace,
+          async d => (await gu.getVisibleText(d.find(".test-dm-doc-workspace"))) === workspace,
         ),
       );
       docs = docs.filter((_, index) => results[index]);
@@ -232,7 +232,8 @@ describe("DocMenu", function() {
 
     // Assert that clicking a workspace in the sidepane filters the doclist and the filtered
     // docs are as expected.
-    await driver.findContent(".test-dm-workspace", /August/).doClick();
+    await new Promise(resolve => setTimeout(resolve, 10000));
+    await driver.findContent(".test-dm-workspace-name", /August/).findClosest(".test-dm-workspace").doClick();
     assert.deepEqual(await getDocNames(), ["Doc22", "Doc23"]);
 
     // Assert that clicking back on the 'All Documents' buttons once again shows all the docs
@@ -306,12 +307,12 @@ describe("DocMenu", function() {
     await openAddNew();
     await driver.findWait(".test-dm-new-workspace", 100).doClick();
     await driver.sendKeys(Key.ESCAPE);
-    let wsNames = await driver.findAll(".test-dm-workspace", e => e.getText());
+    let wsNames = await driver.findAll(".test-dm-workspace", e => gu.getVisibleText(e));
     assert.deepEqual(wsNames, ["August", "Personal", "Real estate"]);
 
     // Add a workspace.
     await addWorkspace("October");
-    wsNames = await driver.findAll(".test-dm-workspace", e => e.getText());
+    wsNames = await driver.findAll(".test-dm-workspace", e => gu.getVisibleText(e));
     assert.deepEqual(wsNames, ["August", "October", "Personal", "Real estate"]);
 
     // Rename the workspace.
@@ -319,14 +320,14 @@ describe("DocMenu", function() {
     await driver.findWait(".test-dm-rename-workspace", 100).doClick();
     await gu.waitForFocus(".test-dm-ws-name-editor");
     await driver.find(".test-dm-ws-name-editor").sendKeys("WorkspaceRenamed", Key.ENTER);
-    wsNames = await driver.findAll(".test-dm-workspace", e => e.getText());
+    wsNames = await driver.findAll(".test-dm-workspace", e => gu.getVisibleText(e));
     assert.deepEqual(wsNames, ["August", "Personal", "Real estate", "WorkspaceRenamed"]);
 
     // Start to delete the workspace, check that cancelling works.
     await openWorkspaceMenu(/WorkspaceRenamed/);
     await driver.findWait(".test-dm-delete-workspace", 100).doClick();
     await driver.findWait(".test-modal-cancel", 100).click();
-    wsNames = await driver.findAll(".test-dm-workspace", e => e.getText());
+    wsNames = await driver.findAll(".test-dm-workspace", e => gu.getVisibleText(e));
     assert.deepEqual(wsNames, ["August", "Personal", "Real estate", "WorkspaceRenamed"]);
 
     await addWorkspace("Z1");
@@ -336,7 +337,7 @@ describe("DocMenu", function() {
     // Delete not selected workspace.
     const currentUrl = await driver.getCurrentUrl();
     await deleteWorkspace("WorkspaceRenamed");
-    wsNames = await driver.findAll(".test-dm-workspace", e => e.getText());
+    wsNames = await driver.findAll(".test-dm-workspace", e => gu.getVisibleText(e));
     assert.deepEqual(wsNames, ["August", "Personal", "Real estate", "Z1", "Z2", "Z3"]);
     // Make sure the URL is not changed.
     assert.equal(await driver.getCurrentUrl(), currentUrl);
@@ -365,18 +366,18 @@ describe("DocMenu", function() {
     }
 
     async function selectWs(name: string) {
-      await driver.findContent(".test-dm-workspace", gu.exactMatch(name)).click();
+      await gu.findVisibleContent(".test-dm-workspace", gu.exactMatch(name)).click();
     }
 
     async function selectedWs() {
       if (!await driver.find(".test-dm-workspace-selected").isPresent()) { return null; }
-      return await driver.find(".test-dm-workspace-selected").getText();
+      return await gu.getVisibleText(driver.find(".test-dm-workspace-selected"));
     }
   });
 
   it("should allow add/import options only with workspace edit access", async function() {
     // Select "Real estate" workspace. It's view-only.
-    await driver.findContent(".test-dm-workspace", /Real estate/).click();
+    await driver.findContent(".test-dm-workspace-name", /Real estate/).findClosest(".test-dm-workspace").click();
 
     // Open the Add menu; Create/Import options should be disabled, and not work.
     await openAddNew();
@@ -390,7 +391,7 @@ describe("DocMenu", function() {
     await driver.sendKeys(Key.ESCAPE);
 
     // Select August workspace. We are an owner of it.
-    await driver.findContent(".test-dm-workspace", /August/).click();
+    await driver.findContent(".test-dm-workspace-name", /August/).findClosest(".test-dm-workspace").click();
 
     // Open the Add menu; the Create/Import option should be enabled, and should create a doc.
     await openAddNew();
@@ -436,14 +437,14 @@ describe("DocMenu", function() {
     );
 
     // Switch to each workspace and ensure that only that workspace's docs are shown pinned.
-    await driver.findContent(".test-dm-workspace", /August/).click();
+    await driver.findContent(".test-dm-workspace-name", /August/).findClosest(".test-dm-workspace").click();
     assert.deepEqual(await getPinnedDocNames(), ["Doc22"]);
 
-    await driver.findContent(".test-dm-workspace", /Personal/).click();
+    await driver.findContent(".test-dm-workspace-name", /Personal/).findClosest(".test-dm-workspace").click();
     assert.deepEqual(await getPinnedDocNames(),
       ["Doc13", "One doc to rule them all with a long name and a strong fist"]);
 
-    await driver.findContent(".test-dm-workspace", /Real estate/).click();
+    await driver.findContent(".test-dm-workspace-name", /Real estate/).findClosest(".test-dm-workspace").click();
     assert.deepEqual(await getPinnedDocNames(), []);
   });
 

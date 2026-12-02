@@ -122,7 +122,7 @@ describe("RawData", function() {
     // Close and test that it was renamed
     await gu.closeRawTable();
     const tables = await getRawTableIds();
-    const titles = await driver.findAll(".test-raw-data-table-title", e => e.getText());
+    const titles = await driver.findAll(".test-raw-data-table-title", e => gu.getVisibleText(e));
     tables.sort();
     titles.sort();
     // Title should also be renamed for now. In follow-up diff those
@@ -170,7 +170,7 @@ describe("RawData", function() {
     await clickConfirm();
     await gu.waitForServer();
     const tables = await getRawTableIds();
-    const titles = await driver.findAll(".test-raw-data-table-title", e => e.getText());
+    const titles = await driver.findAll(".test-raw-data-table-title", e => gu.getVisibleText(e));
     tables.sort();
     titles.sort();
     // Title should also be renamed for now. In a follow-up diff those
@@ -200,7 +200,7 @@ describe("RawData", function() {
 
     await driver.sendKeys(Key.ESCAPE);
     const tables = await getRawTableIds();
-    const titles = await driver.findAll(".test-raw-data-table-title", e => e.getText());
+    const titles = await driver.findAll(".test-raw-data-table-title", e => gu.getVisibleText(e));
     tables.sort();
     titles.sort();
     assert.deepEqual(titles, ["Empire", "Empire Copy", "CountryLanguage", "Table1"].sort());
@@ -860,7 +860,7 @@ async function convertToSummary(...groupByColumns: string[]) {
 }
 
 async function getRawTableTitles() {
-  return await driver.findAll(".test-raw-data-table-title", e => e.getText());
+  return await driver.findAll(".test-raw-data-table-title", e => gu.getVisibleText(e));
 }
 
 async function getRawTableIds() {

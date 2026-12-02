@@ -454,7 +454,7 @@ describe("AccessRules2", function() {
       ["user.Email"]);
     assert.deepEqual(await driver.findAll(".test-rule-userattr .test-select-open", el => el.getText()),
       ["Access", "Email"]);
-    assert.match(await driver.find(".test-rule-table-header").getText(), / ClientsTable$/);
+    assert.match(await gu.getVisibleText(driver.find(".test-rule-table-header")), / ClientsTable$/);
     assert.lengthOf(await driver.findAll(".test-rule-set"), 2);
     assert.deepEqual(await driver.find(".test-rule-set").findAll(".test-rule-acl-formula", getRuleText),
       ["not user.MyAccess.SharedOnly or rec.Shared or newRec.Shared", "Everyone Else"]);
@@ -471,7 +471,7 @@ describe("AccessRules2", function() {
     // The renames trigger _onChange → update() which makes a fresh getAclResources()
     // call. waitForServer() only covers the original API call, not the cascading one.
     // Wait for the UI to reflect the rename before checking assertions.
-    await driver.findContentWait(".test-rule-table-header", /CLIENT LIST/, 2000);
+    await gu.findVisibleContentWait(".test-rule-table-header", /CLIENT LIST/, 2000);
 
     // Rules should auto-update.
     assert.deepEqual(await driver.findAll(".test-rule-userattr .test-select-open", el => el.getText()),
@@ -501,7 +501,7 @@ describe("AccessRules2", function() {
     await gu.waitForServer();
 
     // Rules should NOT auto-update, but show a message instead.
-    assert.match(await driver.find(".test-rule-table-header").getText(), / CLIENT LIST/);
+    assert.match(await gu.getVisibleText(driver.find(".test-rule-table-header")), / CLIENT LIST/);
     assert.match(await driver.find(".test-access-rules-error").getText(), /Access rules have changed/);
 
     // Click "Reset" to update them.
@@ -518,7 +518,7 @@ describe("AccessRules2", function() {
 
     // Check results; it should be what we started with. Wait for the UI to
     // reflect the renames (update() makes a fresh getAclResources() call).
-    await driver.findContentWait(".test-rule-table-header", /ClientsTable$/, 2000);
+    await gu.findVisibleContentWait(".test-rule-table-header", /ClientsTable$/, 2000);
     assert.deepEqual(await driver.findAll(".test-rule-userattr .test-select-open", el => el.getText()),
       ["Access", "Email"]);
     assert.lengthOf(await driver.findAll(".test-rule-set"), 2);
@@ -604,7 +604,7 @@ describe("AccessRules2", function() {
     const mainSession = await gu.session().teamSite.user("user1").login();
     await mainSession.loadDoc(`/doc/${docId}`);
     await startEditingAccessRules();
-    assert.match(await driver.find(".test-rule-table-header").getText(), / ClientsTable$/);
+    assert.match(await gu.getVisibleText(driver.find(".test-rule-table-header")), / ClientsTable$/);
 
     // TODO: Something seems wrong about being able to remove a table to which one has no
     // update-record or delete-record access. On the other hand, in this situation, an undo of the
@@ -614,10 +614,10 @@ describe("AccessRules2", function() {
     await gu.checkForErrors();
     await driver.navigate().refresh();
     await driver.findWait(".test-rule-set", 5000);
-    assert.match(await driver.find(".test-rule-table-header").getText(), / #Invalid \(ClientsTable\)$/);
+    assert.match(await gu.getVisibleText(driver.find(".test-rule-table-header")), / #Invalid \(ClientsTable\)$/);
 
     // Remove access rule
-    await driver.findContent(".test-rule-table-header", / #Invalid \(ClientsTable\)$/)
+    await gu.findVisibleContent(".test-rule-table-header", / #Invalid \(ClientsTable\)$/)
       .find(".test-rule-table-menu-btn").click();
     await gu.findOpenMenuItem("li", /Delete/).click();
     await gu.waitForMenuAction();
@@ -691,7 +691,7 @@ describe("AccessRules2", function() {
 
     // Check the list of rules looks plausible.
     await driver.findWait(".test-rule-set", 5000);
-    assert.deepEqual(await driver.findAll(".test-rule-table-header", el => el.getText()),
+    assert.deepEqual(await driver.findAll(".test-rule-table-header", el => gu.getVisibleText(el)),
       ["Rules for table #Invalid (TmpTable1)",
         "Rules for table TmpTable2",
         "Default rules",
@@ -707,7 +707,7 @@ describe("AccessRules2", function() {
     await gu.waitForServer();
 
     // Check the list of rules looks cleaner.
-    assert.deepEqual(await driver.findAll(".test-rule-table-header", el => el.getText()),
+    assert.deepEqual(await driver.findAll(".test-rule-table-header", el => gu.getVisibleText(el)),
       ["Rules for table TmpTable2", "Default rules",
         "Special rules (expand each rule to customize who it applies to)"]);
 
@@ -731,7 +731,7 @@ describe("AccessRules2", function() {
     await gu.waitForServer();
 
     // Check the list of rules looks cleaner.
-    assert.deepEqual(await driver.findAll(".test-rule-table-header", el => el.getText()),
+    assert.deepEqual(await driver.findAll(".test-rule-table-header", el => gu.getVisibleText(el)),
       ["Default rules",
         "Special rules (expand each rule to customize who it applies to)"]);
   });
@@ -762,7 +762,7 @@ describe("AccessRules2", function() {
     await driver.find(".test-tb-share").click();
     await driver.findContentWait(".test-tb-share-option", /Manage users/, 1000).doClick();
     await driver.findWait(".test-um-public-access", 3000).click();
-    assert.match(await driver.findWait(".test-um-public-member .test-um-member-role", 100).getText(), /Viewer/);
+    assert.match(await gu.getVisibleText(driver.findWait(".test-um-public-member .test-um-member-role", 100)), /Viewer/);
     await driver.find(".test-um-public-member .test-um-member-role").click();
     await driver.findContentWait(".test-um-role-option", /Editor/, 1000).click();
     await gu.saveAcls();
@@ -782,7 +782,7 @@ describe("AccessRules2", function() {
     await driver.find(".test-tb-share").click();
     await driver.findContentWait(".test-tb-share-option", /Manage users/, 1000).doClick();
     await driver.findWait(".test-um-public-access", 3000).click();
-    assert.match(await driver.find(".test-um-public-member .test-um-member-role").getText(), /Viewer/);
+    assert.match(await gu.getVisibleText(driver.find(".test-um-public-member .test-um-member-role")), /Viewer/);
     await driver.find(".test-um-public-member .test-um-member-role").click();
     await driver.findContentWait(".test-um-role-option", /Editor/, 1000).click();
     await gu.saveAcls();

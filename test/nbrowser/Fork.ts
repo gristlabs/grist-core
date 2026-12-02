@@ -113,7 +113,7 @@ describe("Fork", function() {
             // check that the org name area is showing one of the last visited sites. this is
             // an imprecise check; doing an assert.equal instead is possible, but would require
             // changing this test significantly.
-            assert.include(visitedSites, await driver.find(".test-dm-org").getText());
+            assert.include(visitedSites, await gu.getVisibleText(driver.find(".test-dm-org")));
             if (content === "imported") {
               assert.equal(await gu.getCell({ rowNum: 1, col: 0 }).getText(), "999");
             } else {

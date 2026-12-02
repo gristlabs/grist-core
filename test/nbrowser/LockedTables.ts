@@ -237,7 +237,7 @@ describe("LockedTables", function() {
     await closeMenu();
 
     // The right panel saves a raw section's title as a table rename, which the engine blocks.
-    await driver.findContent(".test-raw-data-table-title", /^Films$/).click();
+    await driver.findContent(".test-raw-data-table-title .test-widget-title-visible-text", /^Films$/).click();
     await gu.waitForServer();
     await gu.openWidgetPanel();
     assert.equal(await driver.find(".test-right-widget-title").getAttribute("disabled"), "true");
@@ -454,7 +454,7 @@ describe("LockedTables", function() {
     // "Update data" rewrites manualSort, so it goes while the sort itself stays on offer.
     await gu.openColumnMenu("Title", "sort-asc");
     await gu.openWidgetPanel("sortAndFilter");
-    assert.deepEqual(await driver.findAll(".test-sort-config-column", el => el.getText()),
+    assert.deepEqual(await driver.findAll(".test-sort-config-column", el => gu.getVisibleText(el)),
       ["Title"]);
     assert.isFalse(await driver.find(".test-sort-config-update").isDisplayed());
 

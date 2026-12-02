@@ -178,7 +178,7 @@ describe("DuplicateDocument", function() {
 
     // And saving to another org actually works.
     await gu.completeCopy();
-    assert.equal(await driver.find(".test-dm-org").getText(), "Test2 Grist");
+    assert.equal(await gu.getVisibleText(driver.find(".test-dm-org")), "Test2 Grist");
     assert.equal(await driver.find(".test-bc-doc").value(), "DuplicateTest2 (copy)");
     assert.equal(await driver.find(".test-bc-workspace").getText(), "Home");
     assert.equal(await gu.getCell({ col: "A", rowNum: 1 }).getText(), "hello to duplicates");
@@ -208,7 +208,7 @@ describe("DuplicateDocument", function() {
     // Save; it should succeed and open a same-looking document in alternate user's personal org.
     const name = session2.name;
     await gu.completeCopy({ destName: `DuplicateTest2 ${name} Copy` });
-    assert.equal(await driver.find(".test-dm-org").getText(), `@${name}`);
+    assert.equal(await gu.getVisibleText(driver.find(".test-dm-org")), `@${name}`);
     assert.equal(await driver.find(".test-bc-doc").value(), `DuplicateTest2 ${name} Copy`);
     assert.equal(await driver.find(".test-bc-workspace").getText(), "Home");
     assert.equal(await gu.getCell({ col: "A", rowNum: 1 }).getText(), "hello to duplicates");

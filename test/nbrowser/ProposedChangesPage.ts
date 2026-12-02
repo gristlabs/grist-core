@@ -129,7 +129,7 @@ describe("ProposedChangesPage", function() {
     await gu.dbClick(driver.findContent(".diff-remote", /test2/));
 
     // It should bring us to a cell that is currently at "test1".
-    await driver.findContentWait(".test-widget-title-text", /TABLE1/, 2000);
+    await driver.findContentWait(".test-widget-title-visible-text", /TABLE1/, 2000);
     assert.equal(await gu.getCell({ rowNum: 1, col: 0 }).getText(), "test1");
 
     // Go back to the changes page, and click "Accept".
@@ -141,7 +141,7 @@ describe("ProposedChangesPage", function() {
 
     // Now go back and see the cell is now filled with "test2".
     await gu.dbClick(driver.findContent(".diff-remote", /test2/));
-    await driver.findContentWait(".test-widget-title-text", /TABLE1/, 2000);
+    await driver.findContentWait(".test-widget-title-visible-text", /TABLE1/, 2000);
     assert.equal(await gu.getCell({ rowNum: 1, col: 0 }).getText(), "test2");
   });
 
@@ -954,7 +954,7 @@ describe("ProposedChangesPage", function() {
     await gu.waitForServer();
 
     await gu.dbClick(driver.findContent(".diff-remote", /Fizh/));
-    await driver.findContentWait(".test-widget-title-text", /LIFE/, 2000);
+    await driver.findContentWait(".test-widget-title-visible-text", /LIFE/, 2000);
     cell = await gu.getCell("B", 1);
     assert.equal(await cell.getText(), "Fizh");
     assert.notEqual(await cell.getCssValue("background-color"), "rgba(255, 0, 0, 1)");
@@ -2077,7 +2077,7 @@ async function withSectionContent<T>(
 ): Promise<T> {
   let result: T;
   await gu.waitToPass(async () => {
-    const parent = await driver.findContentWait(".test-viewsection-title", section, 2000)
+    const parent = await driver.findContentWait(".test-widget-title-visible-text", section, 2000)
       .findClosest(".viewsection_content");
     result = await cb(parent);
   });

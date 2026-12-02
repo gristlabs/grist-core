@@ -313,7 +313,8 @@ describe("FormView1", function() {
         // check we have main section, footer section, and "powered by grist" alt text is present
         assert.isTrue(await driver.findWait("main", 2000).isDisplayed());
         assert.isTrue(await driver.findWait("footer", 2000).isDisplayed());
-        assert.isTrue(await driver.findWait('[aria-label="Powered by Grist"]', 2000).isDisplayed());
+        assert.isTrue(await driver.findWait(
+          `.test-forms-powered-by ${gu.visuallyHiddenSelector}`, 2000).isPresent());
 
         await gu.sendKeys("Hello");
         await driver.find('button[type="submit"]').click();
@@ -547,17 +548,17 @@ describe("FormView1", function() {
         await driver.findContentWait(".test-sd-searchable-list-item", "Bar", 2000).click();
         await driver.findWait(".test-form-search-select-clear-btn", 2000).click();
         assert.equal(
-          await driver.find(".test-form-search-select").getText(),
+          await gu.getVisibleText(driver.find(".test-form-search-select")),
           "Select...",
           'The "Clear" button should have cleared the selection',
         );
         await driver.find(".test-form-search-select").click();
         await driver.findContentWait(".test-sd-searchable-list-item", "Bar", 2000).click();
         // Check keyboard shortcuts work.
-        assert.equal(await driver.find(".test-form-search-select").getText(), "Bar");
+        assert.equal(await gu.getVisibleText(driver.find(".test-form-search-select")), "Bar");
         await gu.waitForFocus('select[name="D"]');
         await gu.sendKeys(Key.BACK_SPACE);
-        assert.equal(await driver.find(".test-form-search-select").getText(), "Select...");
+        assert.equal(await gu.getVisibleText(driver.find(".test-form-search-select")), "Select...");
         await gu.sendKeys(Key.ENTER);
         await driver.findContentWait(".test-sd-searchable-list-item", "Bar", 2000).click();
         await driver.find('button[type="submit"]').click();
@@ -859,17 +860,17 @@ describe("FormView1", function() {
         await driver.findContentWait(".test-sd-searchable-list-item", "Bar", 2000).click();
         await driver.findWait(".test-form-search-select-clear-btn", 2000).click();
         assert.equal(
-          await driver.find(".test-form-search-select").getText(),
+          await gu.getVisibleText(driver.find(".test-form-search-select")),
           "Select...",
           'The "Clear" button should have cleared the selection',
         );
         await driver.find(".test-form-search-select").click();
         await driver.findContentWait(".test-sd-searchable-list-item", "Bar", 2000).click();
         // Check keyboard shortcuts work.
-        assert.equal(await driver.find(".test-form-search-select").getText(), "Bar");
+        assert.equal(await gu.getVisibleText(driver.find(".test-form-search-select")), "Bar");
         await gu.waitForFocus('select[name="D"]');
         await gu.sendKeys(Key.BACK_SPACE);
-        assert.equal(await driver.find(".test-form-search-select").getText(), "Select...");
+        assert.equal(await gu.getVisibleText(driver.find(".test-form-search-select")), "Select...");
         await gu.sendKeys(Key.ENTER);
         await driver.findContentWait(".test-sd-searchable-list-item", "Bar", 2000).click();
         await driver.find('button[type="submit"]').click();
@@ -1120,11 +1121,11 @@ describe("FormView1", function() {
       await gu.waitToPass(async () => assert.deepEqual(await labels(), ["B", "C", "D"]));
       await gu.openWidgetPanel("widget");
       assert.deepEqual(
-        await driver.findAll(".test-vfc-visible-field", e => e.getText()),
+        await driver.findAll(".test-vfc-visible-field", e => gu.getVisibleText(e)),
         ["B", "C", "D"],
       );
       assert.deepEqual(
-        await driver.findAll(".test-vfc-hidden-field", e => e.getText()),
+        await driver.findAll(".test-vfc-hidden-field", e => gu.getVisibleText(e)),
         [],
       );
 
@@ -1150,11 +1151,11 @@ describe("FormView1", function() {
       ]);
       await gu.waitToPass(async () => assert.deepEqual(await labels(), ["A", "B", "C", "D"]));
       assert.deepEqual(
-        await driver.findAll(".test-vfc-visible-field", e => e.getText()),
+        await driver.findAll(".test-vfc-visible-field", e => gu.getVisibleText(e)),
         ["A", "B", "C", "D"],
       );
       assert.deepEqual(
-        await driver.findAll(".test-vfc-hidden-field", e => e.getText()),
+        await driver.findAll(".test-vfc-hidden-field", e => gu.getVisibleText(e)),
         [],
       );
 

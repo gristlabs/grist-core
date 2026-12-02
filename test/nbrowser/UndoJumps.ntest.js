@@ -24,7 +24,7 @@ describe("UndoJumps.ntest", function() {
   }
 
   async function getSectionAndCursor() {
-    let section = await $(".active_section .test-viewsection-title").wait().text();
+    let section = await $(".active_section .test-widget-title-visible-text").wait().text();
     let cursorPos = await gu.getCursorPosition();
     let text = await gu.getActiveCell().text();
     return Object.assign({section, text}, cursorPos);

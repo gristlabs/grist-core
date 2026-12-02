@@ -182,7 +182,7 @@ describe("BehavioralPrompts", function() {
       await assertPromptTitle("Add new");
 
       // Switch to a different page; the tip should no longer be shown.
-      await driver.findContent(".test-dm-workspace", /Home/).click();
+      await driver.findContent(".test-dm-workspace-name", /Home/).findClosest(".test-dm-workspace").click();
       await gu.waitForDocMenuToLoad();
       await assertPromptTitle(null);
 

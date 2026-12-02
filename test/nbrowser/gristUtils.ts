@@ -35,7 +35,8 @@ import escapeRegExp from "lodash/escapeRegExp";
 import noop from "lodash/noop";
 import startCase from "lodash/startCase";
 import { stackWrapFunc, stackWrapOwnMethods, WebDriver } from "mocha-webdriver";
-import { assert, By, driver as driverOrig, error, Key, WebElement, WebElementPromise } from "mocha-webdriver";
+import { assert, By, driver as driverOrig, error, Key, WebElement, WebElementCondition,
+  WebElementPromise } from "mocha-webdriver";
 import { lock } from "proper-lockfile";
 import { stalenessOf } from "selenium-webdriver/lib/until";
 
@@ -145,6 +146,88 @@ namespace gristUtils {
  */
   export function contains(value: string): RegExp {
     return new RegExp(`${escapeRegExp(value)}`);
+  }
+
+  export const visuallyHiddenSelector = ".test-vh-text";
+
+  /**
+   * Same as calling WebElement.getText(), but omits nodes matching visuallyHiddenSelector.
+   *
+   * Implementation is made that way so that the result matches getText() as much as we can,
+   * for example to keep linebreaks returning "\n".
+   */
+  export async function getVisibleText(element: WebElement): Promise<string> {
+    await driver.executeScript(`
+      const el = arguments[0];
+      const nodes = [...el.querySelectorAll(arguments[1])];
+      for (const node of nodes) {
+        node.__gristPrevDisplay = node.style.display;
+        node.style.display = 'none';
+      }
+      el.__gristVhNodes = nodes;
+    `, element, visuallyHiddenSelector);
+    try {
+      return await element.getText();
+    } finally {
+      await driver.executeScript(`
+        const el = arguments[0];
+        for (const node of (el.__gristVhNodes || [])) {
+          node.style.display = node.__gristPrevDisplay;
+          delete node.__gristPrevDisplay;
+        }
+        delete el.__gristVhNodes;
+      `, element);
+    }
+  }
+
+  /**
+   * Copies mocha-webdriver's findContent implementation, and ignores visually-hidden nodes.
+   */
+  export function findVisibleContent(selector: string, content: RegExp | string): WebElementPromise {
+    return new WebElementPromise(driver, (async () => {
+      const elem = await findVisibleContentIfPresent(selector, content);
+      if (!elem) {
+        throw new error.NoSuchElementError(`No elements match ${selector} and ${content}`);
+      }
+      return elem;
+    })());
+  }
+
+  /**
+   * Copies mocha-webdriver's findContentWait implementation, and ignores visually-hidden nodes.
+   */
+  export function findVisibleContentWait(
+    selector: string,
+    content: RegExp | string,
+    timeoutMSec: number,
+    message?: string,
+  ): WebElementPromise {
+    const condition = new WebElementCondition(
+      `for element matching ${selector} and ${content}`,
+      // Cast matches mocha-webdriver's makeWebElementCondition hack for selenium's typings.
+      () => findVisibleContentIfPresent(selector, content) as any,
+    );
+    return driver.wait(condition, timeoutMSec, message);
+  }
+
+  async function findVisibleContentIfPresent(
+    selector: string,
+    content: RegExp | string,
+  ): Promise<WebElement | null> {
+    const contentRE = typeof content === "string" ?
+      new RegExp(content.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")) :
+      content;
+    return await driver.executeScript<WebElement | null>(() => {
+      const sel = arguments[0] as string;
+      const contentRE = new RegExp(arguments[1].source, arguments[1].flags);
+      const vhSel = arguments[2] as string;
+      const elements = [...document.querySelectorAll(sel)];
+      return elements.find((el) => {
+        const clone = el.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll(vhSel).forEach(vh => vh.remove());
+        return contentRE.test(clone.innerText);
+      }) ?? null;
+    }, selector, { source: contentRE.source, flags: contentRE.flags }, visuallyHiddenSelector);
   }
 
   /**
@@ -287,7 +370,7 @@ namespace gristUtils {
 
   export async function expandSection(title?: string) {
     const select = title ?
-      driver.findContent(`.test-viewsection-title`, exactMatch(title)).findClosest(".viewsection_title") :
+      driver.findContent(`.test-widget-title-visible-text`, exactMatch(title)).findClosest(".viewsection_title") :
       driver.find(".active_section");
     await select.find(".test-section-menu-expandSection").click();
     await driver.findWait(".test-viewLayout-overlay .test-close-button", 500);
@@ -520,7 +603,7 @@ namespace gristUtils {
 
   export async function getColumnNames() {
     const section = await driver.findWait(".active_section", 4000);
-    return (await section.findAll(".column_name", el => el.getText()))
+    return (await section.findAll(".column_name", el => getVisibleText(el)))
       .filter(name => name !== "+");
   }
 
@@ -1688,7 +1771,7 @@ namespace gristUtils {
  * Needs a visible Creator panel.
  */
   export async function moveToVisible(col: string) {
-    const row = await driver.findContent(".test-vfc-hidden-fields .kf_draggable_content", exactMatch(col));
+    const row = await findVisibleContent(".test-vfc-hidden-fields .kf_draggable_content", exactMatch(col));
     await row.mouseMove();
     await row.find(".test-vfc-hide").click();
     await waitForServer();
@@ -1699,7 +1782,7 @@ namespace gristUtils {
  * Needs a visible Creator panel.
  */
   export async function moveToHidden(col: string) {
-    const row = await driver.findContent(".test-vfc-visible-fields .kf_draggable_content", exactMatch(col));
+    const row = await findVisibleContent(".test-vfc-visible-fields .kf_draggable_content", exactMatch(col));
     await row.mouseMove();
     await row.find(".test-vfc-hide").click();
     await waitForServer();
@@ -1717,7 +1800,7 @@ namespace gristUtils {
  */
   export async function toggleVisibleColumn(col: string) {
     await openWidgetPanel("widget");
-    const row = await driver.findContent(".test-vfc-visible-field", exactMatch(col));
+    const row = await findVisibleContent(".test-vfc-visible-field", exactMatch(col));
     await row.find("input").click();
   }
 
@@ -1726,7 +1809,7 @@ namespace gristUtils {
  */
   export async function toggleHiddenColumn(col: string) {
     await openWidgetPanel("widget");
-    const row = await driver.findContent(".test-vfc-hidden-field", exactMatch(col));
+    const row = await findVisibleContent(".test-vfc-hidden-field", exactMatch(col));
     await row.find("input").click();
   }
 
@@ -1735,7 +1818,7 @@ namespace gristUtils {
  */
   export async function getVisibleColumns() {
     return await driver.findAll(".test-vfc-visible-field", async (row) => {
-      return row.getText();
+      return getVisibleText(row);
     });
   }
 
@@ -1744,7 +1827,7 @@ namespace gristUtils {
  */
   export async function getHiddenColumns() {
     return await driver.findAll(".test-vfc-hidden-field", async (row) => {
-      return row.getText();
+      return getVisibleText(row);
     });
   }
 
@@ -1801,6 +1884,16 @@ namespace gristUtils {
     });
   }
 
+  export async function closeTooltipAndPressEscape() {
+    if (await driver.find(".test-tooltip").isPresent()) {
+      await driver.sendKeys(Key.ESCAPE);
+      await waitToPass(async () => {
+        assert.equal(await driver.find(".test-tooltip").isPresent(), false);
+      });
+    }
+    await driver.sendKeys(Key.ESCAPE);
+  };
+
   export async function searchNext() {
     await closeTooltip();
     await driver.find(".test-tb-search-next").click();
@@ -1816,7 +1909,7 @@ namespace gristUtils {
   }
 
   export async function getActiveRawTableName() {
-    return await driver.findWait(".test-raw-data-overlay .test-viewsection-title", 100).getText();
+    return await driver.findWait(".test-raw-data-overlay .test-widget-title-visible-text", 100).getText();
   }
 
   export function getSearchInput() {
@@ -3239,7 +3332,7 @@ namespace gristUtils {
 
   // Returns a WebElementPromise for the sort row of the given col name.
   export function findSortRow(colName: RegExp | string) {
-    return driver.findContent(".test-sort-config-row", colName);
+    return findVisibleContent(".test-sort-config-row", colName);
   }
 
   export async function getSortColumns() {
@@ -3251,7 +3344,7 @@ namespace gristUtils {
         throw new Error("Sort element is missing direction");
       }
       return {
-        column: await col.getText(),
+        column: await getVisibleText(col),
         dir: match[1],
       };
     });
@@ -3440,8 +3533,7 @@ namespace gristUtils {
  * Opens a filter menu for a column and returns a controller for it.
  */
   export async function openPinnedFilter(col: string) {
-    const filterBar = driver.find(".active_section .test-filter-bar");
-    const pinnedFilter = filterBar.findContent(".test-filter-field", col);
+    const pinnedFilter = findVisibleContent(".active_section .test-filter-bar .test-filter-field", col);
     await pinnedFilter.click();
     await driver.findWait(".test-filter-menu-wrapper", 500);
     return {
@@ -3565,7 +3657,7 @@ namespace gristUtils {
       const button = await el.find(".test-btn");
       const buttonClass = await button.getAttribute("class");
       return {
-        name: await el.getText(),
+        name: await getVisibleText(el),
         isPinned: await el.getCssValue("display") !== "none",
         hasUnsavedChanges: !/\b\w+-grayed\b/.test(buttonClass),
       };
@@ -3640,29 +3732,33 @@ namespace gristUtils {
   }
 
   export async function getActiveSectionTitle(timeout?: number) {
-    return await driver.findWait(".active_section .test-viewsection-title", timeout ?? 0).getText();
+    return await getVisibleText(
+      await driver.findWait(".active_section .test-viewsection-title", timeout ?? 0),
+    );
   }
 
   export async function getSectionTitle(timeout?: number) {
-    return await driver.findWait(".test-viewsection-title", timeout ?? 0).getText();
+    return await getVisibleText(
+      await driver.findWait(".test-viewsection-title", timeout ?? 0),
+    );
   }
 
   export async function getSectionTitles() {
-    return await driver.findAll(".test-viewsection-title", el => el.getText());
+    return await driver.findAll(".test-viewsection-title", el => getVisibleText(el));
   }
 
   export async function renameSection(sectionTitle: string, name: string) {
-    const renameWidget = driver.findContent(`.test-viewsection-title`, sectionTitle);
-    await renameWidget.find(".test-widget-title-text").click();
+    const renameWidget = driver.findContent(`.test-widget-title-visible-text`, sectionTitle);
+    await renameWidget.click();
     await doRenameSection(name);
   }
 
   export async function renameActiveSection(name: string) {
-    await driver.find(".active_section .test-viewsection-title .test-widget-title-text").click();
+    await driver.find(".active_section .test-widget-title-text").click();
     await doRenameSection(name);
     if (name) {
       await waitToPass(async () => {
-        const title = await driver.find(".active_section .test-viewsection-title").getText();
+        const title = await driver.find(".active_section .test-widget-title-visible-text").getText();
         assert.equal(title.trim(), name);
       }, 1000);
     }
@@ -3685,7 +3781,7 @@ namespace gristUtils {
  * Renames active data table using widget title popup (from active section).
  */
   export async function renameActiveTable(name: string) {
-    await driver.find(".active_section .test-viewsection-title .test-widget-title-text").click();
+    await driver.find(".active_section .test-widget-title-text").click();
     await driver.findWait(".test-widget-title-popup", 1000);
     // Keys sent before the focus has left the app are lost. See addNewTable.
     await waitAppFocus(false);

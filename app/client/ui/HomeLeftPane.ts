@@ -108,7 +108,7 @@ export function createHomeLeftPane(leftPanelOpen: Observable<boolean>, home: Hom
             cssPageEntry.cls("-selected", use => use(home.currentWSId) === ws.id),
             cssPageLinkContainer(cssPageIcon("Folder"),
               stretchedLink(
-                cssLinkText(workspaceName(home.app, ws)),
+                cssLinkText(workspaceName(home.app, ws), testId("dm-workspace-name")),
                 urlState().setLinkUrl({ ws: ws.id }),
               ),
               dom.hide(isRenaming),

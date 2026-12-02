@@ -34,7 +34,7 @@ describe("AccessRules1", function() {
 
   const getTableNamesToAddWidget = async function(): Promise<string[]> {
     await gu.openAddWidgetToPage();
-    const options = await driver.findAll(".test-wselect-table", e => e.getText());
+    const options = await driver.findAll(".test-wselect-table", e => gu.getVisibleText(e));
     // Close add widget popup
     await driver.sendKeys(Key.ESCAPE);
 

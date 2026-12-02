@@ -84,7 +84,10 @@ describe("DocTutorial", function() {
 
     it("shows a popup containing slides generated from the GristDocTutorial table", async function() {
       assert.isTrue(await driver.findWait(".test-doc-tutorial-popup", 2000).isDisplayed());
-      assert.equal(await driver.find(".test-doc-tutorial-popup-header").getText(), "Grist Basics");
+      assert.equal(
+        await gu.getVisibleText(driver.find(".test-doc-tutorial-popup-header")),
+        "Grist Basics",
+      );
       assert.equal(
         await driver.findWait(".test-doc-tutorial-popup h1", 2000).getText(),
         "Intro",
@@ -523,8 +526,10 @@ describe("DocTutorial", function() {
       assert.deepEqual(await gu.getVisibleGridCells({ cols: [0], rowNums: [1] }), ["Zane Rails"]);
 
       // Check that changes made to the tutorial since it was last started are included.
-      assert.equal(await driver.find(".test-doc-tutorial-popup-header").getText(),
-        "DocTutorial V2");
+      assert.equal(
+        await gu.getVisibleText(driver.find(".test-doc-tutorial-popup-header")),
+        "DocTutorial V2",
+      );
       assert.deepEqual(await gu.getPageNames(), ["Page 1", "Page 2", "GristDocTutorial", "Table1"]);
     });
 

@@ -51,7 +51,7 @@ describe("UserManager2", function() {
           newName: landingPage + ".grist" });
         const openUserManager = async () => {
           if (landingPage === "docmenu") {
-            await driver.findContent(".test-dm-workspace", /Home/).click();
+            await driver.findContent(".test-dm-workspace-name", /Home/).findClosest(".test-dm-workspace").click();
             await gu.openDocDropdown(landingPage);
             await driver.find(".test-dm-doc-access").click();
           } else {
@@ -540,7 +540,7 @@ async function openManageUsers() {
 async function getMemberRole(memberElem: WebElement): Promise<string | null> {
   const roleElem = memberElem.find(".test-um-member-role");
   const exists = await roleElem.isPresent();
-  return exists ? roleElem.getText() : null;
+  return exists ? gu.getVisibleText(roleElem) : null;
 }
 
 async function getACItems() {

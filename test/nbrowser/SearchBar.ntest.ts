@@ -4,7 +4,7 @@ import bluebird from "bluebird";
 import { assert, driver } from "mocha-webdriver";
 
 function currentSectionDesc() {
-  return $(".active_section .test-viewsection-title").text();
+  return $(".active_section .test-widget-title-visible-text").text();
 }
 
 // Wrapping in bluebird allows an exception stack to report the line in the calling function too.

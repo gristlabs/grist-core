@@ -74,11 +74,11 @@ export function selectedLabel() {
 }
 
 export function hiddenColumns() {
-  return driver.findAll(".test-vfc-hidden-field", e => e.getText());
+  return driver.findAll(".test-vfc-hidden-field", e => gu.getVisibleText(e));
 }
 
 export function hiddenColumn(label: string) {
-  return driver.findContent(".test-vfc-hidden-field", gu.exactMatch(label));
+  return gu.findVisibleContent(".test-vfc-hidden-field", gu.exactMatch(label));
 }
 
 export type ExtraElement = WebElementPromise & {

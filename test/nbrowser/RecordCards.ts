@@ -25,7 +25,7 @@ describe("RecordCards", function() {
       await gu.sendKeys(Key.SPACE);
       assert.isTrue(await driver.findWait(".test-record-card-popup-overlay", 100).isDisplayed());
       assert.equal(
-        await driver.find(".test-record-card-popup-wrapper .test-widget-title-text").getText(),
+        await driver.find(".test-record-card-popup-wrapper .test-widget-title-visible-text").getText(),
         "COUNTRY Card",
       );
       assert.equal(await gu.getCardCell("Code").getText(), "ALB");
@@ -37,7 +37,7 @@ describe("RecordCards", function() {
       await (await gu.openRowMenu(2)).findContent("li", /View as card/).click();
       assert.isTrue(await driver.findWait(".test-record-card-popup-overlay", 100).isDisplayed());
       assert.equal(
-        await driver.find(".test-record-card-popup-wrapper .test-widget-title-text").getText(),
+        await driver.find(".test-record-card-popup-wrapper .test-widget-title-visible-text").getText(),
         "COUNTRY Card",
       );
       assert.equal(await gu.getCardCell("Code").getText(), "AND");
@@ -86,7 +86,7 @@ describe("RecordCards", function() {
       await gu.getCell(0, 4).find(".test-ref-link-icon").click();
       assert.isTrue(await driver.findWait(".test-record-card-popup-overlay", 100).isDisplayed());
       assert.equal(
-        await driver.find(".test-record-card-popup-wrapper .test-widget-title-text").getText(),
+        await driver.find(".test-record-card-popup-wrapper .test-widget-title-visible-text").getText(),
         "COUNTRY Card",
       );
       assert.equal(await gu.getCardCell("Code").getText(), "AFG");
@@ -100,13 +100,13 @@ describe("RecordCards", function() {
       await gu.sendKeys(Key.SPACE);
       assert.isTrue(await driver.findWait(".test-record-card-popup-overlay", 100).isDisplayed());
       assert.equal(
-        await driver.find(".test-record-card-popup-wrapper .test-widget-title-text").getText(),
+        await driver.find(".test-record-card-popup-wrapper .test-widget-title-visible-text").getText(),
         "COUNTRYLANGUAGE Card",
       );
       assert.equal(await gu.getCardCell("Country").getText(), "AFG");
       await gu.getCardCell("Country").find(".test-ref-link-icon").click();
       assert.equal(
-        await driver.find(".test-record-card-popup-wrapper .test-widget-title-text").getText(),
+        await driver.find(".test-record-card-popup-wrapper .test-widget-title-visible-text").getText(),
         "COUNTRY Card",
       );
       assert.equal(await gu.getCardCell("Code").getText(), "AFG");
@@ -163,7 +163,7 @@ describe("RecordCards", function() {
       await gu.getCell(0, 4).find(".test-ref-list-link-icon").click();
       assert.isTrue(await driver.findWait(".test-record-card-popup-overlay", 100).isDisplayed());
       assert.equal(
-        await driver.find(".test-record-card-popup-wrapper .test-widget-title-text").getText(),
+        await driver.find(".test-record-card-popup-wrapper .test-widget-title-visible-text").getText(),
         "COUNTRY Card",
       );
       assert.equal(await gu.getCardCell("Code").getText(), "AFG");
@@ -177,13 +177,13 @@ describe("RecordCards", function() {
       await gu.sendKeys(Key.SPACE);
       assert.isTrue(await driver.findWait(".test-record-card-popup-overlay", 100).isDisplayed());
       assert.equal(
-        await driver.find(".test-record-card-popup-wrapper .test-widget-title-text").getText(),
+        await driver.find(".test-record-card-popup-wrapper .test-widget-title-visible-text").getText(),
         "COUNTRYLANGUAGE Card",
       );
       assert.equal(await gu.getCardCell("Country").getText(), "AFG");
       await gu.getCardCell("Country").find(".test-ref-list-link-icon").click();
       assert.equal(
-        await driver.find(".test-record-card-popup-wrapper .test-widget-title-text").getText(),
+        await driver.find(".test-record-card-popup-wrapper .test-widget-title-visible-text").getText(),
         "COUNTRY Card",
       );
       assert.equal(await gu.getCardCell("Code").getText(), "AFG");
@@ -203,7 +203,7 @@ describe("RecordCards", function() {
       await gu.waitForServer();
       await gu.getCell(1, 5).find(".test-ref-link-icon").click();
       assert.equal(
-        await driver.find(".test-raw-data-overlay .test-widget-title-text").getText(),
+        await driver.find(".test-raw-data-overlay .test-widget-title-visible-text").getText(),
         "COUNTRY Card",
       );
       assert.equal(await gu.getCardCell("Code").getText(), "NLD");

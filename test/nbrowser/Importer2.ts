@@ -514,7 +514,7 @@ describe("Importer2", function() {
 
       // Check that a message is now shown about there being 1 unmapped field.
       assert.equal(
-        await driver.find(".test-importer-unmatched-fields").getText(),
+        await gu.getVisibleText(driver.find(".test-importer-unmatched-fields")),
         "1 unmatched field in import:\nPop. '000",
       );
 
@@ -541,7 +541,7 @@ describe("Importer2", function() {
         "Rotterdam",  "Zuid-Holland",  "593321",  "0",  "0",
       ]);
       assert.equal(
-        await driver.find(".test-importer-unmatched-fields").getText(),
+        await gu.getVisibleText(driver.find(".test-importer-unmatched-fields")),
         "2 unmatched fields in import:\nCountry, Pop. '000",
       );
     });
@@ -571,7 +571,7 @@ describe("Importer2", function() {
         "Rotterdam",  "Zuid-Holland",  "593321",  "0",  "593321",
       ]);
       assert.equal(
-        await driver.find(".test-importer-unmatched-fields").getText(),
+        await gu.getVisibleText(driver.find(".test-importer-unmatched-fields")),
         "1 unmatched field in import:\nCountry",
       );
 
@@ -712,7 +712,7 @@ describe("Importer2", function() {
       ]);
 
       assert.equal(
-        await driver.find(".test-importer-unmatched-fields").getText(),
+        await gu.getVisibleText(driver.find(".test-importer-unmatched-fields")),
         "5 unmatched fields in import:\nName, District, Population, Country, Pop. '000",
       );
 
@@ -745,7 +745,7 @@ describe("Importer2", function() {
         "Rotterdam",  "Zuid-Holland",  "0",  "0",  "0",
       ]);
       assert.equal(
-        await driver.find(".test-importer-unmatched-fields").getText(),
+        await gu.getVisibleText(driver.find(".test-importer-unmatched-fields")),
         "3 unmatched fields in import:\nPopulation, Country, Pop. '000",
       );
 
@@ -786,7 +786,7 @@ describe("Importer2", function() {
         [undefined, undefined, "731.2"],
       ]);
       assert.equal(
-        await driver.find(".test-importer-unmatched-fields").getText(),
+        await gu.getVisibleText(driver.find(".test-importer-unmatched-fields")),
         "3 unmatched fields in import:\nPopulation, Country, Pop. '000",
       );
 
@@ -827,7 +827,7 @@ describe("Importer2", function() {
         ["731.2", "1462400", undefined],
       ]);
       assert.equal(
-        await driver.find(".test-importer-unmatched-fields").getText(),
+        await gu.getVisibleText(driver.find(".test-importer-unmatched-fields")),
         "1 unmatched field in import:\nCountry",
       );
     });
@@ -863,7 +863,9 @@ describe("Importer2", function() {
 // Wait until the formula editor is open or closed.
 async function checkFormulaEditor(open: boolean, timeout: number = 2000): Promise<void> {
   await gu.waitToPass(async () => {
-    assert.equal(await driver.find(".test-formula-editor").isPresent(), open);
+    const el = driver.find(".test-formula-editor");
+    const shown = (await el.isPresent()) && (await el.isDisplayed());
+    assert.equal(shown, open);
   }, timeout);
 }
 

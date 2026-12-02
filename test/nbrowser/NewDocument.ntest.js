@@ -34,7 +34,7 @@ describe("NewDocument.ntest", function() {
     assert.include(await driver.find('meta[name="twitter:image"]').getAttribute("content"), gristIconFileName);
     assert.include(await driver.find('meta[property="og:image"]').getAttribute("content"), gristIconFileName);
 
-    assert.equal(await $(".active_section .test-viewsection-title").wait().text(), "TABLE1");
+    assert.equal(await $(".active_section .test-widget-title-visible-text").wait().text(), "TABLE1");
     await gu.waitForServer();
   });
 

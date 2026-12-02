@@ -34,7 +34,7 @@ describe("Views.ntest", function() {
     await assert.hasClass(gridSection, "active_section");
 
     // Check that viewsection titles are correct and editable
-    var recordTitle = recordSection.find(".test-viewsection-title");
+    var recordTitle = recordSection.find(".test-widget-title-visible-text");
     assert.equal(await recordTitle.text(), "TABLE1");
     await recordTitle.click();
     await gu.renameActiveSection("foo");
@@ -50,7 +50,7 @@ describe("Views.ntest", function() {
   it("should allow creating a view section for a new table", async function() {
     assert.lengthOf(await $(".test-gristdoc .view_leaf").array(), 2);
     await gu.actions.addNewSection("New", "Card List");
-    var newTitle = $(".test-gristdoc .test-viewsection-title").eq(2).wait();
+    var newTitle = $(".test-gristdoc .test-widget-title-visible-text").eq(2).wait();
     assert.equal(await newTitle.text(), "TABLE2 Card List");
   });
 

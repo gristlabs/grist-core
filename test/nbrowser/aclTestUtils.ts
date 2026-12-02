@@ -6,7 +6,7 @@ import { assert, driver, Key, WebElement } from "mocha-webdriver";
  * Find .test-rule-table element for the given tableId.
  */
 export function findTable(tableId: RegExp | "*"): WebElement {
-  const header = driver.findContent(".test-rule-table-header", tableId === "*" ? "Default rules" : tableId);
+  const header = gu.findVisibleContent(".test-rule-table-header", tableId === "*" ? "Default rules" : tableId);
   return header.findClosest(".test-rule-table");
 }
 
@@ -14,7 +14,7 @@ export function findTable(tableId: RegExp | "*"): WebElement {
  * Wait for .test-rule-table element for the given tableId.
  */
 export function findTableWait(tableId: RegExp | "*"): WebElement {
-  const header = driver.findContentWait(".test-rule-table-header", tableId === "*" ? "Default rules" : tableId, 100);
+  const header = gu.findVisibleContentWait(".test-rule-table-header", tableId === "*" ? "Default rules" : tableId, 100);
   return header.findClosest(".test-rule-table");
 }
 
@@ -22,7 +22,7 @@ export function findTableWait(tableId: RegExp | "*"): WebElement {
  * Remove any rules within a .test-rule-table element, by hitting the trash buttons.
  */
 export async function removeTable(tableId: RegExp | "*"): Promise<void> {
-  const header = driver.findContent(".test-rule-table-header", tableId === "*" ? "Default rules" : tableId);
+  const header = gu.findVisibleContent(".test-rule-table-header", tableId === "*" ? "Default rules" : tableId);
   if (await header.isPresent()) {
     const table = header.findClosest(".test-rule-table");
     await removeRules(table);
@@ -105,7 +105,7 @@ export async function enterRulePart(
     await gu.findOpenMenuItem("li", permissions).click();
   } else {
     for (const [bit, desired] of Object.entries(permissions)) {
-      const elem = await part.findContentWait(".test-rule-permissions div", bit, 100);
+      const elem = await part.findContentWait(".test-rule-permissions button", bit, 100);
       if (!await elem.matches(`[class$=-${desired}]`)) {
         await elem.click();
         if (!await elem.matches(`[class$=-${desired}]`)) {
@@ -177,14 +177,14 @@ export async function getRules(el: WebElement): Promise<{
     memo?: string }[] = [];
   for (const ruleSet of ruleSets) {
     const scope = ruleSet.find(".test-rule-resource");
-    const res = (await scope.isPresent()) ? (await scope.getText()) : undefined;
+    const res = (await scope.isPresent()) ? (await gu.getVisibleText(scope)) : undefined;
     const parts = await ruleSet.findAll(".test-rule-part-and-memo");
     for (const part of parts) {
       const formula = await getRuleText(await part.find(".test-rule-acl-formula"));
-      const perms = await part.find(".test-rule-permissions").findAll("div");
+      const perms = await part.find(".test-rule-permissions").findAll("button");
       const permParts: string[] = [];
       for (const perm of perms) {
-        const content = await perm.getText();
+        const content = await gu.getVisibleText(perm);
         if (content.length !== 1) { continue; }
         const classes = await perm.getAttribute("class");
         const prefix = classes.includes("-deny") ? "-" :

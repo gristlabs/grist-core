@@ -144,7 +144,7 @@ describe("WidgetCreator", function() {
     await gu.waitForServer();
     assert.match(await gu.getCurrentPageName(), /Table2/);
     await gu.openPage(/Table1/);
-    await driver.findContentWait(".test-viewsection-title", /TABLE1 Custom/, 2000).click();
+    await driver.findContentWait(".test-widget-title-visible-text", /TABLE1 Custom/, 2000).click();
     await assertWidgetText("rows: 3");
 
     await editFromMenu();

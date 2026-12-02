@@ -80,7 +80,7 @@ describe("SortPositions", function() {
     await driver.find(".test-right-tab-pagewidget").click();
     await driver.find(".test-config-sortAndFilter").click();
 
-    assert.deepEqual(await driver.findAll(".test-sort-config-column", el => el.getText()),
+    assert.deepEqual(await driver.findAll(".test-sort-config-column", el => gu.getVisibleText(el)),
       ["Date"]);
     assert.equal(await driver.find(".test-sort-config-update").isDisplayed(), true);
 
@@ -88,7 +88,7 @@ describe("SortPositions", function() {
     await gu.updateRowsBySort();
 
     // We are back to having no sort columns, but data is ordered by date.
-    assert.deepEqual(await driver.findAll(".test-sort-config-column", el => el.getText()), []);
+    assert.deepEqual(await driver.findAll(".test-sort-config-column", el => gu.getVisibleText(el)), []);
     assert.deepEqual(await gu.getVisibleGridCells({ cols: [0, 1, 2], rowNums: [1, 2, 3, 4, 5] }), [
       "2015-01-12", "Howard Washington", "-1745.53",
       "2015-01-17", "Howard Washington", "382.06",
@@ -144,7 +144,7 @@ describe("SortPositions", function() {
     await driver.find(".test-config-sortAndFilter").click();
 
     // Check that "Update Data" button is not shown.
-    assert.deepEqual(await driver.findAll(".test-sort-config-column", el => el.getText()),
+    assert.deepEqual(await driver.findAll(".test-sort-config-column", el => gu.getVisibleText(el)),
       ["Card_Member"]);
     assert.equal(await driver.find(".test-sort-config-update").isDisplayed(), false);
   });

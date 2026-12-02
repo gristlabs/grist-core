@@ -226,7 +226,7 @@ describe("ColumnFilterMenu", function() {
     await driver.find(".test-filter-menu-apply-btn").click();
 
     // Open the Name menu filter
-    await driver.findContent(".test-filter-field", /Name/).click();
+    await gu.findVisibleContent(".test-filter-field", /Name/).click();
     await gu.waitForServer();
 
     // Check there's only 4 values left
@@ -261,14 +261,14 @@ describe("ColumnFilterMenu", function() {
     await driver.find(".test-filter-menu-apply-btn").click();
 
     // open Count filter menu
-    await driver.findContent(".test-filter-field", /Count/).click();
+    await gu.findVisibleContent(".test-filter-field", /Count/).click();
 
     // Click all and click Apply
     await driver.findContentWait(".test-filter-menu-bulk-action", /All/, 1000).click();
     await driver.find(".test-filter-menu-apply-btn").click();
 
     // open Name filter menu
-    await driver.findContent(".test-filter-field", /Name/).click();
+    await gu.findVisibleContent(".test-filter-field", /Name/).click();
 
     // Check Apples and Oranges are unchecked
     await gu.waitToPass(async () => {
@@ -282,7 +282,7 @@ describe("ColumnFilterMenu", function() {
     await driver.find(".test-filter-menu-apply-btn").click();
 
     // Open count Filter menu
-    await driver.findContent(".test-filter-field", /Count/).click();
+    await gu.findVisibleContent(".test-filter-field", /Count/).click();
 
     // Check there's only 4 values left
     await gu.waitToPass(async () => {
@@ -297,7 +297,7 @@ describe("ColumnFilterMenu", function() {
     await driver.find(".test-filter-menu-apply-btn").click();
 
     // Open Name filter menu
-    await driver.findContent(".test-filter-field", /Name/).click();
+    await gu.findVisibleContent(".test-filter-field", /Name/).click();
 
     // Check Others is unchecked
     assert.equal(await driver.findWait(".test-filter-menu-summary", 1000).find("input").matches(":checked"), false);
@@ -308,14 +308,14 @@ describe("ColumnFilterMenu", function() {
     await driver.find(".test-filter-menu-apply-btn").click();
 
     // Open count filter
-    await driver.findContent(".test-filter-field", /Count/).click();
+    await gu.findVisibleContent(".test-filter-field", /Count/).click();
 
     // Click All and click apply
     await driver.findContentWait(".test-filter-menu-bulk-action", /All/, 1000).click();
     await driver.find(".test-filter-menu-apply-btn").click();
 
     // open Name filter menu
-    await driver.findContent(".test-filter-field", /Name/).click();
+    await gu.findVisibleContent(".test-filter-field", /Name/).click();
 
     // Check both apples and orages are not checked
     assert.equal(await findByName("Apples").find("input").matches(":checked"), false);
@@ -326,7 +326,7 @@ describe("ColumnFilterMenu", function() {
     await driver.find(".test-filter-menu-apply-btn").click();
 
     // Open Count filter menu and click All
-    await driver.findContent(".test-filter-field", /Count/).click();
+    await gu.findVisibleContent(".test-filter-field", /Count/).click();
     await driver.findContentWait(".test-filter-menu-bulk-action", /All/, 1000).click();
     await driver.find(".test-filter-menu-apply-btn").click();
   });
@@ -349,7 +349,7 @@ describe("ColumnFilterMenu", function() {
       ]);
 
     // open the Count filter
-    await driver.findContent(".test-filter-field", /Count/).click();
+    await gu.findVisibleContent(".test-filter-field", /Count/).click();
 
     // uncheck 0 and 1
     await findByName(/^0/).click();
@@ -359,7 +359,7 @@ describe("ColumnFilterMenu", function() {
     await driver.find(".test-filter-menu-apply-btn").click();
 
     // open the Name filter
-    await driver.findContent(".test-filter-field", /Name/).click();
+    await gu.findVisibleContent(".test-filter-field", /Name/).click();
 
     // check Apples is missing
     await gu.waitToPass(async () => {
@@ -379,7 +379,7 @@ describe("ColumnFilterMenu", function() {
 
   it("should show a working range filter for numeric columns", async function() {
     // open the Count filter
-    await driver.findContent(".test-filter-field", /Count/).click();
+    await gu.findVisibleContent(".test-filter-field", /Count/).click();
 
     // set min to '2'
     await gu.setRangeFilterBound("min", "2");
@@ -396,7 +396,7 @@ describe("ColumnFilterMenu", function() {
     );
 
     // reopen the filter
-    await driver.findContent(".test-filter-field", /Count/).click();
+    await gu.findVisibleContent(".test-filter-field", /Count/).click();
 
     // set max to '4'
     await gu.setRangeFilterBound("max", "4");
@@ -414,7 +414,7 @@ describe("ColumnFilterMenu", function() {
     });
 
     // remove both min and max
-    await driver.findContent(".test-filter-field", /Count/).click();
+    await gu.findVisibleContent(".test-filter-field", /Count/).click();
     await gu.setRangeFilterBound("min", null);
     await gu.setRangeFilterBound("max", null);
     await driver.find(".test-filter-menu-apply-btn").click();
@@ -480,7 +480,7 @@ describe("ColumnFilterMenu", function() {
 
     // Check that the Date filter was removed.
     await gu.openSectionMenu("sortAndFilter");
-    assert.isFalse(await driver.findContent(".test-filter-config-filter", /Date/).isPresent());
+    assert.isFalse(await gu.findVisibleContent(".test-filter-config-filter", /Date/).isPresent());
     await gu.sendKeys(Key.ESCAPE);
     assert.deepEqual(
       [
@@ -493,7 +493,7 @@ describe("ColumnFilterMenu", function() {
 
   it("should revert to open state when Cancel is clicked in an existing filter", async function() {
     // Open the Count filter.
-    await driver.findContent(".test-filter-field", /Count/).click();
+    await gu.findVisibleContent(".test-filter-field", /Count/).click();
 
     // Filter out 1 and 2.
     await driver.findContentWait(".test-filter-menu-list label", /1/, 1000).click();
@@ -569,7 +569,7 @@ describe("ColumnFilterMenu", function() {
     );
 
     // reopen the filter
-    await driver.findContent(".test-filter-field", colRegex).click();
+    await gu.findVisibleContent(".test-filter-field", colRegex).click();
 
     // set max to '2019-07-17'
     await gu.setRangeFilterBound("max", "2019-07-17");
@@ -586,7 +586,7 @@ describe("ColumnFilterMenu", function() {
     );
 
     // remove both min and max
-    await driver.findContent(".test-filter-field", colRegex).click();
+    await gu.findVisibleContent(".test-filter-field", colRegex).click();
     await gu.setRangeFilterBound("min", null);
     await gu.setRangeFilterBound("max", null);
     await driver.find(".test-filter-menu-apply-btn").click();
@@ -638,7 +638,7 @@ describe("ColumnFilterMenu", function() {
     await gu.moveToHidden("Date");
 
     // add Date filter
-    await driver.findContent(".test-filter-field", "Date").click();
+    await gu.findVisibleContent(".test-filter-field", "Date").click();
 
     // start typing date in min bounds and send TAB
     await driver.findWait(".test-filter-menu-min", 1000).click();

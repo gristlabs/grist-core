@@ -56,7 +56,7 @@ describe("VisibleFieldsConfig", function() {
 
     // check 'A' is listed as hidden
     assert.deepEqual(
-      await driver.findAll(`.test-vfc-hidden-fields .kf_draggable`, e => e.getText()),
+      await driver.findAll(`.test-vfc-hidden-fields .kf_draggable`, e => gu.getVisibleText(e)),
       ["A"],
     );
 
@@ -221,13 +221,13 @@ describe("VisibleFieldsConfig", function() {
     await findField("visible", /A/).mouseMove().find(".test-vfc-hide").click();
     await gu.waitForServer();
     assert.deepEqual(
-      await driver.findAll(`.test-vfc-visible-fields .kf_draggable`, e => e.getText()),
+      await driver.findAll(`.test-vfc-visible-fields .kf_draggable`, e => gu.getVisibleText(e)),
       ["C"],
     );
     await findField("hidden", /B/).mouseMove().find(".test-vfc-hide").click();
     await gu.waitForServer();
     assert.deepEqual(
-      await driver.findAll(`.test-vfc-hidden-fields .kf_draggable`, e => e.getText()),
+      await driver.findAll(`.test-vfc-hidden-fields .kf_draggable`, e => gu.getVisibleText(e)),
       ["A"],
     );
 
@@ -251,7 +251,7 @@ describe("VisibleFieldsConfig", function() {
 
         // check all fields are present in the hidden draggable
         assert.deepEqual(
-          await driver.findAll(`.test-vfc-hidden-fields .kf_draggable`, e => e.getText()),
+          await driver.findAll(`.test-vfc-hidden-fields .kf_draggable`, e => gu.getVisibleText(e)),
           ["A", "B", "C"],
         );
       });
@@ -282,7 +282,7 @@ describe("VisibleFieldsConfig", function() {
     it("'Select All'should work correctly", async function() {
       // check 'A', 'B', 'C' are present
       assert.deepEqual(
-        await driver.findAll(`.test-vfc-${state}-fields .kf_draggable`, e => e.getText()),
+        await driver.findAll(`.test-vfc-${state}-fields .kf_draggable`, e => gu.getVisibleText(e)),
         ["A", "B", "C"],
       );
 
@@ -302,7 +302,7 @@ describe("VisibleFieldsConfig", function() {
 
       // check 'A', 'B', 'C' are not present
       assert.deepEqual(
-        await driver.findAll(`.test-vfc-${state}-fields .kf_draggable`, e => e.getText()),
+        await driver.findAll(`.test-vfc-${state}-fields .kf_draggable`, e => gu.getVisibleText(e)),
         [],
       );
 
@@ -429,13 +429,13 @@ describe("VisibleFieldsConfig", function() {
     it("should filter visible columns by name", async function() {
       await setFilter("visible", "A");
       assert.deepEqual(
-        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => e.getText()),
+        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => gu.getVisibleText(e)),
         ["A"],
       );
 
       await setFilter("visible", "K");
       assert.deepEqual(
-        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => e.getText()),
+        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => gu.getVisibleText(e)),
         ["K"],
       );
 
@@ -452,7 +452,7 @@ describe("VisibleFieldsConfig", function() {
       await findField("visible", /A/).find("input").click();
       await setFilter("visible", "K");
       assert.deepEqual(
-        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => e.getText()),
+        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => gu.getVisibleText(e)),
         ["A", "K"],
       );
       assert.equal(await isSelected("visible", /A/), true);
@@ -461,7 +461,7 @@ describe("VisibleFieldsConfig", function() {
       await findField("visible", /A/).find("input").click();
       assert.equal(await isSelected("visible", /A/), false);
       assert.deepEqual(
-        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => e.getText()),
+        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => gu.getVisibleText(e)),
         ["A", "K"],
       );
 
@@ -469,7 +469,7 @@ describe("VisibleFieldsConfig", function() {
       await driver.find(".test-vfc-visible-filter").click();
       await driver.sendKeys(Key.END, "x");
       assert.deepEqual(
-        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => e.getText()),
+        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => gu.getVisibleText(e)),
         [],
       );
 
@@ -481,7 +481,7 @@ describe("VisibleFieldsConfig", function() {
       await findField("visible", /A/).find("input").click();
       await setFilter("visible", "K");
       assert.deepEqual(
-        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => e.getText()),
+        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => gu.getVisibleText(e)),
         ["A", "K"],
       );
 
@@ -507,7 +507,7 @@ describe("VisibleFieldsConfig", function() {
     it("should only 'select all' and hide columns that match the filter", async function() {
       await setFilter("visible", "A");
       assert.deepEqual(
-        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => e.getText()),
+        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => gu.getVisibleText(e)),
         ["A"],
       );
 
@@ -534,7 +534,7 @@ describe("VisibleFieldsConfig", function() {
       await findField("visible", /B/).find("input").click();
       await setFilter("visible", "K");
       assert.deepEqual(
-        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => e.getText()),
+        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => gu.getVisibleText(e)),
         ["B", "K"],
       );
 
@@ -551,7 +551,7 @@ describe("VisibleFieldsConfig", function() {
       ));
       assert.deepEqual(await columnOrder(), orderBefore);
       assert.deepEqual(
-        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => e.getText()),
+        await driver.findAll(".test-vfc-visible-fields .kf_draggable", e => gu.getVisibleText(e)),
         ["B", "K"],
       );
 
@@ -584,7 +584,7 @@ describe("VisibleFieldsConfig", function() {
 
       await setFilter("hidden", "B");
       assert.deepEqual(
-        await driver.findAll(".test-vfc-hidden-fields .kf_draggable", e => e.getText()),
+        await driver.findAll(".test-vfc-hidden-fields .kf_draggable", e => gu.getVisibleText(e)),
         ["B"],
       );
     });

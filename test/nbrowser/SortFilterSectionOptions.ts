@@ -21,7 +21,7 @@ describe("SortFilterSectionOptions", function() {
       const filterIcon = await el.find(".test-filter-config-filter-icon");
       const filterIconClass = await filterIcon.getAttribute("class");
       return {
-        name: await column.getText(),
+        name: await gu.getVisibleText(column),
         isPinned: /\b\w+-pinned\b/.test(pinButtonClass),
         hasUnsavedChanges: /\b\w+-accent\b/.test(filterIconClass),
       };
@@ -79,7 +79,7 @@ describe("SortFilterSectionOptions", function() {
 
     // Remove the filter
     await gu.openSectionMenu("sortAndFilter");
-    await driver.findContent(".test-filter-config-filter", /Name/)
+    await gu.findVisibleContent(".test-filter-config-filter", /Name/)
       .find(".test-filter-config-remove-filter").click();
 
     // Verify that section header no longer class that match -any
@@ -110,7 +110,7 @@ describe("SortFilterSectionOptions", function() {
     // Verify that section menu displays the filtered column
     menu = await driver.findWait(".grist-floating-menu", 100);
     assert.deepEqual(
-      await menu.findAll(".test-filter-config-filter", el => el.getText()),
+      await menu.findAll(".test-filter-config-filter", el => gu.getVisibleText(el)),
       ["Name"],
     );
     await assertPinnedFilters([{ name: "Name", hasUnsavedChanges: true }]);
@@ -121,8 +121,7 @@ describe("SortFilterSectionOptions", function() {
     assert.equal(await btnRevert.getText(), "Revert");
 
     // Remove the filter
-    await driver
-      .findContent(".test-filter-config-filter", /Name/)
+    await gu.findVisibleContent(".test-filter-config-filter", /Name/)
       .find(".test-filter-config-remove-filter")
       .click();
 
@@ -172,8 +171,7 @@ describe("SortFilterSectionOptions", function() {
     // Remove the filter
     await gu.openSectionMenu("sortAndFilter");
     await assertSectionMenuPinnedFilters([{ name: "Name", hasUnsavedChanges: false }]);
-    await driver
-      .findContent(".test-filter-config-filter", /Name/)
+    await gu.findVisibleContent(".test-filter-config-filter", /Name/)
       .find(".test-filter-config-remove-filter")
       .click();
 
@@ -218,7 +216,7 @@ describe("SortFilterSectionOptions", function() {
       ["Apples", "Bananas", "Clementines", "Grapefruit", "Grapes", "Oranges"]);
     // Verify that proper sort is listed in menu and highlighted
     await gu.openSectionMenu("sortAndFilter");
-    let sortColumn = await driver.findContent(".test-sort-config-column", "Name");
+    let sortColumn = await gu.findVisibleContent(".test-sort-config-column", "Name");
     let sortIcon = await sortColumn.find(".test-sort-config-order");
     assert.isTrue((await sortIcon.getAttribute("class")).split(" ").some(c => c.endsWith("-asc")),
       "should include -asc class");
@@ -227,7 +225,7 @@ describe("SortFilterSectionOptions", function() {
     await sortColumn.click();
 
     // Verify that the icon changed
-    sortColumn = await driver.findContent(".test-sort-config-column", "Name");
+    sortColumn = await gu.findVisibleContent(".test-sort-config-column", "Name");
     sortIcon = await sortColumn.find(".test-sort-config-order");
     assert.isTrue((await sortIcon.getAttribute("class")).split(" ").some(c => c.endsWith("-desc")),
       "should include -desc class");
@@ -248,7 +246,7 @@ describe("SortFilterSectionOptions", function() {
     assert.isFalse(await driver.find(".test-section-menu-wrapper").matches("[class*=-unsaved]"));
 
     // Verify that sort column direction was saved
-    sortColumn = await driver.findContent(".test-sort-config-column", "Name");
+    sortColumn = await gu.findVisibleContent(".test-sort-config-column", "Name");
     sortIcon = await sortColumn.find(".test-sort-config-order");
     assert.isTrue((await sortIcon.getAttribute("class")).split(" ").some(c => c.endsWith("-desc")),
       "should include a -desc class");
@@ -262,7 +260,7 @@ describe("SortFilterSectionOptions", function() {
 
     // Verify that sort is listed in menu
     await gu.openSectionMenu("sortAndFilter");
-    sortColumn = await driver.findContent(".test-sort-config-column", "Name");
+    sortColumn = await gu.findVisibleContent(".test-sort-config-column", "Name");
     sortIcon = await sortColumn.find(".test-sort-config-order");
     assert.isTrue((await sortIcon.getAttribute("class")).split(" ").some(c => c.endsWith("-desc")),
       "should include a -desc class");
@@ -277,7 +275,7 @@ describe("SortFilterSectionOptions", function() {
     // Verify that unsaved icon is displayed
     assert.isTrue(await driver.find(".test-section-menu-wrapper").matches("[class*=-unsaved]"));
     // Verify that sort icon direction is changed
-    sortColumn = await driver.findContent(".test-sort-config-column", "Name");
+    sortColumn = await gu.findVisibleContent(".test-sort-config-column", "Name");
     sortIcon = await sortColumn.find(".test-sort-config-order");
     assert.isTrue((await sortIcon.getAttribute("class")).split(" ").some(c => c.endsWith("-asc")),
       "should include a -asc class");
@@ -288,7 +286,7 @@ describe("SortFilterSectionOptions", function() {
     // Verify that wrapper has not class -unsaved
     assert.isFalse(await driver.find(".test-section-menu-wrapper").matches("[class*=-unsaved]"));
     // Verify that sort icon direction is changed
-    sortColumn = await driver.findContent(".test-sort-config-column", "Name");
+    sortColumn = await gu.findVisibleContent(".test-sort-config-column", "Name");
     sortIcon = await sortColumn.find(".test-sort-config-order");
     assert.isTrue((await sortIcon.getAttribute("class")).split(" ").some(c => c.endsWith("-desc")),
       "should include a -desc class");
@@ -336,7 +334,7 @@ describe("SortFilterSectionOptions", function() {
     // The section-filter button should highlight, and menu should show the filtered column.
     assert.equal(await driver.find(".test-section-menu-wrapper").matches("[class*=-unsaved]"), true);
     const menu = await gu.openSectionMenu("sortAndFilter");
-    assert.deepEqual(await menu.findAll(".test-filter-config-filter", f => f.getText()), ["Name"]);
+    assert.deepEqual(await menu.findAll(".test-filter-config-filter", f => gu.getVisibleText(f)), ["Name"]);
 
     // Revert the filters, the button should un-highlight again.
     await menu.find(".test-section-menu-btn-revert").click();
@@ -362,7 +360,7 @@ describe("SortFilterSectionOptions", function() {
 
     // Open the section-filter menu and check that it still shows the previously applied filter.
     let menu = await gu.openSectionMenu("sortAndFilter");
-    assert.equal(await menu.find(".test-filter-config-filter").getText(), "Name");
+    assert.equal(await gu.getVisibleText(menu.find(".test-filter-config-filter")), "Name");
 
     // Close the menu.
     await gu.closeOpenMenu();
@@ -373,7 +371,7 @@ describe("SortFilterSectionOptions", function() {
     // Check that the section-filter button and menu still indicate the filter is applied.
     assert.equal(await driver.find(".test-section-menu-wrapper").matches("[class*=-unsaved]"), true);
     menu = await gu.openSectionMenu("sortAndFilter");
-    assert.equal(await menu.find(".test-filter-config-filter").getText(), "Name");
+    assert.equal(await gu.getVisibleText(menu.find(".test-filter-config-filter")), "Name");
 
     // Close the menu.
     await driver.sendKeys(Key.ESCAPE);
@@ -495,7 +493,7 @@ describe("SortFilterSectionOptions", function() {
     // check filter list and pinned filters
     await gu.waitToPass(async () => {
       assert.deepEqual(
-        await driver.findAll(".test-filter-config-filter", e => e.getText()),
+        await driver.findAll(".test-filter-config-filter", e => gu.getVisibleText(e)),
         ["Name"],
       );
     }, 1000);
@@ -508,7 +506,7 @@ describe("SortFilterSectionOptions", function() {
     );
 
     // remove filter
-    await driver.findContent(".test-filter-config-filter", /Name/)
+    await gu.findVisibleContent(".test-filter-config-filter", /Name/)
       .find(".test-filter-config-remove-filter").click();
 
     // closes menu
@@ -553,17 +551,17 @@ describe("SortFilterSectionOptions", function() {
     await assertPinnedFilters([{ name: "Name", hasUnsavedChanges: true }]);
 
     // unpin the filter and check that it worked
-    await driver.findContent(".test-filter-config-filter", /Name/)
+    await gu.findVisibleContent(".test-filter-config-filter", /Name/)
       .find(".test-filter-config-pin-filter").click();
     await assertPinnedFilters([]);
 
     // pin the filter and check that it worked
-    await driver.findContent(".test-filter-config-filter", /Name/)
+    await gu.findVisibleContent(".test-filter-config-filter", /Name/)
       .find(".test-filter-config-pin-filter").click();
     await assertPinnedFilters([{ name: "Name", hasUnsavedChanges: true }]);
 
     // remove the filter and close the menu
-    await driver.findContent(".test-filter-config-filter", /Name/)
+    await gu.findVisibleContent(".test-filter-config-filter", /Name/)
       .find(".test-filter-config-remove-filter").click();
     await menu.sendKeys(Key.ESCAPE);
   });

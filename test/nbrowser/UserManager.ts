@@ -43,7 +43,7 @@ async function assertRole(name: string, roleLabel: string | null, inherited: boo
   if (!roleLabel) {
     assert.isTrue(!(await row.isPresent()) || await row.find(".test-um-member-undo").isPresent());
   } else {
-    assert.equal(await row.find(`.test-um-member-role`).getText(), roleLabel);
+    assert.equal(await gu.getVisibleText(row.find(`.test-um-member-role`)), roleLabel);
     if (inherited !== null) {
       await row.find(`.test-um-member-role`).click();
       await gu.findOpenMenu();
@@ -59,7 +59,7 @@ async function assertRole(name: string, roleLabel: string | null, inherited: boo
 const assertAccessDetails = stackWrapFunc(async function(name: string, role: string, annotation?: string) {
   const row = driver.find(".test-um-member");
   assert.equal(await row.find(".test-um-member-name").getText(), name);
-  assert.equal(await row.find(".test-um-member-role").getText(), role);
+  assert.equal(await gu.getVisibleText(row.find(".test-um-member-role")), role);
   if (annotation) {
     assert.equal(await row.find(".test-um-member-annotation").getText(), annotation);
   } else {
@@ -263,7 +263,7 @@ describe("UserManager", function() {
     await server.simulateLogin("Kiwi", "kiwi@getgrist.com", "fish");
     await driver.get(`${server.getHost()}/o/fish`);
     await gu.waitForDocMenuToLoad();
-    assert.equal(await driver.findContent(".test-dm-workspace", /Small/).isPresent(), false);
+    assert.equal(await driver.findContent(".test-dm-workspace-name", /Small/).isPresent(), false);
 
     // Log in with Chimpy again and return roles to the initial state.
     await server.simulateLogin("Chimpy", "chimpy@getgrist.com", "fish");

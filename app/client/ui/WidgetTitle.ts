@@ -75,7 +75,7 @@ function buildRenamableTitle(
   return cssTitleContainer(
     cssTitle(
       testId("text"),
-      dom.text(title),
+      dom("span", dom.text(title), testId("visible-text")),
       openOnClick ? visuallyHidden(t("Edit widget title")) : null,
       dom.on("click", () => {
         // The popup doesn't close if `openOnClick` is false and the title is

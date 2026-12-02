@@ -213,7 +213,7 @@ const dismissed = {
     if (!await link.isPresent()) {
       return 0;
     }
-    return parseInt(await link.getText(), 10);
+    return parseInt(await gu.getVisibleText(link), 10);
   },
 
   async readTooltip() {

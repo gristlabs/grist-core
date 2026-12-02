@@ -285,7 +285,7 @@ describe("ViewLayoutCollapse", function() {
     // Make sure we see 30 records in Table2.
     await gu.waitToPass(async () => {
       const count = await driver.executeScript(`
-        const section = Array.from(document.querySelectorAll('.test-widget-title-text'))
+        const section = Array.from(document.querySelectorAll('.test-widget-title-visible-text'))
                              .find(e => e.textContent === 'TABLE2')
                              .closest('.viewsection_content');
         return Array.from(section.querySelectorAll('.gridview_data_row_num')).length;
@@ -879,7 +879,7 @@ describe("ViewLayoutCollapse", function() {
 
     // Now try to remove it, we should see prompt.
     assert.include(
-      await driver.findAll(".test-viewsection-title", e => e.getText()), "TOCOLLAPSE");
+      await driver.findAll(".test-widget-title-visible-text", e => e.getText()), "TOCOLLAPSE");
 
     await gu.openSectionMenu("viewLayout", "ToCollapse");
     await driver.find(".test-section-delete").click();
@@ -888,12 +888,12 @@ describe("ViewLayoutCollapse", function() {
     await driver.find(".test-modal-confirm").click();
     await gu.waitForServer();
     assert.notInclude(
-      await driver.findAll(".test-viewsection-title", e => e.getText()), "TOCOLLAPSE");
+      await driver.findAll(".test-widget-title-visible-text", e => e.getText()), "TOCOLLAPSE");
     assert.deepEqual(await visibleTables(), ["Companies", "Investments", "ToCollapse"]);
     // Test undo.
     await gu.undo();
     assert.include(
-      await driver.findAll(".test-viewsection-title", e => e.getText()), "TOCOLLAPSE");
+      await driver.findAll(".test-widget-title-visible-text", e => e.getText()), "TOCOLLAPSE");
 
     // Do the same but delete data and widget.
     await gu.openSectionMenu("viewLayout", "ToCollapse");
@@ -905,13 +905,13 @@ describe("ViewLayoutCollapse", function() {
 
     // Make sure it is removed.
     assert.notInclude(
-      await driver.findAll(".test-viewsection-title", e => e.getText()), "TOCOLLAPSE");
+      await driver.findAll(".test-widget-title-visible-text", e => e.getText()), "TOCOLLAPSE");
     assert.deepEqual(await visibleTables(), ["Companies", "Investments"]);
 
     // Test undo.
     await gu.undo();
     assert.include(
-      await driver.findAll(".test-viewsection-title", e => e.getText()), "TOCOLLAPSE");
+      await driver.findAll(".test-widget-title-visible-text", e => e.getText()), "TOCOLLAPSE");
     assert.deepEqual(await visibleTables(), ["Companies", "Investments", "ToCollapse"]);
 
     await revert();
@@ -1102,7 +1102,7 @@ async function collapsedSectionTitles() {
 
 // Returns titles of all sections in the view layout.
 async function mainSectionTitles() {
-  return await driver.findAll(".layout_root .test-viewsection-title", e => e.getText());
+  return await driver.findAll(".layout_root .test-widget-title-visible-text", e => e.getText());
 }
 
 async function move(element: WebElementPromise | WebElement, offset: { x?: number, y?: number } = { x: 0, y: 0 }) {
