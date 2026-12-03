@@ -1,6 +1,7 @@
 import { Memo } from "app/common/ACLPermissions";
 import { LocalActionBundle, SandboxActionBundle } from "app/common/ActionBundle";
 import { PermissionDataWithExtraUsers } from "app/common/ActiveDocAPI";
+import { AssistanceRequestV1 } from "app/common/Assistance";
 import { delay } from "app/common/delay";
 import {
   AddRecord,
@@ -21,6 +22,7 @@ import { SHARE_KEY_PREFIX } from "app/common/gristUrls";
 import { isLongerThan, pruneArray } from "app/common/gutil";
 import { UserAPI, UserAPIImpl } from "app/common/UserAPI";
 import { GristObjCode } from "app/plugin/GristData";
+import { ActiveDoc } from "app/server/lib/ActiveDoc";
 import { Deps as DocClientsDeps } from "app/server/lib/DocClients";
 import { DocManager } from "app/server/lib/DocManager";
 import { DocSession, docSessionFromRequest, makeExceptionalDocSession } from "app/server/lib/DocSession";
@@ -971,6 +973,48 @@ describe("GranularAccess", function() {
     // Check editor cannot see private table schema via fetchPythonCode.
     assert.match((await cliEditor.send("fetchPythonCode", 0)).error!, /Cannot view code/);
     assert.equal((await cliOwner.send("fetchPythonCode", 0)).error, undefined);
+  });
+
+  it("refuses formula assistance to users who cannot read everything", async function() {
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddTable", "Private", [
+        { id: "Secret", type: "Text" },
+        { id: "Shown", isFormula: true, formula: "len($Secret)" },
+      ]],
+      ["AddRecord", "Private", null, { Secret: "hunter2" }],
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "Private", colIds: "Secret" }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "user.Access != OWNER", permissionsText: "-R",
+      }],
+    ]);
+    const activeDoc = (await docManager.getActiveDoc(docId))!;
+
+    // A version 1 assistant that replies with the cells the formula read.
+    sandbox.stub((activeDoc as any)._server, "getAssistant").returns({
+      version: 1,
+      async getAssistance(session: DocSession, doc: ActiveDoc, request: AssistanceRequestV1) {
+        const result = await doc.assistanceEvaluateFormula(session, request.context);
+        return { reply: JSON.stringify(result.attributes) };
+      },
+    });
+    const context = { tableId: "Private", colId: "Shown", rowId: 1, evaluateCurrentFormula: true };
+    const request: AssistanceRequestV1 = {
+      conversationId: "c1", context, text: "Why?",
+      state: { messages: [{ role: "user", content: "Hi" }] },
+    };
+
+    assert.match((await cliEditor.send("getAssistance", 0, request)).error!, /Assistant requires full read access/);
+    assert.include((await cliOwner.send("getAssistance", 0, request)).data.reply, "hunter2");
+
+    // The evaluation callback checks access too.
+    const viewerSession = docSessionFromRequest({
+      docAuth: { access: "viewers" },
+      userId: 1,
+      fullUser: { id: 1, email: "someone@getgrist.com", name: "" },
+      get: () => undefined,
+    } as any);
+    await assert.isRejected(activeDoc.assistanceEvaluateFormula(viewerSession, context), /Cannot evaluate formula/);
   });
 
   it("reports memos sensibly", async function() {

@@ -1156,6 +1156,7 @@ export class GranularAccess implements GranularAccessForBundle {
    *   - findColFromValues
    *   - autocomplete
    *   - unfiltered access to attachment metadata
+   *   - version 1 of the formula assistant
    */
   public async canScanData(docSession: OptDocSession): Promise<boolean> {
     return await this.isOwner(docSession) || await this.canReadEverything(docSession);

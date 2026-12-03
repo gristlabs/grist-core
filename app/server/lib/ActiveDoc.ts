@@ -765,6 +765,10 @@ export class ActiveDoc extends EventEmitter {
       userId,
       org: docSession.org,
     };
+    // Version 1 of the assistant is only for users who can read everything.
+    if (!isAssistanceRequestV2(params) && !await this._granularAccess.canScanData(docSession)) {
+      throw new ApiError("Assistant requires full read access", 403);
+    }
     const getResponse = async (delta: number): Promise<AssistanceResponse> => {
       await dbManager.increaseUsage(scope, "assistant", { delta, dryRun: true });
 
@@ -1910,11 +1914,16 @@ export class ActiveDoc extends EventEmitter {
    *
    * Only used by version 1 of the AI assistant.
    */
-  public assistanceEvaluateFormula(
+  public async assistanceEvaluateFormula(
+    docSession: OptDocSession,
     options: AssistanceContextV1,
   ): Promise<AssistanceFormulaEvaluationResult> {
     if (!options.evaluateCurrentFormula) {
       throw new Error("evaluateCurrentFormula must be true");
+    }
+    // The result includes values of the cells the formula reads.
+    if (!await this._granularAccess.canScanData(docSession)) {
+      throw new ApiError("Cannot evaluate formula without full read access", 403);
     }
     return this._pyCall("evaluate_formula", options.tableId, options.colId, options.rowId);
   }

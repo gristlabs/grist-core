@@ -98,7 +98,7 @@ export class OpenAIAssistantV1 implements AssistantV1 {
       newMessages.push(await generatePrompt());
     }
     if (request.context.evaluateCurrentFormula) {
-      const result = await doc.assistanceEvaluateFormula(request.context);
+      const result = await doc.assistanceEvaluateFormula(optSession, request.context);
       let message =
         "Evaluating this code:\n\n```python\n" + result.formula + "\n```\n\n";
       if (Object.keys(result.attributes).length > 0) {

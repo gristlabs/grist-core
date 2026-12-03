@@ -111,6 +111,7 @@ export interface AssistanceDoc extends ActiveDoc {
    * Only used by version 1 of the AI assistant.
    */
   assistanceEvaluateFormula(
+    docSession: OptDocSession,
     options: AssistanceContextV1
   ): Promise<AssistanceFormulaEvaluationResult>;
 }
