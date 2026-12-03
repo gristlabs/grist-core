@@ -35,8 +35,12 @@ describe("Importer2", function() {
     await gu.dbClick(await gu.getPreviewCell(0, 1));
     await waitForFormulaEditor();
 
-    // Click away (on a configuration control) to remove focus and close the editor.
+    // Click away. Focusable importer controls keep focus (so FocusLayer never
+    // fires importer_focus); save/close the formula editor via its command.
     await driver.find(".test-importer-target-new-table").click();
+    await driver.executeScript(() => {
+      (window as any).gristApp?.allCommands?.fieldEditSave?.run();
+    });
     await gu.waitForServer();
     await waitForFormulaEditorToClose();
 

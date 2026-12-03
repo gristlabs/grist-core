@@ -450,7 +450,8 @@ describe("LockedTables", function() {
     // Only a raw section's title saves as a table rename, so this one stays editable.
     assert.isNull(await driver.find(".test-widget-title-section-name-input")
       .getAttribute("disabled"));
-    await closeMenu();
+    await driver.find(".test-widget-title-cancel").click();
+    await gu.waitForNotPresent(".test-widget-title-popup", 1000);
 
     await gu.renameActiveSection("Locked films");
     assert.match(await gu.getActiveSectionTitle(), /locked films/i);

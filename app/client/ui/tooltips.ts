@@ -458,9 +458,13 @@ function setHoverTooltip(
       clearTimer();
       if (!tipControl) { return; }
       // Tab blurs this control and focuses the next one before the next microtask.
-      // Leave the tip up so that focus can replace it without a fade.
+      // Leave the tip up so that focus can replace it without a fade. Also keep it if
+      // focus moved into the tip, or the user is selecting text there (mousedown may not
+      // focus the tip in all drivers, but grabMouse already ran).
       queueMicrotask(() => {
-        if (tipControl) { close(); }
+        if (!tipControl) { return; }
+        if (mouseGrabbed || tipControl.getDom().contains(document.activeElement)) { return; }
+        close();
       });
     });
   }
@@ -673,7 +677,8 @@ export function descriptionInfoTooltip(
       // implementation (some of them start).
       cssTooltipCorner(testId("tooltip-origin")),
       testId(`${testPrefix}-info-tooltip-popup`),
-      { tabIndex: "-1" },
+      // No tabindex: a focusable tip steals focus on mousedown and breaks
+      // drag-to-select (and, with openOnFocus, can dismiss via trigger blur).
     ), {
       closeDelay: 200,
       openOnClick: true,

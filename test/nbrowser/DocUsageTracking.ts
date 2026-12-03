@@ -82,7 +82,7 @@ describe("DocUsageTracking", function() {
         assert.equal(await driver.find(".test-external-attachment-banner-text").isDisplayed(), true);
         assert.match(await driver.find(".test-doc-usage-message-text").getText(), /Set the document to use external/);
         // The link in the banner is implemented as a span.
-        await driver.find(".test-external-attachment-banner-text span").click();
+        await driver.find(".test-external-attachment-banner-text a").click();
         // Make sure preferredStorage is present now and get its classes.
         const classes = await driver.findWait("#preferredStorage", 1000).getAttribute("class");
         // Check that element has a -flash class, meaning it was highlighted.

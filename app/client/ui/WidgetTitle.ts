@@ -220,20 +220,20 @@ function buildRenameTitlePopup(ctrl: IOpenController, vs: ViewSectionRec, option
     if (ctrl.isDisposed()) { return false; }
     const isRawView = !widgetInput;
     const isWidgetTitleEmpty = !vs.title.peek();
-    function focus(inputEl?: HTMLInputElement) {
-      if (!inputEl) { return false; }
+    function focus(inputEl?: HTMLInputElement | HTMLTextAreaElement) {
+      if (!inputEl || inputEl.disabled) { return false; }
       inputEl.focus();
       inputEl.select();
       return true;
     }
     if (isSummary) {
-      return focus(widgetInput);
+      return focus(widgetInput) || focus(descInput);
     } else if (isRawView) {
-      return focus(tableInput);
+      return focus(tableInput) || focus(descInput);
     } else if (isWidgetTitleEmpty) {
-      return focus(tableInput);
+      return focus(tableInput) || focus(widgetInput) || focus(descInput);
     }
-    return focus(widgetInput);
+    return focus(widgetInput) || focus(tableInput) || focus(descInput);
   }
 
   // When the popup is closing we will save everything, unless the user has pressed the cancel button.

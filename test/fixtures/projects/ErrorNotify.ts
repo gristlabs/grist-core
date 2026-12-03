@@ -1,6 +1,7 @@
 import { INotifyOptions, Notifier } from "app/client/models/NotifyModel";
 import { buildNotifyMenuButton, buildSnackbarDom } from "app/client/ui/NotifyUI";
 import { initGristStyles } from "test/fixtures/projects/helpers/gristStyles";
+import { withLocale } from "test/fixtures/projects/helpers/withLocale";
 
 import { delay } from "bluebird";
 import { dom, Holder, MultiHolder, styled } from "grainjs";
@@ -232,5 +233,6 @@ const cssWrapper = styled("div", `
 `);
 
 // Load icons.css, wait for it to load, then build the page.
+// withLocale is required: toast close controls use clarifyingLabel/t().
 initGristStyles();
-dom.update(document.body, setupTest());
+void withLocale(() => dom.update(document.body, setupTest()));

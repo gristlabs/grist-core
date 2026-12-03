@@ -118,7 +118,7 @@ const gu = {
   },
 
   getOpenEditingLabel(parentElem) {
-    return driver.find(".test-column-title-label");
+    return driver.findWait(".test-column-title-label", 1000);
   },
 
   enterGridValues(startRowIndex, startColIndex, dataMatrix) {

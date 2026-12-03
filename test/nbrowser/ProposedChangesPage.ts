@@ -112,7 +112,7 @@ describe("ProposedChangesPage", function() {
     await driver.findContentWait(".test-proposals-status", /Suggest/, 2000);
 
     // Click on the "original document" to see how things are there now.
-    await driver.findContentWait("span", /original document/, 2000).click();
+    await driver.findContentWait("a", /original document/, 2000).click();
 
     // The wording on the changes page is slightly different now (Proposed
     // Changes versus Propose Changes)
@@ -173,7 +173,7 @@ describe("ProposedChangesPage", function() {
     await proposeChange();
 
     // Click on the "original document" to see how things are there now.
-    await driver.findContentWait("span", /original document/, 2000).click();
+    await driver.findContentWait("a", /original document/, 2000).click();
 
     // There should be exactly three proposals, newest first.
     await driver.findWait(".test-proposals-header", 2000);
@@ -234,7 +234,7 @@ describe("ProposedChangesPage", function() {
     await proposeChange();
 
     // Click on the "original document".
-    await driver.findContentWait("span", /original document/, 2000).click();
+    await driver.findContentWait("a", /original document/, 2000).click();
 
     // There should be exactly one proposal.
     await driver.findWait(".test-proposals-header", 2000);
@@ -322,7 +322,7 @@ describe("ProposedChangesPage", function() {
     await assertProposalsCount(0);
     assert.include(await driver.find(".test-undo").getAttribute("class"), "-disable");
 
-    await driver.findContentWait("span", /original document/, 2000).click();
+    await driver.findContentWait("a", /original document/, 2000).click();
     await driver.findWait(".test-proposals-header", 2000);
     await gu.openPage("Life");
     await gu.getCell("A", 1).click();
@@ -479,7 +479,7 @@ describe("ProposedChangesPage", function() {
     await proposeChange();
 
     // Click on the "original document" to see the proposal.
-    await driver.findContentWait("span", /original document/, 2000).click();
+    await driver.findContentWait("a", /original document/, 2000).click();
 
     // There should be exactly one proposal with changes to both tables.
     await driver.findWait(".test-proposals-header", 2000);
@@ -554,7 +554,7 @@ describe("ProposedChangesPage", function() {
     await proposeChange();
 
     // Click on the "original document" to see the proposal.
-    await driver.findContentWait("span", /original document/, 2000).click();
+    await driver.findContentWait("a", /original document/, 2000).click();
 
     // There should be exactly one proposal.
     await driver.findWait(".test-proposals-header", 4000);
@@ -619,7 +619,7 @@ describe("ProposedChangesPage", function() {
     await proposeChange();
 
     // Click on the "original document" to see the proposal.
-    await driver.findContentWait("span", /original document/, 2000).click();
+    await driver.findContentWait("a", /original document/, 2000).click();
 
     // There should be exactly one proposal.
     await driver.findWait(".test-proposals-header", 2000);
@@ -686,7 +686,7 @@ describe("ProposedChangesPage", function() {
     await proposeChange();
 
     // Click on the "original document" to see the proposal.
-    await driver.findContentWait("span", /original document/, 2000).click();
+    await driver.findContentWait("a", /original document/, 2000).click();
 
     // There should be exactly one proposal.
     await driver.findWait(".test-proposals-header", 2000);
@@ -770,7 +770,7 @@ describe("ProposedChangesPage", function() {
     await proposeChange();
 
     // Click on the "original document" to see the proposal.
-    await driver.findContentWait("span", /original document/, 2000).click();
+    await driver.findContentWait("a", /original document/, 2000).click();
 
     // There should be exactly one proposal.
     await driver.findWait(".test-proposals-header", 2000);
@@ -836,7 +836,7 @@ describe("ProposedChangesPage", function() {
     await gu.waitForServer();
 
     await proposeChange();
-    await driver.findContentWait("span", /original document/, 2000).click();
+    await driver.findContentWait("a", /original document/, 2000).click();
     await driver.findWait(".test-proposals-header", 2000);
 
     // The trunk takes row id 3 for its own habitat before accepting, so
@@ -878,7 +878,7 @@ describe("ProposedChangesPage", function() {
     ]);
 
     await proposeChange();
-    await driver.findContentWait("span", /original document/, 2000).click();
+    await driver.findContentWait("a", /original document/, 2000).click();
     await driver.findWait(".test-proposals-header", 2000);
 
     // Delete the row the proposal edits, so the proposal no longer applies.
@@ -948,7 +948,7 @@ describe("ProposedChangesPage", function() {
     await driver.find(".test-proposals-propose").click();
     // Click on the "original document" to see how things are there now.
     await driver.findContentWait(".test-proposals-status", /Suggestion/, 2000);
-    await driver.findContentWait("span", /original document/, 2000).click();
+    await driver.findContentWait("a", /original document/, 2000).click();
 
     await driver.findWait(".test-proposals-apply", 2000).click();
     await gu.waitForServer();

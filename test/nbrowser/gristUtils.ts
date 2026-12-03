@@ -3756,7 +3756,7 @@ namespace gristUtils {
   }
 
   export async function renameActiveSection(name: string) {
-    await driver.find(".active_section .test-widget-title-visible-text").click();
+    await driver.find(".active_section .test-viewsection-title .test-widget-title-text").click();
     await doRenameSection(name);
     if (name) {
       await waitToPass(async () => {
@@ -3768,10 +3768,10 @@ namespace gristUtils {
 
   async function doRenameSection(name: string) {
     await driver.findWait(".test-widget-title-popup", 1000);
-    // Keys sent before the focus has left the app are lost. See addNewTable.
-    await waitAppFocus(false);
-    const input = driver.find(".test-widget-title-section-name-input");
+    const input = await driver.findWait(".test-widget-title-section-name-input", 1000);
+    // Click to take focus (FocusLayer onActivate can race with a disabled table-name field).
     await input.click();
+    await waitForEditorFocus(".test-widget-title-section-name-input");
     await selectAll();
     await input.sendKeys(name || Key.DELETE, Key.ENTER);
     // The popup closes on a timer and saves as it closes.
@@ -4403,6 +4403,11 @@ namespace gristUtils {
 
     /** Dismisses the dropdown with Escape, and waits for it to be gone. */
     async close() {
+      // Ensure the cell editor has focus so Escape cancels it (a11y controls can steal focus).
+      const editor = driver.find(".celleditor_text_editor");
+      if (await editor.isPresent() && !(await editor.hasFocus())) {
+        await editor.click();
+      }
       await sendKeys(Key.ESCAPE);
       await driver.wait(async () => !await driver.find(".test-autocomplete").isPresent(), 1000,
         "autocomplete did not close");

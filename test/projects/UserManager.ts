@@ -33,7 +33,7 @@ describe("UserManager", () => {
   async function getMemberRole(memberElem: WebElement): Promise<string | null> {
     const roleElem = memberElem.find(".test-um-member-role");
     const exists = await roleElem.isPresent();
-    return exists ? roleElem.getText() : null;
+    return exists ? gu.getVisibleText(roleElem) : null;
   }
 
   it("should render all emails and roles initially", async function() {
