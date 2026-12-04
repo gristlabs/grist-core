@@ -53,9 +53,10 @@ export function lockFocusUntilRemoved(
   owner: Disposable,
   options: {
     pauseMousetrap?: boolean;
+    onActivate?: () => boolean;
   } = {},
 ): DomMethod<HTMLElement> {
-  const { pauseMousetrap = true } = options;
+  const { pauseMousetrap = true, onActivate } = options;
 
   return (elem: HTMLElement) => {
     elem.classList.add(kbFocusHighlighterClass);
@@ -66,6 +67,7 @@ export function lockFocusUntilRemoved(
     FocusLayer.create(owner, {
       defaultFocusElem: elem,
       pauseMousetrap,
+      onActivate,
     });
   };
 }

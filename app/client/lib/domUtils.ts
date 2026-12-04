@@ -213,7 +213,10 @@ export function isEventOnLink(event: Event): boolean {
  * A shorter way of writing `dom.attr("aria-disabled", something ? "true" : "false")` that works with
  * observables and boolean values.
  */
-export function ariaDisabled(disabled: BindableValue<boolean>): DomElementMethod {
+export function ariaDisabled(disabled: BindableValue<boolean> | undefined): DomElementMethod {
+  if (disabled === undefined) {
+    return elem => undefined;
+  }
   return elem =>
     subscribeElem(elem, disabled, val =>
       elem.setAttribute("aria-disabled", val ? "true" : "false"),

@@ -35,7 +35,8 @@ import escapeRegExp from "lodash/escapeRegExp";
 import noop from "lodash/noop";
 import startCase from "lodash/startCase";
 import { stackWrapFunc, stackWrapOwnMethods, WebDriver } from "mocha-webdriver";
-import { assert, By, driver as driverOrig, error, Key, WebElement, WebElementPromise } from "mocha-webdriver";
+import { assert, By, driver as driverOrig, error, Key, WebElement, WebElementCondition,
+  WebElementPromise } from "mocha-webdriver";
 import { lock } from "proper-lockfile";
 import { stalenessOf } from "selenium-webdriver/lib/until";
 
@@ -146,6 +147,91 @@ namespace gristUtils {
   export function contains(value: string): RegExp {
     return new RegExp(`${escapeRegExp(value)}`);
   }
+
+  export const visuallyHiddenSelector = ".test-vh-text";
+
+  /**
+   * Same as calling WebElement.getText(), but omits nodes matching visuallyHiddenSelector.
+   *
+   * Implementation is made that way so that the result matches getText() as much as we can,
+   * for example to keep linebreaks returning "\n".
+   */
+  export async function getVisibleText(element: WebElement): Promise<string> {
+    await driver.executeScript(`
+      const el = arguments[0];
+      if (!el || typeof el.querySelectorAll !== "function") { return; }
+      const nodes = [...el.querySelectorAll(arguments[1])];
+      for (const node of nodes) {
+        node.__gristPrevDisplay = node.style.display;
+        node.style.display = 'none';
+      }
+      el.__gristVhNodes = nodes;
+    `, element, visuallyHiddenSelector);
+    try {
+      return await element.getText();
+    } finally {
+      await driver.executeScript(`
+        const el = arguments[0];
+        if (!el || !el.__gristVhNodes) { return; }
+        for (const node of el.__gristVhNodes) {
+          node.style.display = node.__gristPrevDisplay;
+          delete node.__gristPrevDisplay;
+        }
+        delete el.__gristVhNodes;
+      `, element);
+    }
+  }
+
+  /**
+   * Copies mocha-webdriver's findContent implementation, and ignores visually-hidden nodes.
+   */
+  export function findVisibleContent(selector: string, content: RegExp | string): WebElementPromise {
+    return new WebElementPromise(driver, (async () => {
+      const elem = await findVisibleContentIfPresent(selector, content);
+      if (!elem) {
+        throw new error.NoSuchElementError(`No elements match ${selector} and ${content}`);
+      }
+      return elem;
+    })());
+  }
+
+  /**
+   * Copies mocha-webdriver's findContentWait implementation, and ignores visually-hidden nodes.
+   */
+  export function findVisibleContentWait(
+    selector: string,
+    content: RegExp | string,
+    timeoutMSec: number,
+    message?: string,
+  ): WebElementPromise {
+    const condition = new WebElementCondition(
+      `for element matching ${selector} and ${content}`,
+      // Cast matches mocha-webdriver's makeWebElementCondition hack for selenium's typings.
+      () => findVisibleContentIfPresent(selector, content) as any,
+    );
+    return driver.wait(condition, timeoutMSec, message);
+  }
+
+  async function findVisibleContentIfPresent(
+    selector: string,
+    content: RegExp | string,
+  ): Promise<WebElement | null> {
+    const contentRE = typeof content === "string" ?
+      new RegExp(content.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")) :
+      content;
+    return await driver.executeScript<WebElement | null>(() => {
+      const sel = arguments[0] as string;
+      const contentRE = new RegExp(arguments[1].source, arguments[1].flags);
+      const vhSel = arguments[2] as string;
+      const elements = [...document.querySelectorAll(sel)];
+      return elements.find((el) => {
+        const clone = el.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll(vhSel).forEach(vh => vh.remove());
+        return contentRE.test(clone.innerText);
+      }) ?? null;
+    }, selector, { source: contentRE.source, flags: contentRE.flags }, visuallyHiddenSelector);
+  }
+
 
   /**
  * Helper to scroll an element into view. Returns the passed-in element.
@@ -1800,6 +1886,16 @@ namespace gristUtils {
       assert.equal(await driver.find(".test-tooltip").isPresent(), false);
     });
   }
+
+  export async function closeTooltipAndPressEscape() {
+    if (await driver.find(".test-tooltip").isPresent()) {
+      await driver.sendKeys(Key.ESCAPE);
+      await waitToPass(async () => {
+        assert.equal(await driver.find(".test-tooltip").isPresent(), false);
+      });
+    }
+    await driver.sendKeys(Key.ESCAPE);
+  };
 
   export async function searchNext() {
     await closeTooltip();

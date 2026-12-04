@@ -10,6 +10,12 @@ const t = makeT("ScreenReaderAnnouncer");
 export type Announcements = string | string[] | (() => string | string[]);
 
 export class ScreenReaderAnnouncer extends Disposable {
+  public static get(): ScreenReaderAnnouncer | null {
+    return ScreenReaderAnnouncer._instance;
+  }
+
+  private static _instance: ScreenReaderAnnouncer | null = null;
+
   private readonly _container: HTMLDivElement;
   private _debouncedByKey: Record<string, ReturnType<typeof debounce<(announcements: Announcements) => void>>> = {};
   private _debouncedCleanup: ReturnType<typeof debounce<() => void>>;
@@ -29,8 +35,12 @@ export class ScreenReaderAnnouncer extends Disposable {
     this._debouncedCleanup = debounce(() => this._cleanup(), 1000);
 
     document.body.appendChild(this._container);
+    ScreenReaderAnnouncer._instance = this;
 
     this.onDispose(() => {
+      if (ScreenReaderAnnouncer._instance === this) {
+        ScreenReaderAnnouncer._instance = null;
+      }
       dom.domDispose(this._container);
       this._container.remove();
       Object.values(this._debouncedByKey).forEach(debouncedFunction => debouncedFunction.cancel());
