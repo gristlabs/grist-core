@@ -137,6 +137,7 @@ import {
   create_zip_archive, unpackTarArchive,
 } from "app/server/lib/Archive";
 import { AssistanceTracker } from "app/server/lib/AssistanceTracker";
+import { AssistantDisabledError, getAssistantOrgConfig } from "app/server/lib/Assistant";
 import { getAndRemoveAssistantStatePermit } from "app/server/lib/AssistantStatePermit";
 import { AttachmentFileManager, MismatchedFileHashError } from "app/server/lib/AttachmentFileManager";
 import { IAttachmentStoreProvider } from "app/server/lib/AttachmentStoreProvider";
@@ -768,6 +769,16 @@ export class ActiveDoc extends EventEmitter {
     // Version 1 of the assistant is only for users who can read everything.
     if (!isAssistanceRequestV2(params) && !await this._granularAccess.canScanData(docSession)) {
       throw new ApiError("Assistant requires full read access", 403);
+    }
+    // An unsaved fork's document record names no site that governs it, so fall back to the site
+    // of the request - which for any other document is not guaranteed to be its own.
+    const isUnsavedFork = parseUrlId(this.docName).trunkId === NEW_DOCUMENT_CODE;
+    const docOrgId = isUnsavedFork ? docSession.org : this.doc?.workspace.org.id;
+    const assistantOrgConfig = await getAssistantOrgConfig(
+      dbManager, docOrgId, docSession.userId,
+    );
+    if (assistantOrgConfig?.disabled) {
+      throw new AssistantDisabledError();
     }
     const getResponse = async (delta: number): Promise<AssistanceResponse> => {
       await dbManager.increaseUsage(scope, "assistant", { delta, dryRun: true });

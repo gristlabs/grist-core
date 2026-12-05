@@ -1000,6 +1000,8 @@ export interface GristLoadConfig {
   // Loaded namespaces for translations.
   namespaces?: readonly string[];
 
+  // Install-level assistant config, absent when no assistant is configured.
+  // Independent of any site-specific assistant settings.
   assistant?: AssistantConfig;
 
   // Email address of the support user.

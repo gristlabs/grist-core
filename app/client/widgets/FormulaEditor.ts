@@ -21,7 +21,6 @@ import { asyncOnce } from "app/common/AsyncCreate";
 import { CellValue } from "app/common/DocActions";
 import { isRaisedException } from "app/common/gristTypes";
 import { undef } from "app/common/gutil";
-import { getGristConfig } from "app/common/urlUtils";
 import { decodeObject, RaisedException } from "app/plugin/objtypes";
 
 import { Computed, Disposable, dom, Holder, MultiHolder, Observable, styled, subscribe } from "grainjs";
@@ -359,7 +358,7 @@ export class FormulaEditor extends NewBaseEditor {
       const withAiButton =
         this._canDetach &&
         !this.isDetached.get() &&
-        getGristConfig().assistant?.version === 1;
+        this.options.gristDoc.docPageModel.docAssistant.get()?.version === 1;
       editor.renderer.emptyMessageNode = cssFormulaPlaceholder(
         !withAiButton ?
           t("Enter formula.") :

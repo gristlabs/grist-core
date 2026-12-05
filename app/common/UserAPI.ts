@@ -3,6 +3,7 @@ import { ApplyProposalResponse, ApplyUAResult, ForkResult, FormulaTimingInfo,
 import { AssistanceRequest, AssistanceResponse } from "app/common/Assistance";
 import { BaseAPI, IOptions, UploadProgressCallbacks } from "app/common/BaseAPI";
 import { BillingAPI, BillingAPIImpl } from "app/common/BillingAPI";
+import { AiAssistantConfig } from "app/common/Config";
 import { ICustomWidget } from "app/common/CustomWidget";
 import { BulkColValues, TableColValues, TableRecordValue, TableRecordValues,
   TableRecordValuesWithoutIds, UserAction } from "app/common/DocActions";
@@ -95,6 +96,9 @@ export interface OrganizationWithoutAccessInfo extends OrganizationProperties {
   // (billingAccount.features.maxApiCallsPerOrgMonth), and only for owners and billing
   // managers. Sent with the org so every page can warn without another request.
   apiUsage?: ApiCallsUsage;
+  // The site's own AI Assistant settings, absent when it has none of its own.
+  // Sent with the Org so it's authorized *and* clearly the org's config, not global.
+  aiAssistant?: AiAssistantConfig;
 }
 
 // Why a site's documents are held read-only.

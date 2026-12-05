@@ -21,6 +21,7 @@ import { bigBasicButton } from "app/client/ui2018/buttons";
 import { testId } from "app/client/ui2018/cssVars";
 import { menu, menuDivider, menuIcon, menuItem, menuItemSubmenu, menuText } from "app/client/ui2018/menus";
 import { confirmModal } from "app/client/ui2018/modals";
+import { AssistantConfig } from "app/common/Assistant";
 import { mapGetOrSet, MapWithTTL } from "app/common/AsyncCreate";
 import { AsyncFlow, CancelledError, FlowRunner } from "app/common/AsyncFlow";
 import { delay } from "app/common/delay";
@@ -37,6 +38,7 @@ import {
 } from "app/common/gristUrls";
 import { getReconnectTimeout } from "app/common/gutil";
 import { canEdit, isOwner } from "app/common/roles";
+import { getGristConfig } from "app/common/urlUtils";
 import { UserInfo } from "app/common/User";
 import {
   DOCTYPE_TEMPLATE,
@@ -108,6 +110,7 @@ export interface DocPageModel {
   isSnapshot: Observable<boolean>;
   isTutorialTrunk: Observable<boolean>;
   isTutorialFork: Observable<boolean>;
+  docAssistant: Observable<AssistantConfig | undefined>;
   isTemplate: Observable<boolean>;
   type: Observable<DocumentType>;
   importSources: ImportSource[];
@@ -184,6 +187,23 @@ export class DocPageModelImpl extends Disposable implements DocPageModel {
 
   public readonly isTutorialFork = Computed.create(this, this.currentDoc,
     (use, doc) => doc ? doc.isTutorialFork : false);
+
+  /**
+   * The assistant settings that apply to this document.
+   * Unifies the installation's settings and per-org settings into one doc-scoped settings object.
+   * Unsaved forks aren't guaranteed to have the right site: so use the current page's org for those.
+   */
+  public readonly docAssistant = Computed.create(this,
+    this.isBareFork,
+    this.currentOrg,
+    (use, isBareFork, docOrg) => {
+      // The install's part is fixed for the life of the page, so only the site's is watched.
+      const { assistant } = getGristConfig();
+      if (!assistant) { return undefined; }
+      const org = isBareFork ? this.appModel.currentOrg : docOrg;
+      return org?.aiAssistant?.disabled ? undefined : assistant;
+    },
+  );
 
   public readonly isTemplate = Computed.create(this, this.currentDoc,
     (use, doc) => doc ? doc.isTemplate : false);

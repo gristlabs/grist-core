@@ -1,6 +1,7 @@
 import { makeT } from "app/client/lib/localization";
 import { AppModel, reportError } from "app/client/models/AppModel";
 import { urlState } from "app/client/models/gristUrlState";
+import { buildAiAssistantSettingsSection } from "app/client/ui/AiAssistantSettings";
 import { AppHeader } from "app/client/ui/AppHeader";
 import { BillingLogoEditor } from "app/client/ui/BillingLogoEditor";
 import { leftPanelBasic } from "app/client/ui/LeftPanelCommon";
@@ -142,6 +143,8 @@ export class TeamSettingsPage extends Disposable {
           ),
         ),
       ),
+      dom.create(buildAiAssistantSettingsSection, org, this._appModel.orgAiAssistant,
+        label => cssSectionHeader(label, { style: "margin-top: 24px" })),
     );
   }
 

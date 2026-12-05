@@ -6,6 +6,7 @@ import { urlState } from "app/client/models/gristUrlState";
 import { buildAccountLeftPanel, getAccountSettingsName, getPageName } from "app/client/ui/AccountLeftPanel";
 import { areOAuthAppsAvailable } from "app/client/ui/AccountLeftPanel";
 import * as css from "app/client/ui/AccountPageCss";
+import { buildAiAssistantSettingsControl, createAiAssistantConfigObs } from "app/client/ui/AiAssistantSettings";
 import { ApiKey } from "app/client/ui/ApiKey";
 import { App } from "app/client/ui/App";
 import { buildChangePasswordDialog } from "app/client/ui/ChangePasswordDialog";
@@ -242,6 +243,16 @@ OAuth apps are available with the [full version of Grist]({{fullGrist}}).`,
           );
         }),
       ]),
+      // These are merged orgs: the one with an owner is the viewer's own personal site, so
+      // ownership needs no check.
+      dom.domComputed(this._appModel.topAppModel.orgs, (orgs) => {
+        const personalOrg = orgs.find(o => Boolean(o.owner));
+        if (!personalOrg || !getGristConfig().assistant) { return null; }
+
+        return SectionCard(t("AI Assistant"), [
+          dom.create(owner => buildAiAssistantSettingsControl(owner, createAiAssistantConfigObs(owner, personalOrg))),
+        ]);
+      }),
     ]);
   }
 

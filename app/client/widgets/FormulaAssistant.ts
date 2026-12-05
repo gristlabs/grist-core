@@ -46,7 +46,7 @@ export class FormulaAssistant extends Disposable {
     `u:${this._appModel.currentUser?.id ?? 0};formulaAssistantExpanded`, true));
 
   /** Is assistant features are enabled */
-  private _assistantEnabled = getGristConfig().assistant?.version === 1;
+  private _assistantEnabled = this._gristDoc.docPageModel.docAssistant.get()?.version === 1;
   /** Preview column ref */
   private _transformColRef: string;
   /** Preview column id */

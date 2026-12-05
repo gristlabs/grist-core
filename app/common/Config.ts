@@ -17,15 +17,24 @@ export interface ConfigOrg {
   domain: string | null;
 }
 
-export type ConfigKey = "audit_log_streaming_destinations" | "setup_requests";
+export type ConfigKey = "audit_log_streaming_destinations" | "setup_requests" | "ai_assistant";
 
-export type ConfigValue = AuditLogStreamingDestinations | SetupRequests;
+export type ConfigValue = AuditLogStreamingDestinations | SetupRequests | AiAssistantConfig;
 
 // The value shape for each config key, letting the API type getConfig/updateConfig by the key
 // passed (the `ConfigValue` union above is the same set of values, minus the key association).
 export interface ConfigValueByKey {
   audit_log_streaming_destinations: AuditLogStreamingDestinations;
   setup_requests: SetupRequests;
+  ai_assistant: AiAssistantConfig;
+}
+
+/**
+ * Site-specific AI assistant settings. Absent fields mean use installation defaults.
+ */
+export interface AiAssistantConfig {
+  // When true, the assistant is unavailable to everyone on the site.
+  disabled?: boolean;
 }
 
 export type AuditLogStreamingDestinations = AuditLogStreamingDestination[];
@@ -68,6 +77,7 @@ export type SetupStepId = "full-grist" | "automations-plan" | "email" | "redis" 
 export type SetupFeatureId = "automations" | "invites" | "notifications" | "assistant";
 
 const {
+  AiAssistantConfig,
   AuditLogStreamingDestinations,
   AuditLogStreamingDestinationName,
   ConfigKey,
@@ -83,4 +93,5 @@ export const ConfigValueCheckers = {
   audit_log_streaming_destinations:
     AuditLogStreamingDestinations as CheckerT<AuditLogStreamingDestinations>,
   setup_requests: SetupRequests as CheckerT<SetupRequests>,
+  ai_assistant: AiAssistantConfig as CheckerT<AiAssistantConfig>,
 };

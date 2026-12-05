@@ -19,7 +19,7 @@ import { defaultMenuOptions } from "popweasel";
 const t = makeT("HomeIntro");
 
 function shouldAnimateIntro(homeModel: HomeModel): boolean {
-  return hasHomeAssistantComposer() &&
+  return hasHomeAssistantComposer(homeModel.app) &&
     homeModel.app.impressions.shouldShow("assistantIntro");
 }
 
@@ -98,17 +98,18 @@ function makeAnonIntro(homeModel: HomeModel, animate: boolean) {
 }
 
 function buildIntroBody(homeModel: HomeModel, animate: boolean): DomContents {
+  const hasComposer = hasHomeAssistantComposer(homeModel.app);
   return dom.maybe(use => !use(homeModel.onlyShowDocuments), () => {
     return cssIntroFlow(
-      cssIntroFlow.cls("-compact", !hasHomeAssistantComposer()),
+      cssIntroFlow.cls("-compact", !hasComposer),
       cssCreateSection(
         buildSectionHead(
-          hasHomeAssistantComposer() ? "Sparkle" : "Plus",
+          hasComposer ? "Sparkle" : "Plus",
           t("Create a document"),
           reveal(animate, 80),
         ),
         cssCreateBody(
-          cssCreateBody.cls("-with-assistant", hasHomeAssistantComposer()),
+          cssCreateBody.cls("-with-assistant", hasComposer),
           dom.create(buildHomeAssistantComposer, { homeModel, showIntro: animate }),
           buildNewDocumentBlock(homeModel, reveal(animate, 320)),
         ),

@@ -21,6 +21,7 @@ import { DocumentAccessChanges, OrgAccessChanges, PreviousAndCurrent,
   QueryResult, WorkspaceAccessChanges } from "app/gen-server/lib/homedb/Interfaces";
 import { Permissions } from "app/gen-server/lib/Permissions";
 import { appSettings } from "app/server/lib/AppSettings";
+import { addAssistantConfigToDoc, getAssistantOrgConfig } from "app/server/lib/Assistant";
 import { getAuthorizedUserId, getUserId, getUserProfiles, RequestWithLogin } from "app/server/lib/Authorizer";
 import { getSessionUser, linkOrgWithEmail } from "app/server/lib/BrowserSession";
 import { expressWrap } from "app/server/lib/expressWrap";
@@ -401,6 +402,7 @@ export class ApiServer {
     // Get information about a document.
     this._app.get("/api/docs/:did", expressWrap(async (req, res) => {
       const query = await this._dbManager.getDoc(req);
+      await addAssistantConfigToDoc(this._dbManager, query);
       return sendOkReply(req, res, query);
     }));
 
@@ -615,6 +617,14 @@ export class ApiServer {
         // keeps this to the one lookup made above.
         org.data.readOnlyReason = await this._dbManager.getSiteReadOnlyReason(org.data, { userLimit });
       }
+      if (org?.data) {
+        // The site's own assistant settings, which every user on the site needs, so unlike the
+        // billing figures above they are not held back from non-owners. Left absent when the
+        // site decided nothing.
+        // The id, not the domain: a team org need not have a domain at all.
+        const assistant = await getAssistantOrgConfig(this._dbManager, org.data.id, getUserId(req));
+        if (assistant) { org.data.aiAssistant = assistant; }
+      }
       return sendOkReply(req, res, {
         user: { ...fullUser,
           helpScoutSignature: helpScoutSign(fullUser.email),
@@ -655,6 +665,15 @@ export class ApiServer {
       const scope = { ...getScope(req), users: getUserProfiles(req) };
       const orgs = await this._dbManager.getMergedOrgs(scope);
       if (orgs.errMessage) { throw new ApiError(orgs.errMessage, orgs.status); }
+      // Annotate only the caller's own personal site, as it's the only site where this value is needed.
+      // Any other sites would be wasted lookups.
+      const personalOrg = orgs.data?.find(org => Boolean(org.owner));
+      if (personalOrg) {
+        const aiAssistant = await getAssistantOrgConfig(
+          this._dbManager, this._dbManager.mergedOrgDomain(), getUserId(req),
+        );
+        if (aiAssistant) { personalOrg.aiAssistant = aiAssistant; }
+      }
       return sendOkReply(req, res, {
         users: await this._dbManager.completeProfiles(scope.users),
         orgs: orgs.data,

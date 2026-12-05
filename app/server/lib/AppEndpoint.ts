@@ -11,6 +11,7 @@ import { TELEMETRY_TEMPLATE_SIGNUP_COOKIE_NAME } from "app/common/Telemetry";
 import { Document as APIDocument, PublicDocWorkerUrlInfo } from "app/common/UserAPI";
 import { Document } from "app/gen-server/entity/Document";
 import { HomeDBManager } from "app/gen-server/lib/homedb/HomeDBManager";
+import { addAssistantConfigToDoc } from "app/server/lib/Assistant";
 import { assertAccess, getTransitiveHeaders, getUserId, isAnonymousUser, isSingleUserMode,
   RequestWithLogin } from "app/server/lib/Authorizer";
 import { DocStatus, IDocWorkerMap } from "app/server/lib/DocWorkerMap";
@@ -220,6 +221,9 @@ export function attachAppEndpoint(options: AttachOptions): void {
         docWorkerId: docStatus.docWorker.id,
       };
 
+    // The document embedded below stands in for the fetch a client would otherwise make, so it
+    // has to carry everything that fetch would.
+    await addAssistantConfigToDoc(dbManager, doc);
     await sendAppPage(req, res, { path: "", content: body.page, tag: body.tag, status: 200,
       googleTagManager: "anon", config: {
         assignmentId: docId,

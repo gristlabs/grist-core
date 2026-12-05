@@ -10,12 +10,14 @@ import { newUserAPIImpl } from "app/client/models/homeUrl";
 import { Impressions } from "app/client/models/Impressions";
 import { Notifier } from "app/client/models/NotifyModel";
 import { getUserPrefObs, getUserPrefsObs, markAsSeen } from "app/client/models/UserPrefs";
+import { createAiAssistantConfigObs } from "app/client/ui/AiAssistantSettings";
 import { getFlavor, ProductFlavor } from "app/client/ui/CustomThemes";
 import { Experiments } from "app/client/ui/Experiments";
 import { buildNewSiteModal, buildUpgradeModal } from "app/client/ui/ProductUpgrades";
 import { gristThemePrefs } from "app/client/ui2018/theme";
 import { AsyncCreate } from "app/common/AsyncCreate";
 import { PlanSelection } from "app/common/BillingAPI";
+import { AiAssistantConfig } from "app/common/Config";
 import { ICustomWidget } from "app/common/CustomWidget";
 import { OrgUsageSummary } from "app/common/DocUsage";
 import { Features, isFreePlan, isLegacyPlan, mergedFeatures, Product } from "app/common/Features";
@@ -111,6 +113,7 @@ export interface AppModel {
   currentValidUser: ExtendedUser | null;      // Like currentUser, but null when anonymous
 
   currentOrg: Organization | null;        // null if no access to currentSubdomain
+  orgAiAssistant: Observable<AiAssistantConfig> | null; // Null when no organization. Writable to update settings.
   currentOrgName: string;               // Our best guess for human-friendly name.
   currentOrgUsage: Observable<OrgUsageSummary | null>;
   isPersonal: boolean;                  // Is it a personal site?
@@ -292,6 +295,8 @@ export class AppModelImpl extends Disposable implements AppModel {
   // Compute currentValidUser, turning anonymous into null.
   public readonly currentValidUser: ExtendedUser | null =
     this.currentUser && !this.currentUser.anonymous ? this.currentUser : null;
+
+  public readonly orgAiAssistant = this.currentOrg ? createAiAssistantConfigObs(this, this.currentOrg) : null;
 
   // Figure out the org name, or blank if details are unavailable.
   public readonly currentOrgName = getOrgNameOrGuest(this.currentOrg, this.currentUser);

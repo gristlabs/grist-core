@@ -3066,7 +3066,7 @@ export class HomeDBManager implements HomeDBAuth {
     if (ownerId) {
       // An org with an ownerId set is a personal org.  Historically, those orgs
       // have a subdomain like docs-NN where NN is the user ID.
-      const personalDomain = `docs-${this._idPrefix}${ownerId}`;
+      const personalDomain = this.personalOrgDomain(ownerId);
       // In most cases now we pool all personal orgs as a single virtual org.
       // So when mergePersonalOrgs is on, and the subdomain is either not set
       // (as it is in the database for personal orgs) or set to something
@@ -3098,6 +3098,12 @@ export class HomeDBManager implements HomeDBAuth {
     if (qr.status !== 200) {
       throw new ApiError(qr.errMessage || "an error occurred", qr.status);
     }
+  }
+
+  // Returns the API-facing domain of one user's personal org. Unlike the merged org, which
+  // stands for every personal org at once, this names the single org that user owns.
+  public personalOrgDomain(userId: number): string {
+    return `docs-${this._idPrefix}${userId}`;
   }
 
   // Get the domain name for the merged organization.  In production, this is 'docs',
@@ -3596,25 +3602,35 @@ export class HomeDBManager implements HomeDBAuth {
   }
 
   /**
-   * Gets the config with the specified `key` and `orgId`.
+   * Gets the config with the specified `key`, for the org identified by domain or id, or for the
+   * install when `org` is null.
+   *
+   * Unscoped: the server reads these settings on behalf of any user, not just owners.
+   *
+   * The org must name exactly one. The merged org is rejected: it stands for every personal org
+   * at once, which would make this return an arbitrary user's row. A caller holding the merged
+   * org has to pick the personal org it means.
+   *
+   * Pass `features` to load the org's plan features alongside.
    *
    * Returns `null` if no matching config is found.
    */
-  public async getConfigByKeyAndOrgId(
+  public async getConfigByKeyAndOrg(
     key: ConfigKey,
-    orgId: number | null = null,
-    { manager }: { manager?: EntityManager } = {},
+    org: string | number | null,
+    { includeFeatures, manager }: { includeFeatures?: boolean; manager?: EntityManager } = {},
   ) {
-    let query = this._configs(manager).where("configs.key = :key", { key });
-    if (orgId !== null) {
-      query = query
-        .leftJoinAndSelect("configs.org", "orgs")
-        .andWhere("configs.org_id = :orgId", { orgId });
-      query = this._addFeatures(query);
-    } else {
-      query = query.andWhere("configs.org_id IS NULL");
+    const query = this._configs(manager).where("configs.key = :key", { key });
+    if (org === null) {
+      // The join below would exclude the install's own row, whose org_id is null.
+      return query.andWhere("configs.org_id IS NULL").getOne();
     }
-    return query.getOne();
+    if (this.isMergedOrg(org)) {
+      throw new Error("getConfigByKeyAndOrg: the merged org has no configs of its own");
+    }
+    const withOrg = query.leftJoinAndSelect("configs.org", "orgs");
+    const scoped = this._whereOrg(withOrg, org);
+    return (includeFeatures ? this._addFeatures(scoped) : scoped).getOne();
   }
 
   public async getNewUserInvitesCount(
@@ -3943,7 +3959,9 @@ export class HomeDBManager implements HomeDBAuth {
       .where("configs.key = :key", { key })
       .leftJoinAndSelect("configs.org", "orgs");
     if (this.isMergedOrg(org)) {
-      query = query.where("orgs.owner_id = :userId", { userId: scope.userId });
+      // andWhere, not where: the latter would replace the key filter above, so a request for one
+      // key would read and overwrite whichever config row the personal site happened to have.
+      query = query.andWhere("orgs.owner_id = :userId", { userId: scope.userId });
     } else {
       query = this._whereOrg(query, org, false);
     }
@@ -4094,7 +4112,7 @@ export class HomeDBManager implements HomeDBAuth {
     // merged pseudo-org must become personal org.
     if (org === null || (options.needRealOrg && this.isMergedOrg(org))) {
       if (!scope?.userId) { throw new Error("_org: requires userId"); }
-      query = query.where("orgs.owner_id = :userId", { userId: scope.userId });
+      query = query.andWhere("orgs.owner_id = :userId", { userId: scope.userId });
     } else {
       query = this._whereOrg(query, org, includeSupport);
     }

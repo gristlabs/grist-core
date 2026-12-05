@@ -81,6 +81,7 @@
         "This option should be off unless you trust Editors as you would Owners on this document. ": "This option should be off unless you trust Editors as you would Owners on this document. "
     },
     "AccountPage": {
+        "AI Assistant": "AI Assistant",
         "API": "API",
         "API Key": "API Key",
         "Account settings": "Account settings",
@@ -3767,5 +3768,10 @@
     },
     "errors": {
         "The table '{{tableId}}' is managed by Grist and can't be modified": "The table '{{tableId}}' is managed by Grist and can't be modified"
+    },
+    "AiAssistantSettings": {
+        "AI Assistant": "AI Assistant",
+        "Enable the AI Assistant on this site": "Enable the AI Assistant on this site",
+        "When off, nobody on this site can use the AI Assistant.": "When off, nobody on this site can use the AI Assistant."
     }
 }

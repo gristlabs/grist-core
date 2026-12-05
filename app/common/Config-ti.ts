@@ -19,13 +19,18 @@ export const ConfigOrg = t.iface([], {
   "domain": t.union("string", "null"),
 });
 
-export const ConfigKey = t.union(t.lit("audit_log_streaming_destinations"), t.lit("setup_requests"));
+export const ConfigKey = t.union(t.lit("audit_log_streaming_destinations"), t.lit("setup_requests"), t.lit("ai_assistant"));
 
-export const ConfigValue = t.union("AuditLogStreamingDestinations", "SetupRequests");
+export const ConfigValue = t.union("AuditLogStreamingDestinations", "SetupRequests", "AiAssistantConfig");
 
 export const ConfigValueByKey = t.iface([], {
   "audit_log_streaming_destinations": "AuditLogStreamingDestinations",
   "setup_requests": "SetupRequests",
+  "ai_assistant": "AiAssistantConfig",
+});
+
+export const AiAssistantConfig = t.iface([], {
+  "disabled": t.opt("boolean"),
 });
 
 export const AuditLogStreamingDestinations = t.array("AuditLogStreamingDestination");
@@ -69,6 +74,7 @@ const exportedTypeSuite: t.ITypeSuite = {
   ConfigKey,
   ConfigValue,
   ConfigValueByKey,
+  AiAssistantConfig,
   AuditLogStreamingDestinations,
   AuditLogStreamingDestination,
   AuditLogStreamingDestinationName,
