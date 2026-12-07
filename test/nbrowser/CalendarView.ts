@@ -25,9 +25,9 @@ describe("CalendarView", function() {
   // reproduces.
   const DOC_TZ = "Europe/Warsaw";
 
-  // Anchor every fixture event off "today" so events stay in the visible week regardless of when
-  // the test runs.
-  const today = moment.tz(DOC_TZ).format("YYYY-MM-DD");
+  // Anchor fixture events on the day the calendar opens on, so they are in the visible week.
+  // Today in DOC_TZ can be a different day.
+  let today: string;
 
   // Seconds-since-epoch for a wall-clock time in the doc timezone, as Grist stores DateTime.
   const sec = (day: string, hour: number) =>
@@ -58,6 +58,7 @@ describe("CalendarView", function() {
     await setMapping("endDate", /To/);
     await setMapping("title", /Label/);
     await setMapping("isAllDay", /IsFullDay/);
+    today = moment(new Date(await getCalendarDate())).format("YYYY-MM-DD");
   });
 
   afterEach(async function() {
@@ -129,7 +130,7 @@ describe("CalendarView", function() {
   it("draws one event after a date moves out of view and back", async function() {
     // Moving a row out of the visible range and back must not leave a copy behind at its old
     // position, however many times it happens.
-    const far = moment.tz(DOC_TZ).add(120, "days").format("YYYY-MM-DD");
+    const far = moment(today).add(120, "days").format("YYYY-MM-DD");
     await gu.sendActions([
       ["AddRecord", "Table1", -1, {
         From: sec(today, 13), To: sec(today, 14), Label: "Round Trip", IsFullDay: false,
@@ -286,7 +287,8 @@ describe("CalendarView", function() {
     // still settling the press can land on the wrong pixel: TUI then ignores the gesture entirely
     // and nothing is written, so retry rather than waiting on a write that will never come. Each
     // attempt first resets the row to its starting time, so a retry drags from the same place and
-    // the duration check below stays meaningful. (waitToPass re-runs the body until it passes.)
+    // the duration check below stays meaningful. The calendar can redraw the event, so each try
+    // finds it again. (waitToPass re-runs the body until it passes.)
     const rowId = await driver.executeScript<number>(`
       const table = window.gristDocPageModel.gristDoc.get().docData.getTable("Table1");
       return table.getRowIds().find(id => table.getValue(id, "Label") === "DragMe");
@@ -294,12 +296,13 @@ describe("CalendarView", function() {
     await gu.waitToPass(async () => {
       await gu.sendActions([["UpdateRecord", "Table1", rowId,
         { From: sec(day, 9), To: sec(day, 10) }]]);
+      const target = await driver.findContentWait("[data-event-id]", /DragMe/, 2000);
       await driver.withActions(a => a
-        .move({ origin: eventEl })
+        .move({ origin: target })
         .press()
-        .move({ origin: eventEl, x: 0, y: 6 })
+        .move({ origin: target, x: 0, y: 6 })
         .pause(120)
-        .move({ origin: eventEl, x: 0, y: 100 })
+        .move({ origin: target, x: 0, y: 100 })
         .pause(120)
         .release());
       await gu.waitForServer();
@@ -323,7 +326,8 @@ describe("CalendarView", function() {
     await driver.executeScript("arguments[0].scrollIntoView({block: 'center'})", eventEl);
     await driver.withActions(a => a.doubleClick(eventEl));
     assert.isTrue(await driver.findWait(".test-record-card-popup-overlay", 2000).isDisplayed());
-    assert.isTrue(await driver.findContent(".g_record_detail_value", /CardMe/).isPresent());
+    // The card opens before it moves to the double-clicked row.
+    await driver.findContentWait(".g_record_detail_value", /CardMe/, 2000);
     // Double-clicking an event opens the Record Card, not TUI's create-event form popup. TUI still
     // opens that popup for the same double-click (mispositioned off to the side), so we close it as
     // soon as it appears; assert it isn't left on screen.
