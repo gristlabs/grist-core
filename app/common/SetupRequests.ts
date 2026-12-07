@@ -20,7 +20,7 @@ const SETUP_STEP_ID_SET: Record<SetupStepId, true> = {
 export const SETUP_STEP_IDS = Object.keys(SETUP_STEP_ID_SET) as SetupStepId[];
 
 const SETUP_FEATURE_ID_SET: Record<SetupFeatureId, true> = {
-  automations: true, invites: true, notifications: true, assistant: true,
+  automations: true, invites: true, notifications: true, assistant: true, tableSync: true,
 };
 export const SETUP_FEATURE_IDS = Object.keys(SETUP_FEATURE_ID_SET) as SetupFeatureId[];
 

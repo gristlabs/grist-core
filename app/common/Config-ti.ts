@@ -66,7 +66,7 @@ export const SetupRequester = t.iface([], {
 
 export const SetupStepId = t.union(t.lit("full-grist"), t.lit("automations-plan"), t.lit("email"), t.lit("redis"), t.lit("ai"));
 
-export const SetupFeatureId = t.union(t.lit("automations"), t.lit("invites"), t.lit("notifications"), t.lit("assistant"));
+export const SetupFeatureId = t.union(t.lit("automations"), t.lit("invites"), t.lit("notifications"), t.lit("assistant"), t.lit("tableSync"));
 
 const exportedTypeSuite: t.ITypeSuite = {
   Config,

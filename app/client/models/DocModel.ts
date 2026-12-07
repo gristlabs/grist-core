@@ -141,6 +141,9 @@ export class DocModel extends Disposable {
   public rawDataTables: KoArray<TableRec>;
   public rawSummaryTables: KoArray<TableRec>;
 
+  public hasSharedTables: ko.Computed<boolean>;
+  public hasSyncedTables: ko.Computed<boolean>;
+
   public allTableIds: KoArray<string>;
   public visibleTableIds: KoArray<string>;
 
@@ -219,6 +222,11 @@ export class DocModel extends Disposable {
     // Observable arrays of raw data and summary tables, sorted by tableId.
     this.rawDataTables = this.autoDispose(this._createRawDataTablesArray());
     this.rawSummaryTables = this.autoDispose(this._createRawSummaryTablesArray());
+
+    this.hasSharedTables = this.autoDispose(ko.pureComputed(() =>
+      this.rawDataTables.all().some(table => Boolean(table.allowSyncing()))));
+    this.hasSyncedTables = this.autoDispose(ko.pureComputed(() =>
+      this.rawDataTables.all().some(table => table.isSynced())));
 
     // An observable array of all tableIds. A shortcut mapped from allTables.
     const allTableIds = this.autoDispose(ko.computed(() => this.allTables.all().map(t => t.tableId())));

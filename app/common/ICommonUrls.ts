@@ -13,6 +13,7 @@ export interface ICommonUrls {
   helpLinkingWidgets: string;
   helpRawData: string;
   helpSuggestions: string;
+  helpSyncedTables: string;
   helpUnderstandingReferenceColumns: string;
   helpTriggerFormulas: string;
   helpTryingOutChanges: string;

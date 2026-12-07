@@ -147,6 +147,7 @@ export const DismissedPopup = StringUnion(
   "unpublishForm",        // confirmation for unpublishing a form
   "upgradeNewAssistant",  // nudge to upgrade to enterprise shown in the formula assistant
   "mcpConnectBanner",     // nudge to connect an AI assistant via the MCP server (home page banner)
+  "tableSyncInfo",        // line about syncing tables on the Raw data page
   "mcpConnectCard",       // collapsed state of the MCP connect card on the OAuth apps page
 
   /* Deprecated */

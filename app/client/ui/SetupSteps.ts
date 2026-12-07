@@ -37,6 +37,7 @@ export function setupFeatureName(id: SetupFeatureId): string {
     case "invites": return t("Invite emails");
     case "notifications": return t("Change & comment notifications");
     case "assistant": return t("AI Assistant");
+    case "tableSync": return t("Table syncing");
   }
 }
 
@@ -72,6 +73,7 @@ export const setupFeatureNeeds: Record<SetupFeatureId, SetupStepId[]> = {
   invites: ["full-grist", "email"],
   notifications: ["full-grist", "email", "redis"],
   assistant: ["full-grist", "ai"],
+  tableSync: ["full-grist"],
 };
 
 /** Whether every step the given feature needs is done. */

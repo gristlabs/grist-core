@@ -60,7 +60,8 @@ export type Tooltip =
   "rowIds" |
   "suggestions" |
   "editorsOwnerLikeDataAccess" |
-  "widgetCreator"
+  "widgetCreator" |
+  "tableSync"
   ;
 
 export type TooltipContentFunc = (...domArgs: DomElementArg[]) => DomContents;
@@ -80,6 +81,13 @@ export const GristTooltips: Record<Tooltip, TooltipContentFunc> = {
     ),
     dom("div",
       cssLink({ href: commonUrls.helpTriggerFormulas, target: "_blank" }, t("Learn more.")),
+    ),
+    ...args,
+  ),
+  tableSync: (...args: DomElementArg[]) => cssTooltipContent(
+    dom("div", t("Use tables from other documents and keep them in sync.")),
+    dom("div",
+      cssLink({ href: commonUrls.helpSyncedTables, target: "_blank" }, t("Learn more.")),
     ),
     ...args,
   ),

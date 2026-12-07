@@ -16,6 +16,7 @@ export const ICommonUrls = t.iface([], {
   "helpLinkingWidgets": "string",
   "helpRawData": "string",
   "helpSuggestions": "string",
+  "helpSyncedTables": "string",
   "helpUnderstandingReferenceColumns": "string",
   "helpTriggerFormulas": "string",
   "helpTryingOutChanges": "string",

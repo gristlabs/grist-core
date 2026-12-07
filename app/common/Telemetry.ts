@@ -16,7 +16,7 @@ export enum Level {
 export const UpgradePlacements = StringUnion(
   "docUsageBanner", "siteUsageBanner", "siteReadOnlyBanner", "apiUsageBanner", "siteUserLimitBanner",
   "rawDataUsage", "assistantBanner", "automationsPage", "auditLogsPage", "accountMenu", "homeLeftPane",
-  "importFromGrist", "toast", "upgradeButton", "billingPage", "urlParam",
+  "importFromGrist", "tableSync", "toast", "upgradeButton", "billingPage", "urlParam",
 );
 export type UpgradePlacement = typeof UpgradePlacements.type;
 

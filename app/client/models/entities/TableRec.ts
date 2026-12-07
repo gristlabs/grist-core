@@ -24,6 +24,8 @@ export interface TableRec extends IRowModel<"_grist_Tables"> {
   optionsObj: modelUtil.SaveableObjObservable<TableOptions>;
   // True when other documents may sync this table. Kept in `options`.
   allowSyncing: modelUtil.KoSaveableObservable<boolean | undefined>;
+  // Whether the user may be offered to share this table with other documents.
+  isSyncable: ko.Computed<boolean>;
   // True when this table is a copy of a table from another document.
   isSynced: ko.Computed<boolean>;
   // The sync this table belongs to. It is empty for users who can't see access rules.
@@ -75,6 +77,8 @@ export function createTableRec(this: TableRec, docModel: DocModel): void {
   this.summarySource = refRecord(docModel.tables, this.summarySourceTable);
   this.optionsObj = modelUtil.jsonObservable(this.options);
   this.allowSyncing = this.optionsObj.prop("allowSyncing");
+  this.isSyncable = ko.pureComputed(() =>
+    Boolean(this.tableId()) && !this.summarySourceTable() && !this.locked());
   this.isSynced = ko.pureComputed(() => Boolean(this.syncRef()));
   this.sync = refRecord(docModel.syncs, this.syncRef);
   this.isHidden = this.autoDispose(

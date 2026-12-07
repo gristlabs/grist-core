@@ -7,9 +7,14 @@ import { setTestState } from "app/client/lib/testState";
 import { TableRec } from "app/client/models/DocModel";
 import { docListHeader, docMenuTrigger } from "app/client/ui/DocMenuCss";
 import { duplicateTable, DuplicateTableResponse } from "app/client/ui/DuplicateTable";
-import { isGristImportAvailable } from "app/client/ui/FeatureStatus";
+import {
+  buildSyncSourceMenuItems,
+  buildSyncTablesButton,
+  buildSyncTargetBadge,
+  buildSyncTargetMenuItems,
+  buildTableSyncInfo,
+} from "app/client/ui/TableSync";
 import { cssAllowed, cssAllowedIcon, cssSyncCell, cssSyncLabel, cssSyncText } from "app/client/ui/TableSyncCss";
-import { buildSyncTablesButton, buildSyncTargetBadge, buildSyncTargetMenuItems } from "app/client/ui/TableSyncDest";
 import { hoverTooltip, showTransientTooltip } from "app/client/ui/tooltips";
 import { buildLockedTableIcon, buildTableName } from "app/client/ui/WidgetTitle";
 import * as css from "app/client/ui2018/cssVars";
@@ -65,6 +70,7 @@ export class DataTables extends Disposable {
           cssHeader(t("Raw Data Tables")),
           buildSyncTablesButton(this._gristDoc),
         ),
+        buildTableSyncInfo(this._gristDoc),
         cssList(
           dom.forEach(this._tables, (tableRec) => {
             const isEditingName = observable(false);
@@ -229,7 +235,10 @@ export class DataTables extends Disposable {
           );
         }),
       ]),
-      ...this._syncMenuItems(table),
+      // Synced tables are also locked, and only have the target items.
+      ...(table.isSynced.peek() ?
+        buildSyncTargetMenuItems(this._gristDoc, table) :
+        buildSyncSourceMenuItems(this._gristDoc, table)),
       dom.maybe(isReadonly, () => menuText(t("You do not have edit access to this document"))),
     ];
   }
@@ -260,88 +269,6 @@ export class DataTables extends Disposable {
         cssAllowed(cssAllowedIcon("Share"), cssSyncText(t("Allowed")), testId("table-allowed")),
       ]),
       testId("table-sync"),
-    );
-  }
-
-  /**
-   * Sync items for the table's menu on the Raw data page:
-   * - a synced table (a copy): "Disconnect…", only for owners;
-   * - a table that allows syncing: "Disable syncing…", for anyone who can edit;
-   * - any other table: "Allow syncing…", for anyone with schema access.
-   * No items for summary or locked tables, or on plans without table syncing. No "Allow syncing…"
-   * in a document that has synced tables.
-   */
-  private _syncMenuItems(table: TableRec) {
-    // Synced tables are also locked. Check them before the `locked` check below, or they lose "Disconnect…".
-    if (table.isSynced.peek()) {
-      return buildSyncTargetMenuItems(this._gristDoc, table);
-    }
-    if (table.summarySourceTable.peek() !== 0 || table.locked.peek() ||
-      !isGristImportAvailable(this._gristDoc.appModel)) {
-      return [];
-    }
-    const { isReadonly, docModel } = this._gristDoc;
-    if (table.allowSyncing.peek()) {
-      return [
-        menuDivider(),
-        menuItem(
-          () => this._disableSyncing(table),
-          t("Disable syncing") + "…",
-          ariaDisabled(isReadonly),
-          testId("menu-disable-syncing"),
-        ),
-      ];
-    }
-    // A document either shares tables or syncs them in, never both.
-    if (docModel.rawDataTables.all().some(tbl => tbl.isSynced.peek())) {
-      return [];
-    }
-    return [
-      menuDivider(),
-      menuItem(
-        () => this._allowSyncing(table),
-        t("Allow syncing") + "…",
-        ariaDisabled(isReadonly),
-        testId("menu-allow-syncing"),
-      ),
-    ];
-  }
-
-  private _allowSyncing(table: TableRec) {
-    const docName = this._gristDoc.docPageModel.currentDocTitle.get();
-    const tableName = table.formattedTableName.peek();
-    confirmModal(
-      t("Allow syncing {{tableName}}?", { tableName }),
-      t("Allow syncing"),
-      () => table.allowSyncing.saveOnly(true),
-      {
-        explanation: dom("div",
-          dom("p", t("Anyone who can view {{docName}} will be able to sync {{tableName}} into their own documents, \
-as a read-only copy that stays up to date.",
-          { docName: dom("b", docName), tableName: dom("b", tableName) },
-          )),
-          dom("p", t("A table that others can sync:")),
-          dom("ul",
-            dom("li", t("Can't be renamed")),
-            dom("li", t("Can't hide data with access rules")),
-          ),
-        ),
-      },
-    );
-  }
-
-  private _disableSyncing(table: TableRec) {
-    const tableName = table.formattedTableName.peek();
-    confirmModal(
-      t("Disable {{tableName}} syncing?", { tableName }),
-      t("Disable syncing"),
-      () => table.allowSyncing.saveOnly(undefined),
-      {
-        explanation: dom("p", t(
-          "Documents that sync {{tableName}} will stop getting updates from it. They keep the rows they already have.",
-          { tableName: dom("b", tableName) },
-        )),
-      },
     );
   }
 

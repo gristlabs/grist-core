@@ -74,7 +74,7 @@ export interface SetupRequester {
 export type SetupStepId = "full-grist" | "automations-plan" | "email" | "redis" | "ai";
 
 // The features a setup step unlocks, also matching the nudge.
-export type SetupFeatureId = "automations" | "invites" | "notifications" | "assistant";
+export type SetupFeatureId = "automations" | "invites" | "notifications" | "assistant" | "tableSync";
 
 const {
   AiAssistantConfig,
