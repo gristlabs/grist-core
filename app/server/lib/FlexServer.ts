@@ -194,6 +194,7 @@ export class FlexServer implements GristServer {
   private _auditLogger: IAuditLogger;
   private _telemetry: ITelemetry;
   private _processMonitorStop?: () => void;    // Callback to stop the ProcessMonitor
+  private _uncaughtHandlerStop?: () => void;   // Callback to stop handling uncaught exceptions
   private _docWorkerMap: IDocWorkerMap;
   private _docWorkerLoadTracker?: DocWorkerLoadTracker;
   private _docApiUsageTracker?: DocApiUsageTracker;
@@ -833,7 +834,7 @@ export class FlexServer implements GristServer {
 
     // Note that this event catches also 'unhandledRejection' (origin should be either
     // 'uncaughtException' or 'unhandledRejection').
-    process.on("uncaughtException", (err, origin) => {
+    const onUncaughtException: NodeJS.UncaughtExceptionListener = (err, origin) => {
       log.error(`UNHANDLED ERROR ${origin} (${counter}):`, err);
       if (counter === 0) {
         // Only call shutdown once. It's async and could in theory fail, in which case it would be
@@ -841,7 +842,9 @@ export class FlexServer implements GristServer {
         void (shutdown.exit(1));
       }
       counter++;
-    });
+    };
+    process.on("uncaughtException", onUncaughtException);
+    this._uncaughtHandlerStop = () => process.off("uncaughtException", onUncaughtException);
   }
 
   public addTagChecker() {
@@ -1217,6 +1220,8 @@ export class FlexServer implements GristServer {
     if (this._auditLogger) { await this._auditLogger.close(); }
     if (this._billing) { await this._billing.close?.(); }
     await this._pubSubManager.close();
+    this._uncaughtHandlerStop?.();
+    shutdown.removeCleanupHandlers(this);
   }
 
   public addJsonSupport() {
@@ -1724,7 +1729,7 @@ export class FlexServer implements GristServer {
       this);
     const docManager = this._docManager;
 
-    shutdown.addCleanupHandler(null, this._shutdown.bind(this), 25000, "FlexServer._shutdown");
+    shutdown.addCleanupHandler(this, this._shutdown, 25000, "FlexServer._shutdown");
 
     if (!isSingleUserMode()) {
       this._docWorkerLoadTracker = getDocWorkerLoadTracker(
