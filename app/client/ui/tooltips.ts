@@ -5,9 +5,11 @@
  * - to be shown briefly, as a transient notification next to some action element.
  */
 
+import { makeT } from "app/client/lib/localization";
 import { logTelemetryEvent } from "app/client/lib/telemetry";
 import { GristTooltips, Tooltip } from "app/client/ui/GristTooltips";
 import { prepareForTransition } from "app/client/ui/transitions";
+import { iconLabel } from "app/client/ui2018/a11yLabels";
 import { colors, testId, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { makeLinks } from "app/client/ui2018/links";
@@ -20,6 +22,8 @@ import merge from "lodash/merge";
 import Popper from "popper.js";
 import { cssMenu, cssMenuItem, defaultMenuOptions, IPopupOptions, setPopupToCreateDom } from "popweasel";
 import { uniqueId } from "underscore";
+
+const t = makeT("tooltips");
 
 export interface ITipOptions {
   /**
@@ -387,8 +391,12 @@ export function setHoverTooltip(
   });
 
   if (openOnClick) {
-    // If requested, re-open on click.
-    dom.onElem(refElem, "click", () => { close(); open(); });
+    // Open on click. If already open (e.g. from hover), keep it; do not close+reopen,
+    // which races with focus/blur and dispose handlers and can leave no tip visible.
+    dom.onElem(refElem, "click", () => {
+      clearTimer();
+      if (!tipControl) { open(); }
+    });
   } else if (closeOnClick) {
     // If requested, close on click and stay closed until the pointer leaves.
     dom.onElem(refElem, "click", () => { dismiss(); });
@@ -605,31 +613,35 @@ export function withInfoTooltip(
 }
 
 /**
- * Renders an description info icon that shows a tooltip with the specified `content` on click.
+ * Renders a description info icon that shows a tooltip with the specified `content` on hover,
+ * click, or keyboard focus.
  */
 export function descriptionInfoTooltip(
   content: string,
   testPrefix: string,
   ...domArgs: DomElementArg[]) {
-  const body = makeLinks(content);
-  const options = {
-    closeDelay: 200,
-    key: "columnDescription",
-    openOnClick: true,
-  };
-  const builder = () => cssInfoTooltipTransientPopup(
-    body,
-    // Used id test to find the origin of the tooltip regardless webdriver implementation (some of them start)
-    cssTooltipCorner(testId("tooltip-origin")),
-    testId(`${testPrefix}-info-tooltip-popup`),
-    { tabIndex: "-1" },
-  );
   return cssDescriptionInfoTooltipButton(
+    { type: "button" },
     icon("Info", dom.cls("info_toggle_icon")),
     testId(`${testPrefix}-info-tooltip`),
     dom.on("mousedown", e => e.stopPropagation()),
     dom.on("click", e => e.stopPropagation()),
-    hoverTooltip(builder, options),
+    // Name only; description tip (with test hooks) is attached below.
+    iconLabel(t("Info")),
+    hoverTooltip(() => cssInfoTooltipTransientPopup(
+      makeLinks(content),
+      // Used in tests to find the origin of the tooltip regardless of webdriver
+      // implementation (some of them start).
+      cssTooltipCorner(testId("tooltip-origin")),
+      testId(`${testPrefix}-info-tooltip-popup`),
+      // No tabindex: a focusable tip steals focus on mousedown and breaks
+      // drag-to-select (and, with openOnFocus, can dismiss via trigger blur).
+    ), {
+      closeDelay: 200,
+      openOnClick: true,
+      closeOnClick: false,
+      openOnFocus: true,
+    }),
     dom.cls("info_toggle_icon_wrapper"),
     ...domArgs,
   );
@@ -661,12 +673,12 @@ const cssInfoTooltipTransientPopup = styled("div", `
   max-width: min(500px, calc(100vw - 80px)); /* can't use 100%, 500px and 80px are picked by hand */
 `);
 
-const cssDescriptionInfoTooltipButton = styled("div", `
+const cssDescriptionInfoTooltipButton = styled(unstyledButton, `
   cursor: pointer;
   --icon-color: ${theme.infoButtonFg};
   border-radius: 50%;
   display: inline-block;
-  padding-left: 5px;
+  margin-left: 5px;
   line-height: 0px;
 
   &:hover  {

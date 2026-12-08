@@ -12,12 +12,15 @@ import { CommandName } from "app/client/components/commandList";
 import { DocAction, UserAction } from "app/common/DocActions";
 
 import escapeRegExp from "lodash/escapeRegExp";
-import { error, WebDriver, WebElement, WebElementPromise } from "mocha-webdriver";
+import { error, WebDriver, WebElement, WebElementCondition, WebElementPromise } from "mocha-webdriver";
 
 type SectionTypes = "Table" | "Card" | "Card List" | "Chart" | "Custom" | "Form";
 
 // it is sometimes useful in debugging to turn off automatic cleanup of docs and workspaces.
 export const noCleanup = Boolean(process.env.NO_CLEANUP);
+
+/** Selector for visually-hidden a11y label nodes that should be ignored in visible-text helpers. */
+export const visuallyHiddenSelector = ".test-vh-text";
 
 export class GristWebDriverUtils {
   public constructor(public driver: WebDriver) {
@@ -446,8 +449,11 @@ export class GristWebDriverUtils {
     }
 
     const sectionElem = section ? await this.getSection(section) : await this.driver.findWait(".active_section", 4000);
+    // Match the visible title only: description info buttons add visually-hidden "Info" text
+    // inside .column_name, which would break exactMatch on the header as a whole.
     const colIndexes = await Promise.all(cols.map(async col => typeof col === "number" ? col :
-      await sectionElem.findContentWait(".column_name", this.exactMatch(col), 1000).index()));
+      await sectionElem.findContentWait(".column_name .test-column-title-text", this.exactMatch(col), 1000)
+        .findClosest(".column_name").index()));
 
     // Take each cell from the row that shows its number. Reading the row numbers and the cells in
     // separate passes, and lining the two up by position, gives a cell from a layout that is gone
@@ -501,13 +507,79 @@ export class GristWebDriverUtils {
   }
 
   /**
+   * Same as calling WebElement.getText(), but omits nodes matching visuallyHiddenSelector.
+   *
+   * Implementation is made that way so that the result matches getText() as much as we can,
+   * for example to keep linebreaks returning "\n".
+   */
+  public async getVisibleText(element: WebElement): Promise<string> {
+    await this.driver.executeScript(`
+      const el = arguments[0];
+      if (!el || typeof el.querySelectorAll !== "function") { return; }
+      const nodes = [...el.querySelectorAll(arguments[1])];
+      for (const node of nodes) {
+        node.__gristPrevDisplay = node.style.display;
+        node.style.display = 'none';
+      }
+      el.__gristVhNodes = nodes;
+    `, element, visuallyHiddenSelector);
+    try {
+      return await element.getText();
+    } finally {
+      await this.driver.executeScript(`
+        const el = arguments[0];
+        if (!el || !el.__gristVhNodes) { return; }
+        for (const node of el.__gristVhNodes) {
+          node.style.display = node.__gristPrevDisplay;
+          delete node.__gristPrevDisplay;
+        }
+        delete el.__gristVhNodes;
+      `, element);
+    }
+  }
+
+  /**
+   * Like mocha-webdriver's findContent, but ignores visually-hidden nodes.
+   * `content` may be a plain string (substring match) or a RegExp.
+   */
+  public findVisibleContent(selector: string, content: RegExp | string): WebElementPromise {
+    return new WebElementPromise(this.driver, (async () => {
+      const elem = await this._findVisibleContentIfPresent(selector, content);
+      if (!elem) {
+        throw new error.NoSuchElementError(`No elements match ${selector} and ${content}`);
+      }
+      return elem;
+    })());
+  }
+
+  /**
+   * Like mocha-webdriver's findContentWait, but ignores visually-hidden nodes.
+   */
+  public findVisibleContentWait(
+    selector: string,
+    content: RegExp | string,
+    timeoutMSec: number,
+    message?: string,
+  ): WebElementPromise {
+    const condition = new WebElementCondition(
+      `for element matching ${selector} and ${content}`,
+      // Cast matches mocha-webdriver's makeWebElementCondition hack for selenium's typings.
+      () => this._findVisibleContentIfPresent(selector, content) as any,
+    );
+    return this.driver.wait(condition, timeoutMSec, message);
+  }
+
+  /**
    * Returns a WebElementPromise for the .viewsection_content element for the section which contains
    * the given text (case insensitive) content.
    */
   public getSection(sectionOrTitle: string | WebElement): WebElement | WebElementPromise {
     if (typeof sectionOrTitle !== "string") { return sectionOrTitle; }
-    return this.driver.findContent(`.test-viewsection-title`, new RegExp("^" + escapeRegExp(sectionOrTitle) + "$", "i"))
-      .findClosest(".viewsection_content");
+    // Titles may include a description info button with visually-hidden "Info" text.
+    return this.findVisibleContent(
+      `.test-viewsection-title`,
+      this.exactMatch(sectionOrTitle, "i"),
+    ).findClosest(".viewsection_content");
   }
 
   /**
@@ -527,13 +599,14 @@ export class GristWebDriverUtils {
   public async selectSectionByTitle(title: string | RegExp) {
     try {
       if (typeof title === "string") {
-        title = new RegExp("^" + escapeRegExp(title) + "$", "i");
+        title = this.exactMatch(title, "i");
       }
       // .test-viewsection is a special 1px width element added for tests only.
-      await this.driver.findContent(`.test-viewsection-title`, title).find(".test-viewsection-blank").click();
+      // Use findVisibleContent so description info buttons' hidden "Info" text is ignored.
+      await this.findVisibleContent(`.test-viewsection-title`, title).find(".test-viewsection-blank").click();
     } catch (e) {
       // We might be in mobile view.
-      await this.driver.findContent(`.test-viewsection-title`, title).findClosest(".view_leaf").click();
+      await this.findVisibleContent(`.test-viewsection-title`, title).findClosest(".view_leaf").click();
     }
   }
 
@@ -553,6 +626,26 @@ export class GristWebDriverUtils {
       // We might be in mobile view.
       await section.findClosest(".view_leaf").click();
     }
+  }
+
+  private async _findVisibleContentIfPresent(
+    selector: string,
+    content: RegExp | string,
+  ): Promise<WebElement | null> {
+    const contentRE = typeof content === "string" ?
+      new RegExp(content.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")) :
+      content;
+    return await this.driver.executeScript<WebElement | null>(() => {
+      const sel = arguments[0] as string;
+      const contentRE = new RegExp(arguments[1].source, arguments[1].flags);
+      const vhSel = arguments[2] as string;
+      const elements = [...document.querySelectorAll(sel)];
+      return elements.find((el) => {
+        const clone = el.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll(vhSel).forEach(vh => vh.remove());
+        return contentRE.test(clone.innerText);
+      }) ?? null;
+    }, selector, { source: contentRE.source, flags: contentRE.flags }, visuallyHiddenSelector);
   }
 }
 
