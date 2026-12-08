@@ -3780,7 +3780,7 @@
         "write it yourself": "Rédigez-le vous-même",
         "{{ask}}, or {{write}}": "{{ask}}, ou {{write}}"
     },
-    "tooltips": {
+    "infoTooltips": {
         "Close": "Fermer",
         "Info": "Infos"
     }

@@ -1,6 +1,6 @@
 /**
- * This files contains helpers to add alternative texts to elements so that people
- * using assistive technologies, i.e. screen readers,
+ * This files contains helpers to add alternative texts and tooltips to elements so that people
+ * using assistive technologies, i.e. screen readers, and people using keyboard or voice commands,
  * can understand all non-textual content, and all textual content relying on visual cues to be fully understandable.
  *
  * Those helpers create useful constraints to prevent creating inaccessible content
@@ -13,9 +13,36 @@
  * See https://ericwbailey.website/published/aria-label-is-a-code-smell/
  */
 import { onceAttached } from "app/client/lib/domUtils";
+import { applyTooltipAriaAttrs, hoverTooltip, type ITipOptions, removeTooltipAriaAttrs } from "app/client/ui/tooltips";
 import { visuallyHidden } from "app/client/ui2018/visuallyHidden";
 
-import { BindableValue, dom, DomElementMethod, subscribeElem } from "grainjs";
+import { BindableValue, ComputedCallback, dom, DomArg, DomElementMethod, DomMethod, Observable,
+  subscribeElem, UseCBOwner } from "grainjs";
+
+type AltTooltipContent = BindableValue<string> | Exclude<DomArg, DomMethod>;
+
+interface TooltipOptions {
+  /** When false, set the accessible name and never open a tooltip. Defaults to true. */
+  showTooltip?: boolean;
+  /**
+   * Text shown in the tooltip instead of the alt.
+   *
+   * When the tooltip text is a substring of the alt, the tip is
+   * hidden from assistive technologies. Otherwise it is tied with aria-describedby.
+   */
+  tooltipText?: AltTooltipContent;
+  /** Show the tooltip immediately on hover instead of waiting for a delay. Defaults to false. */
+  instantTooltip?: boolean;
+  /** Where to place the tooltip relative to the trigger. Defaults to "bottom". */
+  tooltipPlacement?: ITipOptions["placement"];
+  /**
+   * When true, always set aria-hidden on the tooltip.
+   * This is a sort of escape-hatch when you are sure the tooltip content should be ignored
+   * by screen readers and the alt is sufficient, but the automatic internal system is wrong.
+   * This can happen when using markup in the tooltip content.
+   */
+  forceAriaHiddenTooltip?: boolean;
+}
 
 type NameableKind = "region" | "input" | "icon";
 
@@ -112,13 +139,14 @@ export function regionLabelledBy(id: BindableValue<string | undefined> | undefin
 }
 
 /**
- * Add a hidden label to an input-like element.
+ * Add a hidden label, that also appears as a tooltip, to an input-like element.
  */
-export function inputLabel(text: BindableValue<string>) {
+export function inputLabel(text: BindableValue<string>, options: TooltipOptions = {}) {
   return nameableHost("input", (elem) => {
     subscribeElem(elem, text, (value) => {
       elem.setAttribute("aria-label", value);
     });
+    attachLabelTooltip(elem, text, options);
   });
 }
 
@@ -130,17 +158,18 @@ export function inputLabelledBy(id: BindableValue<string>) {
 }
 
 /**
- * Add a hidden label to an icon-only interactive element (like an icon button).
+ * Add a hidden label, that also appears as a tooltip, to an icon-only interactive element (like an icon button).
  *
  * This is meant to be used as the only alt text on the element, so it should have no visible text.
  *
  * If you want to add alt text/tooltip to an information-only icon,
  * you should still use a button (or role="button" + tabindex="0") that the tooltip can be opened with the keyboard.
  */
-export function iconLabel(text: BindableValue<string>) {
+export function iconLabel(text: BindableValue<string>, options: TooltipOptions = {}) {
   return nameableHost("icon", (elem) => {
     const hiddenLabelEl = visuallyHidden(dom.text(text));
     elem.appendChild(hiddenLabelEl);
+    attachLabelTooltip(elem, text, options);
   });
 }
 
@@ -152,19 +181,34 @@ export function iconLabelledBy(id: BindableValue<string>) {
 }
 
 /**
- * Add an extra hidden label to an interactive element.
+ * Add an extra hidden label, that also appears as a tooltip, to an interactive element.
  *
  * This is meant to be used on elements already having visible text and that need:
  *   - extra hidden text for screen readers to fully understand
+ *   - extra tooltip text for sighted users to fully understand
  *
  * Example:
  *   An ACL pill that shows "R" and a green background, needs a clarifying label to explain the visual cue:
  *     `pill("R", clarifyingLabel("Allow Read"))`
+ *   - R appears as the button visible text, and is not ignored from assistive tools. (2)
+ *   - on hover/focus, "Allow Read" appears as a tooltip
+ *   - "Allow Read" is also already set as hidden text inside the pill div for SR users. (1)
+ *
+ *   1) Contrary to only relying on the tooltip aria-describedby link, including the hidden text allows screen
+ *   reader users to always get the meaning of the button. They can use specific SR shortcuts to directly navigate
+ *   a list of buttons by name, without having to focus it first.
+ *
+ *   2) It is intended to keep "R" as a visible, non-"aria-hidden" text, even if it seems counter-intuitive.
+ *   This is to allow people using voice commands to activate the button with their voice by saying what they see.
  */
-export function clarifyingLabel(text: BindableValue<string>) {
+export function clarifyingLabel(text: BindableValue<string>, options: TooltipOptions = {}) {
   return nameableHost("icon", (elem) => {
     const hiddenEl = visuallyHidden(dom.text(text));
     elem.appendChild(hiddenEl);
+    const tipOptions = options.tooltipText === undefined ?
+      { ...options, tooltipText: text } :
+      options;
+    attachLabelTooltip(elem, text, tipOptions);
   });
 }
 
@@ -194,6 +238,24 @@ function applyLabelledBy(elem: Element, id: BindableValue<string | undefined>) {
       elem.removeAttribute("aria-labelledby");
     }
   });
+}
+
+function attachLabelTooltip(elem: Element, text: BindableValue<string>, options: TooltipOptions) {
+  if (options.showTooltip === false) { return; }
+
+  const tooltipText = options.tooltipText;
+  const forceAriaHiddenTooltip = options.forceAriaHiddenTooltip === true;
+
+  hoverTooltip(() => renderTip(text, tooltipText), {
+    placement: options.tooltipPlacement ?? "bottom",
+    openDelay: options.instantTooltip ? 200 : 1200,
+    closeDelay: 500,
+    openOnFocus: true,
+    onOpen: (tipDom) => {
+      tipDom.style.pointerEvents = "none";
+      improveTooltipAria(elem, tipDom, text, tooltipText, forceAriaHiddenTooltip);
+    },
+  })(elem as HTMLElement);
 }
 
 /**
@@ -241,4 +303,69 @@ function assertIsNameable(elem: Element, type: NameableKind): void {
   throw new Error(
     `${type}Label: <${tag}${role ? ` role="${role}"` : ""}> is not nameable`,
   );
+}
+
+function renderTip(text: BindableValue<string>, tooltipText: AltTooltipContent | undefined) {
+  if (tooltipText === undefined) {
+    return dom("span", dom.text(text));
+  }
+  if (isLiveText(tooltipText)) {
+    return dom("span", dom.text(tooltipText));
+  }
+  return dom("span", tooltipText);
+}
+
+/**
+ * Clear the default aria-describedby (and mark the tip aria-hidden) when the tip
+ * would only restate the accessible name. Re-link if live tip text later diverges.
+ */
+function improveTooltipAria(
+  trigger: Element,
+  tipDom: HTMLElement,
+  text: BindableValue<string>,
+  tooltipText: AltTooltipContent | undefined,
+  forceAriaHiddenTooltip: boolean,
+) {
+  if (forceAriaHiddenTooltip || tooltipText === undefined) {
+    tipDom.setAttribute("aria-hidden", "true");
+    removeTooltipAriaAttrs(trigger, tipDom);
+    return;
+  }
+  if (!isLiveText(tooltipText)) {
+    return;
+  }
+  subscribeElem(tipDom, (use) => {
+    const alt = readBindable(use, text);
+    const tip = readBindable(use, tooltipText);
+    return alt.startsWith(tip);
+  }, (isPrefix) => {
+    if (isPrefix) {
+      tipDom.setAttribute("aria-hidden", "true");
+      removeTooltipAriaAttrs(trigger, tipDom);
+      return;
+    }
+    tipDom.removeAttribute("aria-hidden");
+    applyTooltipAriaAttrs(trigger, tipDom);
+  });
+}
+
+function readBindable(use: UseCBOwner, value: BindableValue<string>) {
+  if (typeof value === "function") {
+    // Knockout observables are functions with peek; computed callbacks take use.
+    const maybeKo = value as { peek?: () => string };
+    if (typeof maybeKo.peek === "function") { return use(value as never); }
+    return (value as ComputedCallback<string>)(use);
+  }
+  if (isObservable(value)) { return use(value) as string; }
+  return value as string;
+}
+
+function isLiveText(value: AltTooltipContent): value is BindableValue<string> {
+  return typeof value === "string" || typeof value === "function" || isObservable(value);
+}
+
+function isObservable(value: unknown): value is Observable<unknown> {
+  if (!value || typeof value !== "object") { return false; }
+  const obs = value as Partial<Observable<unknown>>;
+  return typeof obs.get === "function" && typeof obs.addListener === "function";
 }

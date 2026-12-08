@@ -50,7 +50,6 @@ describe("tooltips", function() {
     await waitEqual(() => driver.find(".test-tooltip").isPresent(), false, 3000);
   });
 
-
   it("should open on hover, close on mouseout", async function() {
     await driver.find(".test-plain").mouseMove();
     await waitEqual(() => driver.find(".test-tooltip").isDisplayed(), true, 500);
