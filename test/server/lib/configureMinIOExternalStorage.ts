@@ -65,6 +65,7 @@ describe("configureMinIOExternalStorage", function() {
     beforeEach(function() {
       process.env.GRIST_DOCS_S3_BUCKET = "b";
       process.env.GRIST_DOCS_S3_ENDPOINT = "s3.amazonaws.com";
+      delete process.env.AWS_WEB_IDENTITY_TOKEN_FILE;
     });
 
     it("requires access and secret keys by default", function() {
@@ -77,10 +78,16 @@ describe("configureMinIOExternalStorage", function() {
 
     it("uses IamAwsProvider when GRIST_DOCS_S3_USE_AWS_CREDENTIAL_CHAIN is set", function() {
       process.env.GRIST_DOCS_S3_USE_AWS_CREDENTIAL_CHAIN = "true";
+      process.env.AWS_WEB_IDENTITY_TOKEN_FILE = "/var/run/secrets/token";
       const options = checkMinIOExternalStorage();
       assert.instanceOf(options?.credentialsProvider, minio.IamAwsProvider);
       assert.notProperty(options, "accessKey");
       assert.notProperty(options, "secretKey");
+    });
+
+    it("requires AWS_WEB_IDENTITY_TOKEN_FILE with GRIST_DOCS_S3_USE_AWS_CREDENTIAL_CHAIN", function() {
+      process.env.GRIST_DOCS_S3_USE_AWS_CREDENTIAL_CHAIN = "true";
+      assert.throws(() => checkMinIOExternalStorage(), /needs AWS_WEB_IDENTITY_TOKEN_FILE/);
     });
 
     it("rejects keys combined with GRIST_DOCS_S3_USE_AWS_CREDENTIAL_CHAIN", function() {

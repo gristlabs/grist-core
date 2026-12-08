@@ -78,11 +78,17 @@ export function checkMinIOExternalStorage() {
   };
   let credentials: { accessKey?: string, secretKey?: string, credentialsProvider?: minio.IamAwsProvider };
   if (useAwsCredentialChain) {
-    // Credentials come from the AWS chain (IRSA, ECS task role, EC2 instance metadata).
     if (settings.flag("accessKey").readString(accessKeyQuery) ||
       settings.flag("secretKey").readString(secretKeyQuery)) {
       throw new Error("GRIST_DOCS_S3_USE_AWS_CREDENTIAL_CHAIN cannot be combined with " +
         "GRIST_DOCS_S3_ACCESS_KEY or GRIST_DOCS_S3_SECRET_KEY");
+    }
+    // Only IRSA (web identity token) works for now. In minio 8.0.7, IamAwsProvider misreads
+    // EC2 instance metadata and ECS/EKS Pod Identity credentials (minio/minio-js#1515).
+    // Drop this check once a minio release includes the fix.
+    if (!process.env.AWS_WEB_IDENTITY_TOKEN_FILE) {
+      throw new Error("GRIST_DOCS_S3_USE_AWS_CREDENTIAL_CHAIN needs AWS_WEB_IDENTITY_TOKEN_FILE (IRSA); " +
+        "EC2 instance and ECS task roles are not supported yet");
     }
     credentials = { credentialsProvider: new minio.IamAwsProvider({}) };
   } else {
