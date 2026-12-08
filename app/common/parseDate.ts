@@ -20,9 +20,15 @@ const MAX_TWO_DIGIT_YEAR = new Date().getFullYear() + TWO_DIGIT_YEAR_THRESHOLD -
   return year + (year > MAX_TWO_DIGIT_YEAR ? 1900 : 2000);
 };
 
+// Match month names against a plain list. Moment's default is to build twelve dates on every
+// lookup, which makes each attempt at a format with a month name several times slower.
+// English is the only locale Grist uses with moment, whatever the user's language, so this
+// covers every date. Like parseTwoDigitYear above, it applies to all uses of moment.
+moment.updateLocale("en", { monthsParseExact: true });
+
 // Order of formats to try if the date cannot be parsed as the currently set format.
-// Formats are parsed in momentjs strict mode, but separator matching and the MM/DD
-// two digit requirement are ignored. Also, partial completion is permitted, so formats
+// Formats are parsed in momentjs strict mode, but separator matching and leading zeros
+// on the month and day are ignored. Also, partial completion is permitted, so formats
 // may match even if only beginning elements are provided.
 // TODO: These should be affected by the user's locale/settings.
 // TODO: We may want to consider adding default time formats as well to support more
@@ -68,6 +74,12 @@ const TIME_REGEX = /(?:^|\s|T)(?:(\d\d?)(?::(\d\d?)(?::(\d\d?))?)?|(\d\d?)(\d\d)
 // [^a-zA-Z] because no letters are allowed directly before the abbreviation
 const UTC_REGEX = /[^a-zA-Z](UTC?|GMT|Z)$/i;
 const NUMERIC_TZ_REGEX = /([+-]\d\d?)(?::?(\d\d))?$/i;
+
+// The format tokens for a number of one or two digits. In strict mode, moment wants the token
+// written once for "2", and twice for "02".
+const NUMERIC_TOKENS = "MDHhkmswW";
+
+const ALPHANUMERICS = /[a-z0-9]+/gi;
 
 // Not picky about separators, so replace them in the date and format strings to be spaces.
 const SEPARATORS = /[\W_]+/g;
@@ -117,8 +129,9 @@ export function parseDate(date: string, options: ParseOptions = {}): number | nu
 
   const dateFormat = options.dateFormat || "YYYY-MM-DD";
   const dateFormats = [..._buildVariations(dateFormat, date), ...PARSER_FORMATS];
-  const cleanDate = date.replace(SEPARATORS, " ");
-  let datetime = cleanDate.trim();
+  const cleanDate = date.replace(SEPARATORS, " ").trim();
+  const dateParts = cleanDate.match(ALPHANUMERICS) || [];
+  let datetime = cleanDate;
   let timeformat = "";
   let time = options.time;
   if (time) {
@@ -132,8 +145,10 @@ export function parseDate(date: string, options: ParseOptions = {}): number | nu
     datetime += " " + time + tzOffset;
     timeformat = " HH:mm:ss" + (tzOffset ? "Z" : "");
   }
+  const canMatch = _formatFilter(cleanDate);
   for (const format of dateFormats) {
-    const fullFormat = format + timeformat;
+    if (!canMatch(format)) { continue; }
+    const fullFormat = _matchLeadingZeros(format, dateParts) + timeformat;
     const m = moment.tz(datetime, fullFormat, true, options.timezone || "UTC");
     if (m.isValid()) {
       return m.unix();
@@ -164,8 +179,11 @@ export function parseDateStrict(
   dateFormat = dateFormat || "YYYY-MM-DD";
   const dateFormats = [..._buildVariations(dateFormat, date), ...UNAMBIGUOUS_FORMATS];
   const cleanDate = date.replace(SEPARATORS, " ").trim();
+  const dateParts = cleanDate.match(ALPHANUMERICS) || [];
+  const canMatch = _formatFilter(cleanDate);
   for (const format of dateFormats) {
-    const m = moment.tz(cleanDate, format, true, timezone);
+    if (!canMatch(format)) { continue; }
+    const m = moment.tz(cleanDate, _matchLeadingZeros(format, dateParts), true, timezone);
     if (m.isValid()) {
       const value = m.valueOf() / 1000;
       if (results) {
@@ -245,12 +263,34 @@ function _getPartialFormat(input: string, format: string): string {
   return format;
 }
 
+// Returns a cheap check for formats that cannot match the date, to save moment the work. A month
+// name needs a letter, and a day or year needs a digit.
+function _formatFilter(date: string): (format: string) => boolean {
+  const hasLetter = /\p{L}/u.test(date);
+  const hasDigit = /\d/.test(date);
+  return format => (hasLetter || !format.includes("MMM")) && (hasDigit || !/[DY]/.test(format));
+}
+
+// Writes each numeric token in the format once or twice, to suit the part of the date it lines
+// up with. The parts are the runs of letters and digits in the date.
+function _matchLeadingZeros(format: string, dateParts: string[]): string {
+  let i = 0;
+  return format.replace(/\[[^\]]*\]|[a-z0-9]+/gi, (token) => {
+    if (token.startsWith("[")) {
+      // Escaped text is left alone, but its words still line up with parts of the date.
+      i += token.match(ALPHANUMERICS)?.length || 0;
+      return token;
+    }
+    const part = dateParts[i++] || "";
+    return token.length === 1 && NUMERIC_TOKENS.includes(token) && /^0\d$/.test(part) ? token + token : token;
+  });
+}
+
 // Moment non-strict mode is considered bad, as it's far too lax. But moment's strict mode is too
 // strict. We want to allow YY|YYYY for either year specifier, as well as M for MMM or MMMM month
 // specifiers. It's silly that we need to create multiple format variations to support this.
 function _buildVariations(dateFormat: string, date: string) {
-  // Momentjs has an undesirable feature in strict mode where MM and DD
-  // matches require two digit numbers. Change MM, DD to M, D.
+  // Change MM, DD to M, D. _matchLeadingZeros() changes them back where the date needs it.
   let format = dateFormat.replace(/MM+/g, m => (m === "MM" ? "M" : m))
     .replace(/DD+/g, m => (m === "DD" ? "D" : m))
     .replace(SEPARATORS, " ")
@@ -337,6 +377,14 @@ function standardizeTime(timeString: string): { remaining: string, time: string 
 }
 
 /**
+ * Parses a date[time] in moment's strict mode, except that a format without leading zeros,
+ * like M/D/YYYY, also accepts a date that has them, like 01/02/2020.
+ */
+export function parseExactFormat(value: string, format: string, timezone: string): moment.Moment {
+  return moment.tz(value, _matchLeadingZeros(format, value.match(ALPHANUMERICS) || []), true, timezone);
+}
+
+/**
  * Guesses a full date[time] format that best matches the given strings.
  * If several formats match equally well, picks the last one lexicographically to match the old date guessing.
  * This means formats with an early Y and/or M are favoured.
@@ -380,8 +428,7 @@ export function guessDateFormats(values: (string | null)[], timezone: string = "
 
   for (const format of formatKeys) {
     for (const dateString of dateStrings) {
-      const m = moment.tz(dateString, format, true, timezone);
-      if (m.isValid()) {
+      if (parseExactFormat(dateString, format, timezone).isValid()) {
         formats[format] += 1;
       }
     }
