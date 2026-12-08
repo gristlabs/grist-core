@@ -3767,5 +3767,9 @@
     },
     "errors": {
         "The table '{{tableId}}' is managed by Grist and can't be modified": "The table '{{tableId}}' is managed by Grist and can't be modified"
+    },
+    "tooltips": {
+        "Close": "Close",
+        "Info": "Info"
     }
 }

@@ -3779,5 +3779,9 @@
         "or": "ou",
         "write it yourself": "Rédigez-le vous-même",
         "{{ask}}, or {{write}}": "{{ask}}, ou {{write}}"
+    },
+    "tooltips": {
+        "Close": "Fermer",
+        "Info": "Infos"
     }
 }
