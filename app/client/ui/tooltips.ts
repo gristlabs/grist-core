@@ -542,13 +542,13 @@ const cssTooltip = styled("div", `
   z-index: ${vars.tooltipZIndex};      /* should be higher than a modal */
   background-color: ${theme.tooltipBg};
   border-radius: 3px;
-  box-shadow: 0 0 2px rgba(0,0,0,0.5);
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.5);
   text-align: center;
   color: ${theme.tooltipFg};
   width: auto;
   font-family: sans-serif;
-  font-size: 10pt;
-  padding: 8px 16px;
+  font-size: ${tokens.mediumFontSize};
+  padding: 4px 8px;
   margin: 4px;
   transition: opacity 0.2s;
   user-select: auto;
