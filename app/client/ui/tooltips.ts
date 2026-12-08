@@ -12,6 +12,7 @@ import { colors, testId, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { makeLinks } from "app/client/ui2018/links";
 import { menuCssClass } from "app/client/ui2018/menus";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { tokens } from "app/common/ThemePrefs";
 
 import { BindableValue, dom, DomContents, DomElementArg, DomElementMethod, Observable, styled } from "grainjs";
@@ -43,6 +44,12 @@ export interface ITipOptions {
 
   /** Optional CSS class to add to the tooltip element, to override its default appearance. */
   cssClass?: string;
+
+  /**
+   * Show the tooltip at full opacity instead of fading it in.
+   * Replacing a tooltip that is already open does this too.
+   */
+  skipFade?: boolean;
 }
 
 export interface ITransientTipOptions extends ITipOptions {
@@ -75,6 +82,14 @@ export interface IHoverTipOptions extends ITransientTipOptions {
    * Should only be set to true if `closeOnClick` is false.
    */
   openOnClick?: boolean;
+
+  /**
+   * Also show the tip when the element receives keyboard focus.
+   *
+   * Defaults to false. The trigger must be focusable (e.g. tabindex="0").
+   * Pointer-originated focus is ignored so hover/click behavior is unchanged.
+   */
+  openOnFocus?: boolean;
 
   /**
    * Hide the tip on clicking the element it's attached to.
@@ -143,9 +158,9 @@ export function showTooltip(
   refElem: Element, tipContent: ITooltipContentFunc, options: ITipOptions = {},
 ): ITooltipControl {
   const placement: Popper.Placement = options.placement ?? "top";
-  // Replacing a tooltip that is still open shows the new one at full opacity.
+  // Replacing a tooltip that is still open, or an explicit skip, shows the new one at full opacity.
   const previous = openTip;
-  const snap = Boolean(previous);
+  const snap = Boolean(previous) || Boolean(options.skipFade);
   let closed = false;
 
   // Cleanup involves destroying the Popper instance, removing the element, etc.
@@ -197,8 +212,8 @@ export function showTooltip(
 }
 
 /**
- * Render a tooltip on hover. Suitable for use during dom construction, e.g.
- *    dom('div', 'Trigger', hoverTooltip('Hello!')
+ * Render a tooltip on hover and optionally on focus.
+ * Suitable for use during dom construction, e.g. dom('div', 'Trigger', hoverTooltip('Hello!')
  */
 export function hoverTooltip(tipContent: ITooltipContent, options?: IHoverTipOptions): DomElementMethod {
   const defaultOptions: IHoverTipOptions = { placement: "bottom" };
@@ -241,8 +256,8 @@ export function setHoverTooltip(
   tipContent: ITooltipContent,
   options: IHoverTipOptions = {},
 ) {
-  const { openDelay = 200, timeoutMs, closeDelay = 100, openOnClick, closeOnClick = true,
-    overflowOnly = false } = options;
+  const { openDelay = 200, timeoutMs, closeDelay = 100, openOnClick, openOnFocus,
+    closeOnClick = true, overflowOnly = false } = options;
 
   const tipContentFunc = typeof tipContent === "function" ? tipContent : () => tipContent;
 
@@ -254,6 +269,14 @@ export function setHoverTooltip(
 
   // Timer to open or close the tooltip, depending on whether tipControl is set.
   let timer: ReturnType<typeof setTimeout> | undefined | typeof POSTPONED;
+
+  // True while the trigger is focused via keyboard (openOnFocus). Keeps pointerleave from
+  // dismissing a tip that the user is still looking at through focus.
+  let keyboardFocused = false;
+  // After a dismiss, ignore hover until the pointer leaves, and ignore focus until blur.
+  let pointerInside = false;
+  let blockHover = false;
+  let blockFocus = false;
 
   // To allow user select text, we will monitor if the selection has started in the tooltip (by listening
   // to the mousedown event). If it has and mouse goes outside, we will mark that the tooltip should be closed.
@@ -277,6 +300,10 @@ export function setHoverTooltip(
     dom.onDisposeElem(tip, () => document.body.classList.remove(cssDisableSelectOnAll.className));
   }
 
+  function isPopupOpen() {
+    return refElem.getAttribute("aria-expanded") === "true" ||
+      Boolean(refElem.closest(".weasel-popup-open"));
+  }
   function clearTimer() {
     if (timer !== POSTPONED) { clearTimeout(timer); }
     timer = undefined;
@@ -287,14 +314,20 @@ export function setHoverTooltip(
   }
   function scheduleCloseIfOpen(timeout = closeDelay) {
     clearTimer();
+    if (keyboardFocused) { return; }
     if (tipControl) {
       resetTimer(close, mouseGrabbed ? POSTPONED : timeout);
     }
   }
-  function open() {
+  function open(fromKeyboard = false) {
     if (options.hidden?.get() || tipControl) { return; }
     clearTimer();
-    tipControl = showTooltip(refElem, ctl => tipContentFunc({ ...ctl, close }), options);
+    if (isPopupOpen()) { return; }
+    tipControl = showTooltip(refElem, ctl => tipContentFunc({ ...ctl, close }), {
+      ...options,
+      // Keyboard opens at full opacity even when no other tip is warming the session.
+      skipFade: fromKeyboard || options.skipFade,
+    });
     const tipDom = tipControl.getDom();
     if (options.useAriaDescribedBy !== false) {
       applyTooltipAriaAttrs(refElem, tipDom);
@@ -304,6 +337,14 @@ export function setHoverTooltip(
     dom.onElem(tipDom, "pointerleave", () => scheduleCloseIfOpen());
     dom.onElem(tipDom, "mousedown", grabMouse.bind(null, tipDom));
     dom.onDisposeElem(tipDom, () => close());
+    // Escape must work while hovering even if the trigger is not focused.
+    const onEscape = dom.onElem(document, "keydown", (ev) => {
+      if (ev.key !== "Escape" || !tipControl) { return; }
+      ev.preventDefault();
+      ev.stopPropagation();
+      dismiss();
+    }, { useCapture: true });
+    dom.autoDisposeElem(tipDom, onEscape);
     if (timeoutMs) { resetTimer(close, timeoutMs); }
   }
   function close() {
@@ -312,14 +353,21 @@ export function setHoverTooltip(
     tipControl?.close();
     tipControl = undefined;
   }
+  function dismiss() {
+    blockFocus = true;
+    if (pointerInside) { blockHover = true; }
+    close();
+  }
 
   // We simulate hover effect by handling pointerenter/pointerleave.
   dom.onElem(refElem, "pointerenter", () => {
+    pointerInside = true;
     if (options.hidden?.get()) { return; }
 
     if (overflowOnly && (refElem as HTMLElement).offsetWidth >= refElem.scrollWidth) {
       return;
     }
+    if (blockHover || isPopupOpen()) { return; }
     if (tipControl) {
       // Already shown, reset to newly-shown state.
       clearTimer();
@@ -332,14 +380,72 @@ export function setHoverTooltip(
     }
   });
 
-  dom.onElem(refElem, "pointerleave", () => scheduleCloseIfOpen());
+  dom.onElem(refElem, "pointerleave", () => {
+    pointerInside = false;
+    blockHover = false;
+    scheduleCloseIfOpen();
+  });
 
   if (openOnClick) {
     // If requested, re-open on click.
     dom.onElem(refElem, "click", () => { close(); open(); });
   } else if (closeOnClick) {
-    // If requested, close on click.
-    dom.onElem(refElem, "click", () => { close(); });
+    // If requested, close on click and stay closed until the pointer leaves.
+    dom.onElem(refElem, "click", () => { dismiss(); });
+  }
+
+  // Enter/Space dismiss a tip that is already open. They still activate the trigger.
+  dom.onElem(refElem, "keydown", (ev) => {
+    if ((ev.key === "Enter" || ev.key === " ") && tipControl) { dismiss(); }
+  });
+
+  if (openOnFocus) {
+    let focusFromPointer = false;
+    dom.onElem(refElem, "pointerdown", () => { focusFromPointer = true; });
+    dom.onElem(refElem, "pointerup", () => {
+      if (document.activeElement !== refElem) { focusFromPointer = false; }
+    });
+    dom.onElem(refElem, "focus", () => {
+      const fromPointer = focusFromPointer;
+      focusFromPointer = false;
+      if (fromPointer) {
+        keyboardFocused = false;
+        return;
+      }
+      keyboardFocused = true;
+      if (blockFocus || isPopupOpen()) { return; }
+      clearTimer();
+      if (!tipControl) { open(true); }
+    });
+    dom.onElem(refElem, "focusout", (ev: FocusEvent) => {
+      keyboardFocused = false;
+      blockFocus = false;
+      clearTimer();
+      if (!tipControl) { return; }
+      // Keep the tip if the pointer is still on the trigger: click/hover opened it, and
+      // something else (e.g. Clipboard FocusLayer reclaiming focus from a <button>) stole
+      // focus. Closing here made click-to-open tips vanish immediately in the grid.
+      // Also keep it while the user is selecting text in the tip (mousedown may not focus
+      // the tip in all drivers, but grabMouse already ran).
+      if (pointerInside || mouseGrabbed) { return; }
+      const next = ev.relatedTarget as Node | null;
+      // Focus still inside the trigger, or moved into the tip itself.
+      if (next && (refElem.contains(next) || tipControl.getDom().contains(next))) { return; }
+      if (next) {
+        // Keyboard opens use skipFade, so Tab can replace this tip without a fade flash.
+        close();
+        return;
+      }
+      // relatedTarget can be null in some drivers / cross-document cases — re-check once
+      // focus has settled (same deferral style as FocusLayer).
+      setTimeout(() => {
+        if (!tipControl) { return; }
+        if (pointerInside || mouseGrabbed || tipControl.getDom().contains(document.activeElement)) {
+          return;
+        }
+        close();
+      }, 0);
+    });
   }
 
   // Close tooltip if refElem is disposed.
@@ -594,7 +700,7 @@ const cssDisableSelectOnAll = styled("div", `
   }
 `);
 
-const cssTooltipCloseButton = styled("div", `
+const cssTooltipCloseButton = styled(unstyledButton, `
   cursor: pointer;
   user-select: none;
   width: 16px;
