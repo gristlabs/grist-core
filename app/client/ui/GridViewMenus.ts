@@ -7,7 +7,7 @@ import { makeT } from "app/client/lib/localization";
 import { ColumnRec } from "app/client/models/entities/ColumnRec";
 import { ViewFieldRec } from "app/client/models/entities/ViewFieldRec";
 import { buildDateHelpersMenuItems } from "app/client/ui/GridViewMenusDateHelpers";
-import { withInfoTooltip } from "app/client/ui/tooltips";
+import { withInfoTooltip } from "app/client/ui/infoTooltips";
 import { isNarrowScreen, testId, theme, vars } from "app/client/ui2018/cssVars";
 import { IconName } from "app/client/ui2018/IconList";
 import { icon } from "app/client/ui2018/icons";

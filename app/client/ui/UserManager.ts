@@ -24,10 +24,10 @@ import { UserManagerModel, UserManagerModelImpl } from "app/client/models/UserMa
 import { getResourceParent, ResourceType } from "app/client/models/UserManagerModel";
 import { buildAskTheAdmin } from "app/client/ui/AskTheAdmin";
 import { getAutomationsStatus } from "app/client/ui/FeatureStatus";
+import { infoTooltip, withInfoTooltip } from "app/client/ui/infoTooltips";
 import { computeSetupSteps, setupFeatureNeeds, SetupStep } from "app/client/ui/SetupSteps";
 import { shadowScroll } from "app/client/ui/shadowScroll";
-import { hoverTooltip, infoTooltip, ITooltipControl, showTransientTooltip,
-  withInfoTooltip } from "app/client/ui/tooltips";
+import { hoverTooltip, ITooltipControl, showTransientTooltip } from "app/client/ui/tooltips";
 import { createUserImage } from "app/client/ui/UserImage";
 import { cssMemberBtn, cssMemberImage, cssMemberListItem,
   cssMemberPrimary, cssMemberSecondary, cssMemberText, cssMemberType, cssMemberTypeProblem,

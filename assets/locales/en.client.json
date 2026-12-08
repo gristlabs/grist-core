@@ -3794,7 +3794,7 @@
         "Sales": "Sales",
         "Team": "Team"
     },
-    "tooltips": {
+    "infoTooltips": {
         "Close": "Close",
         "Info": "Info"
     }
