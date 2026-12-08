@@ -6,7 +6,7 @@ import { FormModel, FormModelImpl } from "app/client/models/FormModel";
 import { buildFormFooter } from "app/client/ui/FormContainer";
 import { FormErrorPage } from "app/client/ui/FormErrorPage";
 import { FormSuccessPage } from "app/client/ui/FormSuccessPage";
-import { withInfoTooltip } from "app/client/ui/tooltips";
+import { withInfoTooltip } from "app/client/ui/infoTooltips";
 import { colors } from "app/client/ui2018/cssVars";
 import { ApiError } from "app/common/ApiError";
 import { getPageTitleSuffix } from "app/common/gristUrls";

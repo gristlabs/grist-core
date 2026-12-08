@@ -1,23 +1,22 @@
 /**
- * This module implements tooltips of two kinds:
- * - to be shown on hover, similar to the native "title" attribute (popweasel meant to provide
- *   that, but its machinery isn't really needed). TODO these aren't yet implemented.
- * - to be shown briefly, as a transient notification next to some action element.
+ * This module implements low-level tooltips:
+ * - to be shown on hover (or focus), similar to the native "title" attribute
+ * - to be shown briefly, as a transient notification next to some action element
+ *
+ * You should probably use infoTooltips.ts and a11yLabels.ts instead of this module.
+ * They implement higher-level abstractions for tooltips that work for most use cases.
  */
 
-import { logTelemetryEvent } from "app/client/lib/telemetry";
-import { GristTooltips, Tooltip } from "app/client/ui/GristTooltips";
 import { prepareForTransition } from "app/client/ui/transitions";
-import { colors, testId, theme, vars } from "app/client/ui2018/cssVars";
+import { testId, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
-import { makeLinks } from "app/client/ui2018/links";
-import { menuCssClass } from "app/client/ui2018/menus";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { tokens } from "app/common/ThemePrefs";
 
-import { BindableValue, dom, DomContents, DomElementArg, DomElementMethod, Observable, styled } from "grainjs";
+import { dom, DomContents, DomElementMethod, Observable, styled } from "grainjs";
 import merge from "lodash/merge";
 import Popper from "popper.js";
-import { cssMenu, cssMenuItem, defaultMenuOptions, IPopupOptions, setPopupToCreateDom } from "popweasel";
+import { uniqueId } from "underscore";
 
 export interface ITipOptions {
   /**
@@ -29,7 +28,9 @@ export interface ITipOptions {
    */
   placement?: Popper.Placement;
 
-  /** When set, a tooltip will replace any previous tooltip with the same key. */
+  /**
+   * @deprecated Not used anymore, all tooltips share one global "warmup". Kept for easier migration.
+   */
   key?: string;
 
   /**
@@ -40,6 +41,12 @@ export interface ITipOptions {
 
   /** Optional CSS class to add to the tooltip element, to override its default appearance. */
   cssClass?: string;
+
+  /**
+   * Show the tooltip at full opacity instead of fading it in.
+   * Replacing a tooltip that is already open does this too.
+   */
+  skipFade?: boolean;
 }
 
 export interface ITransientTipOptions extends ITipOptions {
@@ -74,6 +81,14 @@ export interface IHoverTipOptions extends ITransientTipOptions {
   openOnClick?: boolean;
 
   /**
+   * Also show the tip when the element receives keyboard focus.
+   *
+   * Defaults to false. The trigger must be focusable (e.g. tabindex="0").
+   * Pointer-originated focus is ignored so hover/click behavior is unchanged.
+   */
+  openOnFocus?: boolean;
+
+  /**
    * Hide the tip on clicking the element it's attached to.
    *
    * Defaults to true.
@@ -89,6 +104,14 @@ export interface IHoverTipOptions extends ITransientTipOptions {
    * If set tooltip won't be shown on hover. Default to false.
    */
   hidden?: Observable<boolean>;
+
+  /** Called with the tooltip element each time it is shown. */
+  onOpen?: (tipDom: HTMLElement) => void;
+
+  /**
+   * Tie the tooltip to its trigger element through `aria-describedby`. True by default.
+   */
+  useAriaDescribedBy?: boolean;
 }
 
 export type ITooltipContent = ITooltipContentFunc | DomContents;
@@ -101,20 +124,24 @@ export interface ITooltipControl {
 }
 
 /**
- * Map of open tooltips, mapping the key (from ITipOptions) to ITooltipControl that allows removing
- * the tooltip.
+ * The tooltip currently on screen. While one is open, the next show replaces it and skips the
+ * fade. Hover tooltips treat that as the warm session and open immediately.
  */
-const openTooltips = new Map<string, ITooltipControl>();
+let openTip: ITooltipControl | null = null;
 
 /**
  * Show tipContent briefly (2s by default), in a tooltip next to refElem (on top of it, by default).
+ * Tooltip content is directly announced to screen reader users.
  * See also ITipOptions.
  */
 export function showTransientTooltip(
   refElem: Element,
   tipContent: ITooltipContent,
   options: ITransientTipOptions = {}) {
-  const ctl = showTooltip(refElem, typeof tipContent == "function" ? tipContent : () => tipContent, options);
+  const ctl = showTooltip(refElem, tipCtl =>
+    dom("div", { role: "status" },
+      typeof tipContent == "function" ? tipContent(tipCtl) : tipContent,
+    ), options);
   const origClose = ctl.close;
   ctl.close = () => { clearTimeout(timer); origClose(); };
 
@@ -131,21 +158,19 @@ export function showTooltip(
   refElem: Element, tipContent: ITooltipContentFunc, options: ITipOptions = {},
 ): ITooltipControl {
   const placement: Popper.Placement = options.placement ?? "top";
-  const key = options.key;
-  const hasKey = key && openTooltips.has(key);
+  // Replacing a tooltip that is still open, or an explicit skip, shows the new one at full opacity.
+  const previous = openTip;
+  const snap = Boolean(previous) || Boolean(options.skipFade);
   let closed = false;
-
-  // If we had a previous tooltip with the same key, clean it up.
-  if (key) { openTooltips.get(key)?.close(); }
 
   // Cleanup involves destroying the Popper instance, removing the element, etc.
   function close() {
     if (closed) { return; }
     closed = true;
+    if (openTip === ctl) { openTip = null; }
     popper.destroy();
     dom.domDispose(content);
     content.remove();
-    if (key) { openTooltips.delete(key); }
   }
   const ctl: ITooltipControl = { close, getDom: () => content };
 
@@ -171,19 +196,32 @@ export function showTooltip(
   // If refElem is disposed we close the tooltip.
   dom.onDisposeElem(refElem, close);
 
-  // If we're not replacing the tooltip, fade in the content using transitions.
-  if (!hasKey) {
+  if (snap) {
+    // Freeze the outgoing tip too, so it does not finish a fade as it is removed.
+    if (previous) { previous.getDom().style.transition = "none"; }
+    content.style.transition = "none";
+    content.style.opacity = "1";
+  } else {
     prepareForTransition(content, () => { content.style.opacity = "0"; });
     content.style.opacity = "";
   }
 
-  if (key) { openTooltips.set(key, ctl); }
+  openTip = ctl;
+  previous?.close();
   return ctl;
 }
 
 /**
- * Render a tooltip on hover. Suitable for use during dom construction, e.g.
- *    dom('div', 'Trigger', hoverTooltip('Hello!')
+ * Render a tooltip on hover and optionally on focus.
+ * Suitable for use during dom construction, e.g. dom('div', 'Trigger', hoverTooltip('Hello!')
+ *
+ * ⚠ For most use-cases, using a11yLabels.ts helpers is preferable, so that tooltips are set as alternative texts,
+ * and so that they open on keyboard focus by default, to better support screen readers and keyboard navigation.
+ *
+ * hoverTooltip is useful to:
+ *   - create specific tooltip behaviors,
+ *   - create tooltips having content that is truly additional description (not alt text). In that case,
+ *     don't forget to set openOnFocus to true to support keyboard navigation.
  */
 export function hoverTooltip(tipContent: ITooltipContent, options?: IHoverTipOptions): DomElementMethod {
   const defaultOptions: IHoverTipOptions = { placement: "bottom" };
@@ -199,9 +237,23 @@ export function overflowTooltip(options?: IHoverTipOptions): DomElementMethod {
   const defaultOptions: IHoverTipOptions = {
     placement: "bottom-start",
     overflowOnly: true,
+    useAriaDescribedBy: false,
     modifiers: { offset: { offset: "40, 0" } },
   };
   return elem => setHoverTooltip(elem, () => elem.textContent,  { ...defaultOptions, ...options });
+}
+
+export function applyTooltipAriaAttrs(trigger: Element, tipDom: HTMLElement) {
+  if (!tipDom.id) {
+    tipDom.id = uniqueId("hover-tip-");
+  }
+  trigger.setAttribute("aria-describedby", tipDom.id);
+}
+
+export function removeTooltipAriaAttrs(trigger: Element, tipDom: HTMLElement) {
+  if (trigger.getAttribute("aria-describedby") === tipDom.id) {
+    trigger.removeAttribute("aria-describedby");
+  }
 }
 
 /**
@@ -212,8 +264,8 @@ export function setHoverTooltip(
   tipContent: ITooltipContent,
   options: IHoverTipOptions = {},
 ) {
-  const { key, openDelay = 200, timeoutMs, closeDelay = 100, openOnClick, closeOnClick = true,
-    overflowOnly = false } = options;
+  const { openDelay = 200, timeoutMs, closeDelay = 100, openOnClick, openOnFocus,
+    closeOnClick = true, overflowOnly = false } = options;
 
   const tipContentFunc = typeof tipContent === "function" ? tipContent : () => tipContent;
 
@@ -225,6 +277,14 @@ export function setHoverTooltip(
 
   // Timer to open or close the tooltip, depending on whether tipControl is set.
   let timer: ReturnType<typeof setTimeout> | undefined | typeof POSTPONED;
+
+  // True while the trigger is focused via keyboard (openOnFocus). Keeps pointerleave from
+  // dismissing a tip that the user is still looking at through focus.
+  let keyboardFocused = false;
+  // After a dismiss, ignore hover until the pointer leaves, and ignore focus until blur.
+  let pointerInside = false;
+  let blockHover = false;
+  let blockFocus = false;
 
   // To allow user select text, we will monitor if the selection has started in the tooltip (by listening
   // to the mousedown event). If it has and mouse goes outside, we will mark that the tooltip should be closed.
@@ -248,6 +308,10 @@ export function setHoverTooltip(
     dom.onDisposeElem(tip, () => document.body.classList.remove(cssDisableSelectOnAll.className));
   }
 
+  function isPopupOpen() {
+    return refElem.getAttribute("aria-expanded") === "true" ||
+      Boolean(refElem.closest(".weasel-popup-open"));
+  }
   function clearTimer() {
     if (timer !== POSTPONED) { clearTimeout(timer); }
     timer = undefined;
@@ -258,19 +322,38 @@ export function setHoverTooltip(
   }
   function scheduleCloseIfOpen(timeout = closeDelay) {
     clearTimer();
+    if (keyboardFocused) { return; }
     if (tipControl) {
       resetTimer(close, mouseGrabbed ? POSTPONED : timeout);
     }
   }
-  function open() {
-    if (options.hidden?.get()) { return; }
+  function open(fromKeyboard = false) {
+    if (options.hidden?.get() || tipControl) { return; }
     clearTimer();
-    tipControl = showTooltip(refElem, ctl => tipContentFunc({ ...ctl, close }), options);
+    if (isPopupOpen()) { return; }
+    tipControl = showTooltip(refElem, ctl => tipContentFunc({ ...ctl, close }), {
+      ...options,
+      // Keyboard opens at full opacity even when no other tip is warming the session.
+      skipFade: fromKeyboard || options.skipFade,
+    });
     const tipDom = tipControl.getDom();
+    if (options.useAriaDescribedBy !== false) {
+      applyTooltipAriaAttrs(refElem, tipDom);
+      dom.onDisposeElem(tipDom, () => removeTooltipAriaAttrs(refElem, tipDom));
+    }
+    options.onOpen?.(tipDom);
     dom.onElem(tipDom, "pointerenter", clearTimer);
     dom.onElem(tipDom, "pointerleave", () => scheduleCloseIfOpen());
     dom.onElem(tipDom, "mousedown", grabMouse.bind(null, tipDom));
     dom.onDisposeElem(tipDom, () => close());
+    // Escape must work while hovering even if the trigger is not focused.
+    const onEscape = dom.onElem(document, "keydown", (ev) => {
+      if (ev.key !== "Escape" || !tipControl) { return; }
+      ev.preventDefault();
+      ev.stopPropagation();
+      dismiss();
+    }, { useCapture: true });
+    dom.autoDisposeElem(tipDom, onEscape);
     if (timeoutMs) { resetTimer(close, timeoutMs); }
   }
   function close() {
@@ -279,33 +362,103 @@ export function setHoverTooltip(
     tipControl?.close();
     tipControl = undefined;
   }
+  function dismiss() {
+    blockFocus = true;
+    if (pointerInside) { blockHover = true; }
+    close();
+  }
 
   // We simulate hover effect by handling pointerenter/pointerleave.
   dom.onElem(refElem, "pointerenter", () => {
+    pointerInside = true;
     if (options.hidden?.get()) { return; }
 
     if (overflowOnly && (refElem as HTMLElement).offsetWidth >= refElem.scrollWidth) {
       return;
     }
-    if (!tipControl && !timer) {
-      // If we're replacing a tooltip, open without delay.
-      const delay = key && openTooltips.has(key) ? 0 : openDelay;
-      resetTimer(open, delay);
-    } else if (tipControl) {
+    if (blockHover || isPopupOpen()) { return; }
+    if (tipControl) {
       // Already shown, reset to newly-shown state.
       clearTimer();
       if (timeoutMs) { resetTimer(close, timeoutMs); }
+    } else if (openTip) {
+      // Another tooltip is up: the session is warm, so swap immediately.
+      open();
+    } else if (!timer) {
+      resetTimer(open, openDelay);
     }
   });
 
-  dom.onElem(refElem, "pointerleave", () => scheduleCloseIfOpen());
+  dom.onElem(refElem, "pointerleave", () => {
+    pointerInside = false;
+    blockHover = false;
+    scheduleCloseIfOpen();
+  });
 
   if (openOnClick) {
-    // If requested, re-open on click.
-    dom.onElem(refElem, "click", () => { close(); open(); });
+    // Open on click. If already open (e.g. from hover), keep it; do not close+reopen,
+    // which races with focus/blur and dispose handlers and can leave no tip visible.
+    dom.onElem(refElem, "click", () => {
+      clearTimer();
+      if (!tipControl) { open(); }
+    });
   } else if (closeOnClick) {
-    // If requested, close on click.
-    dom.onElem(refElem, "click", () => { close(); });
+    // If requested, close on click and stay closed until the pointer leaves.
+    dom.onElem(refElem, "click", () => { dismiss(); });
+  }
+
+  // Enter/Space dismiss a tip that is already open. They still activate the trigger.
+  dom.onElem(refElem, "keydown", (ev) => {
+    if ((ev.key === "Enter" || ev.key === " ") && tipControl) { dismiss(); }
+  });
+
+  if (openOnFocus) {
+    let focusFromPointer = false;
+    dom.onElem(refElem, "pointerdown", () => { focusFromPointer = true; });
+    dom.onElem(refElem, "pointerup", () => {
+      if (document.activeElement !== refElem) { focusFromPointer = false; }
+    });
+    dom.onElem(refElem, "focus", () => {
+      const fromPointer = focusFromPointer;
+      focusFromPointer = false;
+      if (fromPointer) {
+        keyboardFocused = false;
+        return;
+      }
+      keyboardFocused = true;
+      if (blockFocus || isPopupOpen()) { return; }
+      clearTimer();
+      if (!tipControl) { open(true); }
+    });
+    dom.onElem(refElem, "focusout", (ev: FocusEvent) => {
+      keyboardFocused = false;
+      blockFocus = false;
+      clearTimer();
+      if (!tipControl) { return; }
+      // Keep the tip if the pointer is still on the trigger: click/hover opened it, and
+      // something else (e.g. Clipboard FocusLayer reclaiming focus from a <button>) stole
+      // focus. Closing here made click-to-open tips vanish immediately in the grid.
+      // Also keep it while the user is selecting text in the tip (mousedown may not focus
+      // the tip in all drivers, but grabMouse already ran).
+      if (pointerInside || mouseGrabbed) { return; }
+      const next = ev.relatedTarget as Node | null;
+      // Focus still inside the trigger, or moved into the tip itself.
+      if (next && (refElem.contains(next) || tipControl.getDom().contains(next))) { return; }
+      if (next) {
+        // Keyboard opens use skipFade, so Tab can replace this tip without a fade flash.
+        close();
+        return;
+      }
+      // relatedTarget can be null in some drivers / cross-document cases — re-check once
+      // focus has settled (same deferral style as FocusLayer).
+      setTimeout(() => {
+        if (!tipControl) { return; }
+        if (pointerInside || mouseGrabbed || tipControl.getDom().contains(document.activeElement)) {
+          return;
+        }
+        close();
+      }, 0);
+    });
   }
 
   // Close tooltip if refElem is disposed.
@@ -326,229 +479,18 @@ export function tooltipCloseButton(ctl: ITooltipControl): HTMLElement {
   );
 }
 
-export interface InfoTooltipOptions {
-  /** Defaults to `click`. */
-  variant?: InfoTooltipVariant;
-  /** Only applicable to the `click` variant. */
-  popupOptions?: IPopupOptions;
-  /** Only applicable to the `click` variant. */
-  onOpen?: () => void;
-}
-
-export type InfoTooltipVariant = "click" | "hover";
-
-/**
- * Renders an info icon that shows a tooltip with the specified `content`.
- */
-export function infoTooltip(
-  tooltip: BindableValue<Tooltip>,
-  options: InfoTooltipOptions = {},
-  ...domArgs: DomElementArg[]
-) {
-  const { variant = "click" } = options;
-  switch (variant) {
-    case "click": {
-      const { popupOptions } = options;
-      return buildClickableInfoTooltip(tooltip, { popupOptions }, domArgs);
-    }
-    case "hover": {
-      return buildHoverableInfoTooltip(tooltip, domArgs);
-    }
-  }
-}
-
-export interface ClickableInfoTooltipOptions {
-  popupOptions?: IPopupOptions;
-  onOpen?: () => void;
-}
-
-function buildClickableInfoTooltip(
-  tooltip: BindableValue<Tooltip>,
-  options: ClickableInfoTooltipOptions = {},
-  ...domArgs: DomElementArg[]
-) {
-  const { popupOptions } = options;
-  return dom.domComputed(tooltip, tip =>
-    cssInfoTooltipButton("?",
-      (elem) => {
-        setPopupToCreateDom(
-          elem,
-          (ctl) => {
-            logTelemetryEvent("viewedTip", { full: { tipName: tip } });
-
-            return cssInfoTooltipPopup(
-              cssInfoTooltipPopupCloseButton(
-                icon("CrossSmall"),
-                dom.on("click", () => ctl.close()),
-                testId("info-tooltip-close"),
-              ),
-              cssInfoTooltipPopupBody(
-                GristTooltips[tip](),
-                testId("info-tooltip-popup-body"),
-              ),
-              dom.cls(menuCssClass),
-              dom.cls(cssMenu.className),
-              dom.onKeyDown({
-                Enter: () => ctl.close(),
-                Escape: () => ctl.close(),
-              }),
-              (popup) => { setTimeout(() => popup.focus(), 0); },
-              testId("info-tooltip-popup"),
-            );
-          },
-          { ...defaultMenuOptions, ...{ placement: "bottom-end" }, ...popupOptions },
-        );
-      },
-      testId("info-tooltip"),
-      ...domArgs,
-    ),
-  );
-}
-
-function buildHoverableInfoTooltip(
-  tooltip: BindableValue<Tooltip>,
-  ...domArgs: DomElementArg[]
-) {
-  return cssInfoTooltipButton("?",
-    hoverTooltip(() => cssInfoTooltipTransientPopup(
-      dom.domComputed(tooltip, tip => GristTooltips[tip]()),
-      cssTooltipCorner(testId("tooltip-origin")),
-      { tabIndex: "-1" },
-      testId("info-tooltip-popup"),
-    ), { closeOnClick: false }),
-    testId("info-tooltip"),
-    ...domArgs,
-  );
-}
-
-export interface WithInfoTooltipOptions {
-  /** Defaults to `click`. */
-  variant?: InfoTooltipVariant;
-  domArgs?: DomElementArg[];
-  iconDomArgs?: DomElementArg[];
-  /** Only applicable to the `click` variant. */
-  popupOptions?: IPopupOptions;
-  onOpen?: () => void;
-}
-
-/**
- * Wraps `domContent` with a info tooltip icon that displays the specified
- * `tooltip` and returns the wrapped element. Tooltips are defined in
- * `app/client/ui/GristTooltips.ts`.
- *
- * The tooltip button is displayed to the right of `domContents`, and displays
- * a popup on click by default. The popup can be dismissed by clicking away from
- * it; clicking the close button in the top-right corner; or pressing Enter or Escape.
- *
- * You may optionally specify `options.variant`, which controls whether the tooltip
- * is shown on hover or on click.
- *
- * Arguments can be passed to both the top-level wrapped DOM element and the
- * tooltip icon element with `options.domArgs` and `options.tooltipIconDomArgs`
- * respectively.
- *
- * Usage:
- *
- *   withInfoTooltip(dom('div', 'Hello World!'), 'selectBy')
- */
-export function withInfoTooltip(
-  domContents: DomContents,
-  tooltip: BindableValue<Tooltip>,
-  options: WithInfoTooltipOptions = {},
-) {
-  const { variant = "click", domArgs, iconDomArgs, popupOptions } = options;
-  return cssInfoTooltip(
-    domContents,
-    infoTooltip(tooltip, { variant, popupOptions }, iconDomArgs),
-    ...(domArgs ?? []),
-  );
-}
-
-/**
- * Renders an description info icon that shows a tooltip with the specified `content` on click.
- */
-export function descriptionInfoTooltip(
-  content: string,
-  testPrefix: string,
-  ...domArgs: DomElementArg[]) {
-  const body = makeLinks(content);
-  const options = {
-    closeDelay: 200,
-    key: "columnDescription",
-    openOnClick: true,
-  };
-  const builder = () => cssInfoTooltipTransientPopup(
-    body,
-    // Used id test to find the origin of the tooltip regardless webdriver implementation (some of them start)
-    cssTooltipCorner(testId("tooltip-origin")),
-    testId(`${testPrefix}-info-tooltip-popup`),
-    { tabIndex: "-1" },
-  );
-  return cssDescriptionInfoTooltipButton(
-    icon("Info", dom.cls("info_toggle_icon")),
-    testId(`${testPrefix}-info-tooltip`),
-    dom.on("mousedown", e => e.stopPropagation()),
-    dom.on("click", e => e.stopPropagation()),
-    hoverTooltip(builder, options),
-    dom.cls("info_toggle_icon_wrapper"),
-    ...domArgs,
-  );
-}
-
-const cssInfoTooltip = styled("div", `
-  display: flex;
-  align-items: center;
-  column-gap: 8px;
-  font-weight: unset; /* Don't want to inherit font settings in a tooltip */
-`);
-
-const cssTooltipCorner = styled("div", `
-  position: absolute;
-  width: 0;
-  height: 0;
-  top: 0;
-  left: 0;
-  visibility: hidden;
-`);
-
-const cssInfoTooltipTransientPopup = styled("div", `
-  position: relative;
-  white-space: pre-wrap;
-  text-align: left;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  line-height: 1.4;
-  max-width: min(500px, calc(100vw - 80px)); /* can't use 100%, 500px and 80px are picked by hand */
-`);
-
-const cssDescriptionInfoTooltipButton = styled("div", `
-  cursor: pointer;
-  --icon-color: ${theme.infoButtonFg};
-  border-radius: 50%;
-  display: inline-block;
-  padding-left: 5px;
-  line-height: 0px;
-
-  &:hover  {
-    --icon-color: ${theme.infoButtonHoverFg};
-  }
-  &:active  {
-    --icon-color: ${theme.infoButtonActiveFg};
-  }
-`);
-
 const cssTooltip = styled("div", `
   position: absolute;
   z-index: ${vars.tooltipZIndex};      /* should be higher than a modal */
   background-color: ${theme.tooltipBg};
   border-radius: 3px;
-  box-shadow: 0 0 2px rgba(0,0,0,0.5);
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.5);
   text-align: center;
   color: ${theme.tooltipFg};
   width: auto;
   font-family: sans-serif;
-  font-size: 10pt;
-  padding: 8px 16px;
+  font-size: ${tokens.mediumFontSize};
+  padding: 4px 8px;
   margin: 4px;
   transition: opacity 0.2s;
   user-select: auto;
@@ -560,7 +502,7 @@ const cssDisableSelectOnAll = styled("div", `
   }
 `);
 
-const cssTooltipCloseButton = styled("div", `
+const cssTooltipCloseButton = styled(unstyledButton, `
   cursor: pointer;
   user-select: none;
   width: 16px;
@@ -574,72 +516,5 @@ const cssTooltipCloseButton = styled("div", `
   &:hover {
     background-color: ${theme.tooltipCloseButtonHoverBg};
     --icon-color: ${theme.tooltipCloseButtonHoverFg};
-  }
-`);
-
-const cssInfoTooltipIcon = styled("div", `
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: ${vars.largeFontSize};
-  width: ${vars.largeFontSize};
-  border: 1px solid ${theme.controlSecondaryFg};
-  color: ${theme.controlSecondaryFg};
-  border-radius: 50%;
-  user-select: none;
-  font-weight: initial;
-
-  .${cssMenuItem.className}-sel & {
-    color: ${theme.menuItemSelectedFg};
-    border-color: ${theme.menuItemSelectedFg};
-  }
-`);
-
-export const cssInfoTooltipButton = styled(cssInfoTooltipIcon, `
-  cursor: pointer;
-
-  &:hover {
-    border: 1px solid ${theme.controlSecondaryHoverFg};
-    color: ${theme.controlSecondaryHoverFg};
-  }
-
-  &-in-banner {
-    color: ${tokens.black};
-    border-color: ${tokens.black};
-  }
-
-  &-in-banner:hover {
-    border-color: ${colors.lightGreen};
-    color: ${colors.lightGreen};
-  }
-`);
-
-const cssInfoTooltipPopup = styled("div", `
-  display: flex;
-  flex-direction: column;
-  background-color: ${theme.popupBg};
-  max-width: 240px;
-  margin: 4px;
-  padding: 0px;
-`);
-
-const cssInfoTooltipPopupBody = styled("div", `
-  color: ${theme.text};
-  text-align: left;
-  padding: 0px 16px 16px 16px;
-`);
-
-const cssInfoTooltipPopupCloseButton = styled("div", `
-  flex-shrink: 0;
-  align-self: flex-end;
-  cursor: pointer;
-  --icon-color: ${theme.controlSecondaryFg};
-  margin: 8px 8px 4px 0px;
-  padding: 2px;
-  border-radius: 4px;
-
-  &:hover {
-    background-color: ${theme.hover};
   }
 `);

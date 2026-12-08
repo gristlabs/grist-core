@@ -1,7 +1,7 @@
 import * as gu from "test/nbrowser/gristUtils";
 import { openFixture, setupTestSuite } from "test/projects/testUtils";
 
-import { assert, driver, Key, Origin } from "mocha-webdriver";
+import { assert, driver, Key } from "mocha-webdriver";
 
 function waitEqual(func: () => Promise<boolean>, expected: boolean, waitMs: number) {
   return gu.waitToPass(async () => assert.equal(await func(), expected), waitMs);
@@ -21,16 +21,32 @@ describe("tooltips", function() {
 
   it("should select text from the tooltip", async function() {
     await driver.find(".test-visible .test-prefix-info-tooltip").click();
-    await driver.find(".test-tooltip-origin").mouseMove();
-    await driver.withActions((actions) => {
-      // Move way beyond the tooltip.
-      actions.press().move({ origin: Origin.POINTER, x: 200, y: 50 }).release();
-    });
+    await gu.waitToPass(async () => assert.isTrue(await driver.find(".test-tooltip").isDisplayed()), 1000);
+
+    // Tip content must be selectable (description tips are meant to be copyable).
     assert.equal(
-      await driver.executeScript(`return window.getSelection().toString()`),
+      await driver.executeScript(`
+        const popup = document.querySelector('.test-prefix-info-tooltip-popup');
+        const range = document.createRange();
+        range.selectNodeContents(popup);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return sel.toString();
+      `),
       `Multi line text\nAnd a \nhttps://link.to/page.html?with=filter in it`,
     );
-    // It hides itself after ~2 seconds.
+
+    // While a selection is in progress (mousedown on tip), leaving the tip must not
+    // dismiss it immediately — same contract as drag-selecting beyond the tip edge.
+    await driver.find(".test-tooltip").mouseMove();
+    await driver.withActions(actions => actions.press());
+    await driver.find(".test-none").mouseMove();
+    await driver.sleep(500); // > closeDelay (200)
+    assert.isTrue(await driver.find(".test-tooltip").isPresent());
+    await driver.withActions(actions => actions.release());
+
+    // After mouseup, close is postponed (~1.4s) then the tip goes away.
     await waitEqual(() => driver.find(".test-tooltip").isPresent(), false, 3000);
   });
 
@@ -133,10 +149,10 @@ describe("tooltips", function() {
   it("should allow attaching info tooltips to elements", async function() {
     async function assertPopupOpensAndCloses(close: () => Promise<void>) {
       await tooltipIcon.click();
-      await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => e.getText()),
+      await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => gu.getVisibleText(e)),
         ["Link your new widget to an existing widget on this page.\nLearn more."], 500);
       await close();
-      await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => e.getText()),
+      await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => gu.getVisibleText(e)),
         [], 500);
     }
 
@@ -173,14 +189,14 @@ describe("tooltips", function() {
 
     await tooltipIcon.mouseMove();
     await waitDeepEqual(
-      () => driver.findAll(".test-info-tooltip-popup", e => e.getText()),
+      () => driver.findAll(".test-info-tooltip-popup", e => gu.getVisibleText(e)),
       [
         "A UUID is a randomly-generated string that is useful for unique identifiers and link keys.\nLearn more.",
       ],
       500,
     );
     await driver.find(".test-none").mouseMove();
-    await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => e.getText()),
+    await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => gu.getVisibleText(e)),
       [], 500);
   });
 });

@@ -2,7 +2,7 @@ import * as commands from "app/client/components/commands";
 import { makeT } from "app/client/lib/localization";
 import { ColumnRec, DocModel } from "app/client/models/DocModel";
 import { cssCode } from "app/client/ui/DocTutorial";
-import { withInfoTooltip } from "app/client/ui/tooltips";
+import { withInfoTooltip } from "app/client/ui/infoTooltips";
 import { bigBasicButton, bigPrimaryButton, textButton } from "app/client/ui2018/buttons";
 import { labeledSquareCheckbox } from "app/client/ui2018/checkbox";
 import { theme } from "app/client/ui2018/cssVars";

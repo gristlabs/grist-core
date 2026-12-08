@@ -4,7 +4,7 @@ import { makeT } from "app/client/lib/localization";
 import { reportError } from "app/client/models/AppModel";
 import { DocPageModel } from "app/client/models/DocPageModel";
 import { urlState } from "app/client/models/gristUrlState";
-import { cssInfoTooltipButton, withInfoTooltip } from "app/client/ui/tooltips";
+import { cssInfoTooltipButton, withInfoTooltip } from "app/client/ui/infoTooltips";
 import { primaryButtonLink } from "app/client/ui2018/buttons";
 import { testId, theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";

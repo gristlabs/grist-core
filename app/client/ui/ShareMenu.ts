@@ -7,6 +7,7 @@ import { AppModel, reportError } from "app/client/models/AppModel";
 import { DocInfo, DocPageModel } from "app/client/models/DocPageModel";
 import { reportWarning } from "app/client/models/errors";
 import { docUrl, urlState } from "app/client/models/gristUrlState";
+import { withInfoTooltip } from "app/client/ui/infoTooltips";
 import { cssChangeDot } from "app/client/ui/LeftPanelCommon";
 import {
   downloadAttachmentsModal,
@@ -15,7 +16,7 @@ import {
   replaceTrunkWithFork,
 } from "app/client/ui/MakeCopyMenu";
 import { sendToDrive } from "app/client/ui/sendToDrive";
-import { hoverTooltip, withInfoTooltip } from "app/client/ui/tooltips";
+import { hoverTooltip } from "app/client/ui/tooltips";
 import { cssHoverCircle, cssTopBarBtn } from "app/client/ui/TopBarCss";
 import { primaryButton } from "app/client/ui2018/buttons";
 import { mediaXSmall, testId, theme } from "app/client/ui2018/cssVars";
