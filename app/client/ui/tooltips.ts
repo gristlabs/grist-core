@@ -5,11 +5,13 @@
  * - to be shown briefly, as a transient notification next to some action element.
  */
 
+import { FocusLayer } from "app/client/lib/FocusLayer";
+import { enableTabTrap, kbFocusHighlighterClass } from "app/client/lib/focusUtils";
 import { makeT } from "app/client/lib/localization";
 import { logTelemetryEvent } from "app/client/lib/telemetry";
 import { GristTooltips, Tooltip } from "app/client/ui/GristTooltips";
 import { prepareForTransition } from "app/client/ui/transitions";
-import { iconLabel } from "app/client/ui2018/a11yLabels";
+import { clarifyingLabel, iconLabel, regionLabel } from "app/client/ui2018/a11yLabels";
 import { colors, testId, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { makeLinks } from "app/client/ui2018/links";
@@ -518,6 +520,7 @@ function buildClickableInfoTooltip(
   const { popupOptions } = options;
   return dom.domComputed(tooltip, tip =>
     cssInfoTooltipButton("?",
+      clarifyingLabel(t("Info")),
       (elem) => {
         setPopupToCreateDom(
           elem,
@@ -526,6 +529,8 @@ function buildClickableInfoTooltip(
 
             return cssInfoTooltipPopup(
               cssInfoTooltipPopupCloseButton(
+                { type: "button" },
+                iconLabel(t("Close")),
                 icon("CrossSmall"),
                 dom.on("click", () => ctl.close()),
                 testId("info-tooltip-close"),
@@ -536,11 +541,20 @@ function buildClickableInfoTooltip(
               ),
               dom.cls(menuCssClass),
               dom.cls(cssMenu.className),
+              dom.cls(kbFocusHighlighterClass),
               dom.onKeyDown({
                 Enter: () => ctl.close(),
                 Escape: () => ctl.close(),
               }),
-              (popup) => { setTimeout(() => popup.focus(), 0); },
+              { "role": "dialog", "aria-modal": "true" },
+              regionLabel("Info"),
+              (popupEl) => {
+                enableTabTrap(popupEl);
+                FocusLayer.create(ctl, {
+                  defaultFocusElem: popupEl,
+                  pauseMousetrap: true,
+                });
+              },
               testId("info-tooltip-popup"),
             );
           },
@@ -729,7 +743,7 @@ const cssTooltipCloseButton = styled(unstyledButton, `
   }
 `);
 
-const cssInfoTooltipIcon = styled("div", `
+const cssInfoTooltipIcon = styled(unstyledButton, `
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -750,6 +764,7 @@ const cssInfoTooltipIcon = styled("div", `
 
 export const cssInfoTooltipButton = styled(cssInfoTooltipIcon, `
   cursor: pointer;
+  outline-offset: 2px;
 
   &:hover {
     border: 1px solid ${theme.controlSecondaryHoverFg};
@@ -779,17 +794,21 @@ const cssInfoTooltipPopup = styled("div", `
 const cssInfoTooltipPopupBody = styled("div", `
   color: ${theme.text};
   text-align: left;
-  padding: 0px 16px 16px 16px;
+  padding: 20px;
 `);
 
-const cssInfoTooltipPopupCloseButton = styled("div", `
+const cssInfoTooltipPopupCloseButton = styled(unstyledButton, `
   flex-shrink: 0;
   align-self: flex-end;
   cursor: pointer;
   --icon-color: ${theme.controlSecondaryFg};
-  margin: 8px 8px 4px 0px;
+  margin: 2px;
   padding: 2px;
   border-radius: 4px;
+  position: absolute;
+  top: 0;
+  right: 0;
+  outline-offset: -1px;
 
   &:hover {
     background-color: ${theme.hover};

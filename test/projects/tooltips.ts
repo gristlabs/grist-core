@@ -150,10 +150,10 @@ describe("tooltips", function() {
   it("should allow attaching info tooltips to elements", async function() {
     async function assertPopupOpensAndCloses(close: () => Promise<void>) {
       await tooltipIcon.click();
-      await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => e.getText()),
+      await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => gu.getVisibleText(e)),
         ["Link your new widget to an existing widget on this page.\nLearn more."], 500);
       await close();
-      await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => e.getText()),
+      await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => gu.getVisibleText(e)),
         [], 500);
     }
 
@@ -190,14 +190,14 @@ describe("tooltips", function() {
 
     await tooltipIcon.mouseMove();
     await waitDeepEqual(
-      () => driver.findAll(".test-info-tooltip-popup", e => e.getText()),
+      () => driver.findAll(".test-info-tooltip-popup", e => gu.getVisibleText(e)),
       [
         "A UUID is a randomly-generated string that is useful for unique identifiers and link keys.\nLearn more.",
       ],
       500,
     );
     await driver.find(".test-none").mouseMove();
-    await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => e.getText()),
+    await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => gu.getVisibleText(e)),
       [], 500);
   });
 });
