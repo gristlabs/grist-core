@@ -18,6 +18,7 @@ import { BindableValue, dom, DomContents, DomElementArg, DomElementMethod, Obser
 import merge from "lodash/merge";
 import Popper from "popper.js";
 import { cssMenu, cssMenuItem, defaultMenuOptions, IPopupOptions, setPopupToCreateDom } from "popweasel";
+import { uniqueId } from "underscore";
 
 export interface ITipOptions {
   /**
@@ -91,6 +92,11 @@ export interface IHoverTipOptions extends ITransientTipOptions {
    * If set tooltip won't be shown on hover. Default to false.
    */
   hidden?: Observable<boolean>;
+
+  /**
+   * Tie the tooltip to its trigger element through `aria-describedby`. True by default.
+   */
+  useAriaDescribedBy?: boolean;
 }
 
 export type ITooltipContent = ITooltipContentFunc | DomContents;
@@ -208,9 +214,23 @@ export function overflowTooltip(options?: IHoverTipOptions): DomElementMethod {
   const defaultOptions: IHoverTipOptions = {
     placement: "bottom-start",
     overflowOnly: true,
+    useAriaDescribedBy: false,
     modifiers: { offset: { offset: "40, 0" } },
   };
   return elem => setHoverTooltip(elem, () => elem.textContent,  { ...defaultOptions, ...options });
+}
+
+export function applyTooltipAriaAttrs(trigger: Element, tipDom: HTMLElement) {
+  if (!tipDom.id) {
+    tipDom.id = uniqueId("hover-tip-");
+  }
+  trigger.setAttribute("aria-describedby", tipDom.id);
+}
+
+export function removeTooltipAriaAttrs(trigger: Element, tipDom: HTMLElement) {
+  if (trigger.getAttribute("aria-describedby") === tipDom.id) {
+    trigger.removeAttribute("aria-describedby");
+  }
 }
 
 /**
@@ -276,6 +296,10 @@ export function setHoverTooltip(
     clearTimer();
     tipControl = showTooltip(refElem, ctl => tipContentFunc({ ...ctl, close }), options);
     const tipDom = tipControl.getDom();
+    if (options.useAriaDescribedBy !== false) {
+      applyTooltipAriaAttrs(refElem, tipDom);
+      dom.onDisposeElem(tipDom, () => removeTooltipAriaAttrs(refElem, tipDom));
+    }
     dom.onElem(tipDom, "pointerenter", clearTimer);
     dom.onElem(tipDom, "pointerleave", () => scheduleCloseIfOpen());
     dom.onElem(tipDom, "mousedown", grabMouse.bind(null, tipDom));
