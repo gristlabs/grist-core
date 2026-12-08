@@ -108,13 +108,17 @@ const openTooltips = new Map<string, ITooltipControl>();
 
 /**
  * Show tipContent briefly (2s by default), in a tooltip next to refElem (on top of it, by default).
+ * Tooltip content is directly announced to screen reader users.
  * See also ITipOptions.
  */
 export function showTransientTooltip(
   refElem: Element,
   tipContent: ITooltipContent,
   options: ITransientTipOptions = {}) {
-  const ctl = showTooltip(refElem, typeof tipContent == "function" ? tipContent : () => tipContent, options);
+  const ctl = showTooltip(refElem, tipCtl =>
+    dom("div", { role: "status" },
+      typeof tipContent == "function" ? tipContent(tipCtl) : tipContent,
+    ), options);
   const origClose = ctl.close;
   ctl.close = () => { clearTimeout(timer); origClose(); };
 
