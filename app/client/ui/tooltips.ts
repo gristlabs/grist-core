@@ -29,7 +29,9 @@ export interface ITipOptions {
    */
   placement?: Popper.Placement;
 
-  /** When set, a tooltip will replace any previous tooltip with the same key. */
+  /**
+   * @deprecated Not used anymore, all tooltips share one global "warmup". Kept for easier migration.
+   */
   key?: string;
 
   /**
@@ -101,10 +103,10 @@ export interface ITooltipControl {
 }
 
 /**
- * Map of open tooltips, mapping the key (from ITipOptions) to ITooltipControl that allows removing
- * the tooltip.
+ * The tooltip currently on screen. While one is open, the next show replaces it and skips the
+ * fade. Hover tooltips treat that as the warm session and open immediately.
  */
-const openTooltips = new Map<string, ITooltipControl>();
+let openTip: ITooltipControl | null = null;
 
 /**
  * Show tipContent briefly (2s by default), in a tooltip next to refElem (on top of it, by default).
@@ -135,21 +137,19 @@ export function showTooltip(
   refElem: Element, tipContent: ITooltipContentFunc, options: ITipOptions = {},
 ): ITooltipControl {
   const placement: Popper.Placement = options.placement ?? "top";
-  const key = options.key;
-  const hasKey = key && openTooltips.has(key);
+  // Replacing a tooltip that is still open shows the new one at full opacity.
+  const previous = openTip;
+  const snap = Boolean(previous);
   let closed = false;
-
-  // If we had a previous tooltip with the same key, clean it up.
-  if (key) { openTooltips.get(key)?.close(); }
 
   // Cleanup involves destroying the Popper instance, removing the element, etc.
   function close() {
     if (closed) { return; }
     closed = true;
+    if (openTip === ctl) { openTip = null; }
     popper.destroy();
     dom.domDispose(content);
     content.remove();
-    if (key) { openTooltips.delete(key); }
   }
   const ctl: ITooltipControl = { close, getDom: () => content };
 
@@ -175,13 +175,18 @@ export function showTooltip(
   // If refElem is disposed we close the tooltip.
   dom.onDisposeElem(refElem, close);
 
-  // If we're not replacing the tooltip, fade in the content using transitions.
-  if (!hasKey) {
+  if (snap) {
+    // Freeze the outgoing tip too, so it does not finish a fade as it is removed.
+    if (previous) { previous.getDom().style.transition = "none"; }
+    content.style.transition = "none";
+    content.style.opacity = "1";
+  } else {
     prepareForTransition(content, () => { content.style.opacity = "0"; });
     content.style.opacity = "";
   }
 
-  if (key) { openTooltips.set(key, ctl); }
+  openTip = ctl;
+  previous?.close();
   return ctl;
 }
 
@@ -216,7 +221,7 @@ export function setHoverTooltip(
   tipContent: ITooltipContent,
   options: IHoverTipOptions = {},
 ) {
-  const { key, openDelay = 200, timeoutMs, closeDelay = 100, openOnClick, closeOnClick = true,
+  const { openDelay = 200, timeoutMs, closeDelay = 100, openOnClick, closeOnClick = true,
     overflowOnly = false } = options;
 
   const tipContentFunc = typeof tipContent === "function" ? tipContent : () => tipContent;
@@ -267,7 +272,7 @@ export function setHoverTooltip(
     }
   }
   function open() {
-    if (options.hidden?.get()) { return; }
+    if (options.hidden?.get() || tipControl) { return; }
     clearTimer();
     tipControl = showTooltip(refElem, ctl => tipContentFunc({ ...ctl, close }), options);
     const tipDom = tipControl.getDom();
@@ -291,14 +296,15 @@ export function setHoverTooltip(
     if (overflowOnly && (refElem as HTMLElement).offsetWidth >= refElem.scrollWidth) {
       return;
     }
-    if (!tipControl && !timer) {
-      // If we're replacing a tooltip, open without delay.
-      const delay = key && openTooltips.has(key) ? 0 : openDelay;
-      resetTimer(open, delay);
-    } else if (tipControl) {
+    if (tipControl) {
       // Already shown, reset to newly-shown state.
       clearTimer();
       if (timeoutMs) { resetTimer(close, timeoutMs); }
+    } else if (openTip) {
+      // Another tooltip is up: the session is warm, so swap immediately.
+      open();
+    } else if (!timer) {
+      resetTimer(open, openDelay);
     }
   });
 
