@@ -58,7 +58,8 @@ export function setupAceEditorCompletions(editor: Ace.Editor, options: ICompleti
         this.completions = null;
       }
     }
-    return originalUpdate(keepPopupPosition);
+    // Ace shows the popup only when asked not to keep its position, so keep it only if showing.
+    return originalUpdate(keepPopupPosition && this.popup?.isOpen);
   }.bind(completer);
 
   // Similar patch to the above.
@@ -148,6 +149,10 @@ function initCustomCompleter() {
         nextToken?.type === "paren.lparen";
 
       const suggestions = await options.getSuggestions(prefix);
+      // Given suggestions that don't match what is now typed, Ace closes the autocomplete and
+      // ignores answers still on the way. With no list yet, each key asks again, so a newer
+      // answer is coming.
+      if (util.getCompletionPrefix(editor) !== prefix) { return; }
       // ACE autocompletions are very poorly documented. This is somewhat helpful:
       // https://prog.world/implementing-code-completion-in-ace-editor/
       const completions: AceSuggestion[] = suggestions.map((suggestionWithValue) => {

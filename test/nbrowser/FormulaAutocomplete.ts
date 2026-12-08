@@ -224,6 +224,34 @@ describe("FormulaAutocomplete", function() {
     await driver.find(".test-notifier-toast-close").click();
   });
 
+  it("shows suggestions when answers come after more is typed", async function() {
+    // Hold the server's answers until everything is typed.
+    await driver.executeScript(() => {
+      const docComm = (window as any).gristDocPageModel.gristDoc.get().docComm;
+      const autocomplete = docComm.autocomplete;
+      const held: (() => void)[] = [];
+      docComm.autocomplete = async (...args: unknown[]) => {
+        const suggestions = await autocomplete.apply(docComm, args);
+        await new Promise<void>(resolve => held.push(resolve));
+        return suggestions;
+      };
+      (window as any).answerAutocomplete = () => {
+        docComm.autocomplete = autocomplete;
+        held.forEach(resolve => resolve());
+      };
+    });
+    try {
+      await gu.getCell({ rowNum: 1, col: "A" }).click();
+      await startFormulaAutocomplete("$Title.");
+      await gu.waitForServer();
+    } finally {
+      await driver.executeScript(() => (window as any).answerAutocomplete());
+    }
+    await waitForAutocomplete();
+    assert.match((await getCompletionLines())[0], /^\$Title\./);
+    await driver.sendKeys(Key.ESCAPE, Key.ESCAPE);
+  });
+
   it("handles references and visible columns correctly", async function() {
     // Make 'A' a Reference column to use in a new formula in 'B'
     await gu.setType(/Reference/);
