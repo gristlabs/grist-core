@@ -1136,7 +1136,8 @@
         "WIDGET TITLE": "TITRE DE LA VUE",
         "Save": "Enregistrer",
         "Cancel": "Annuler",
-        "WIDGET DESCRIPTION": "DESCRIPTION DE LA VUE"
+        "WIDGET DESCRIPTION": "DESCRIPTION DE LA VUE",
+        "This table is managed by Grist and cannot be modified": "Cette table de données est administrée par Grist et ne peut pas être modifiée"
     },
     "breadcrumbs": {
         "You may make edits, but they will create a new copy and will\nnot affect the original document.": "Vous pouvez faire des modifications, mais une nouvelle copie\n sera créée et ces modifications n’affecteront pas le document original.",
@@ -1806,7 +1807,8 @@
         "Publishing your form will generate a share link. Anyone with the link can see the empty form and submit a response.": "La publication de votre formulaire générera un lien de partage. Toute personne disposant du lien pourra accéder au formulaire et soumettre une réponse.",
         "Unpublishing the form will disable the share link so that users accessing your form via that link will see an error.": "La dépublication du formulaire désactivera le lien de partage. Les utilisateurs accédant au formulaire via ce lien verront une erreur.",
         "Users are limited to submitting entries (records in your table) and reading pre-set values in designated fields, such as reference and choice columns.": "Les utilisateurs sont limités à la soumission d'entrées (enregistrements dans votre table) et à la lecture de valeurs prédéfinies dans des champs tels que les colonnes de référence et de choix.",
-        "Your form is published. Every change is live and visible to users with access to the form. If you want to make changes in draft, unpublish the form.": "Votre formulaire est publié. Chaque modification est visible par les utilisateurs ayant accès au formulaire. Si vous souhaitez apporter des modifications en \"mode brouillon\", dépubliez le formulaire."
+        "Your form is published. Every change is live and visible to users with access to the form. If you want to make changes in draft, unpublish the form.": "Votre formulaire est publié. Chaque modification est visible par les utilisateurs ayant accès au formulaire. Si vous souhaitez apporter des modifications en \"mode brouillon\", dépubliez le formulaire.",
+        "This table does not accept new records.": "Cette table de données n'accepte pas de nouveaux enregistrements."
     },
     "HiddenQuestionConfig": {
         "Hidden fields": "Champs cachés"
@@ -3662,7 +3664,17 @@
         "{{count}} servers_one": "{{count}} serveur",
         "{{count}} servers_other": "{{count}} serveurs",
         "{{percent}}% load": "Charge : {{percent}} %",
-        "not reporting": "ne répond pas"
+        "not reporting": "ne répond pas",
+        "Deregistered {{workerId}}, releasing {{count}} documents_one": "Désenregistrement de {{workerId}}, libération de {{count}} document",
+        "Deregistered {{workerId}}, releasing {{count}} documents_other": "Désenregistrement de {{workerId}}, libération de {{count}} documents",
+        "Deregister": "Désenregistrer",
+        "Deregister and release documents": "Désenregistrer et désattribuer les documents",
+        "Deregister anyway": "Désenregistrer quand même",
+        "Deregister anyway?": "Désenregistrer quand même ?",
+        "Deregister this server?": "Désenregistrer ce serveur ?",
+        "Options for {{workerId}}": "Options pour {{workerId}}",
+        "This frees the documents held by {{workerId}} so other servers can serve them. Do this only if you've confirmed that server is gone for good.": "Cette action désattribue les documents détenus par {{workerId}} afin que d'autres serveurs puissent les prendre en charge. Ne l'effectuez que si vous avez confirmé que ce serveur est définitivement hors service.",
+        "{{workerId}} is still reporting that it is running. Deregister it only if you know it is gone.": "{{workerId}} signale qu'il est encore en cours d'exécution. Ne le retirez que si vous savez qu'il est hors service."
     },
     "GristImportEntryPoints": {
         "Copy data from another document": "Copier les données d'un autre document"
@@ -3779,5 +3791,8 @@
         "or": "ou",
         "write it yourself": "Rédigez-le vous-même",
         "{{ask}}, or {{write}}": "{{ask}}, ou {{write}}"
+    },
+    "errors": {
+        "The table '{{tableId}}' is managed by Grist and can't be modified": "La table « {{tableId}} » est administrée par Grist et ne peut pas être modifiée"
     }
 }
