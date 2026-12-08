@@ -983,7 +983,10 @@ function gvisor(options: ISandboxOptions): SandboxProcess {
   // For gvisor under ptrace, main work is done by a traced process identifiable as
   // being labeled "exe" and having a parent also labeled "exe".
   const recognizeTracedProcess = (p: ProcessInfo) => {
-    return p.label.includes("exe") && p.parentLabel.includes("exe");
+    // Since, at least, gVisor 20260831.0, running the sentry process embedded is no longer possible.
+    const isSentryProcess = (s: string) => s.includes("exe") || s.includes("gvisor_sentry");
+
+    return isSentryProcess(p.label) && isSentryProcess(p.parentLabel);
   };
   // The traced process is managed by a regular process called "runsc-sandbox"
   const recognizeSandboxProcess = (p: ProcessInfo) => {
