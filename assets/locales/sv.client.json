@@ -587,7 +587,15 @@
         "Record Card Disabled": "Kort för post inaktiverad",
         "Remove table": "Ta bort tabell",
         "Rename table": "Byt namn på tabell",
-        "{{action}} Record Card": "{{action}} Kort för post"
+        "{{action}} Record Card": "{{action}} Kort för post",
+        "A table that others can sync:": "En tabell som andra kan synkronisera med:",
+        "Allow syncing": "Tillåt synkronisering",
+        "Allowed": "Tillåten",
+        "Allow syncing {{tableName}}?": "Tillåt synkronisering av {{tableName}}?",
+        "Can't be renamed": "Går ej att byta namn",
+        "Disable syncing": "Stäng av synkronisering",
+        "Disable {{tableName}} syncing?": "Stäng av {{tableName}} synkronisering?",
+        "Syncing": "Synkronisering"
     },
     "DocHistory": {
         "Activity": "Händelse",
