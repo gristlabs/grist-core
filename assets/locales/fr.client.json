@@ -3368,7 +3368,12 @@
         "unconfirmed": "non confirmé"
     },
     "ScreenReaderAnnouncer": {
-        "Notification: {{notification}}": "Notification : {{notification}}"
+        "Notification: {{notification}}": "Notification : {{notification}}",
+        "comma": "virgule",
+        "exclamation mark": "point d'exclamation",
+        "period": "point",
+        "question mark": "point d'interrogation",
+        "space": "espace"
     },
     "ScreenReaderConfig": {
         "Enable screen reader improvements": "Activer les améliorations pour lecteurs d'écran",

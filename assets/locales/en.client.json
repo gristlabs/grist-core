@@ -3399,7 +3399,12 @@
         "Share product telemetry": "Share product telemetry"
     },
     "ScreenReaderAnnouncer": {
-        "Notification: {{notification}}": "Notification: {{notification}}"
+        "Notification: {{notification}}": "Notification: {{notification}}",
+        "comma": "comma",
+        "exclamation mark": "exclamation mark",
+        "period": "period",
+        "question mark": "question mark",
+        "space": "space"
     },
     "ScreenReaderConfig": {
         "Enable screen reader improvements": "Enable screen reader improvements",

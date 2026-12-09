@@ -1,3 +1,4 @@
+import { spell } from "app/client/components/ScreenReaderAnnouncer";
 import { formatContextForScreenReader, formatValueForScreenReader } from "app/client/ui/ScreenReaderFormatters";
 
 import { Computed } from "grainjs";
@@ -20,6 +21,11 @@ export function contextAnnouncementCommands(view: BaseView) {
     },
     announceCurrentCell: function() { announceCurrentItem(view); },
     announceCurrentValue: function() { announceCurrentItem(view, true); },
+    announceCurrentValueSpelled: function() {
+      view.gristDoc.appModel.screenReaderAnnouncer.announce(() => {
+        return spell(getCurrentItemText(view, true));
+      }, "view-current-item");
+    },
   };
 }
 
@@ -66,33 +72,37 @@ function getCurrentFieldLabel(view: BaseView): string | null {
   return field ? field.label() : null;
 }
 
+function getCurrentItemText(view: BaseView, contentOnly = false): string | string[] {
+  const rowNum = getCurrentRowNum(view);
+  const field = getCurrentField(view);
+  if (rowNum === null || !field) {
+    return [];
+  }
+  const rowIndex = rowNum - 1;
+  const rowId = view.viewData.getRowId(rowIndex);
+  const fieldLabel = field.label();
+  const terminology = view.viewSection.parentKey.peek() === "record" ? "rows" : "records";
+  if (rowId === "new") {
+    return formatContextForScreenReader(terminology, rowNum, fieldLabel, true);
+  }
+  const value = view.tableModel.tableData.getValue(rowId, field.displayColModel().colId());
+
+  if (contentOnly) {
+    return formatValueForScreenReader(field, value, { transformMarkdown: true });
+  }
+  return [
+    formatValueForScreenReader(field, value, {
+      transformMarkdown: view.gristDoc.appModel.screenReaderMode.get(),
+    }),
+    formatContextForScreenReader(terminology, rowNum, fieldLabel, false),
+  ];
+}
+
 /**
  * Announces the currently focused cell/field.
  */
 export function announceCurrentItem(view: BaseView, contentOnly = false): void {
   view.gristDoc.appModel.screenReaderAnnouncer.announce(() => {
-    const rowNum = getCurrentRowNum(view);
-    const field = getCurrentField(view);
-    if (rowNum === null || !field) {
-      return [];
-    }
-    const rowIndex = rowNum - 1;
-    const rowId = view.viewData.getRowId(rowIndex);
-    const fieldLabel = field.label();
-    const terminology = view.viewSection.parentKey.peek() === "record" ? "rows" : "records";
-    if (rowId === "new") {
-      return formatContextForScreenReader(terminology, rowNum, fieldLabel, true);
-    }
-    const value = view.tableModel.tableData.getValue(rowId, field.displayColModel().colId());
-
-    if (contentOnly) {
-      return formatValueForScreenReader(field, value, { transformMarkdown: true });
-    }
-    return [
-      formatValueForScreenReader(field, value, {
-        transformMarkdown: view.gristDoc.appModel.screenReaderMode.get(),
-      }),
-      formatContextForScreenReader(terminology, rowNum, fieldLabel, false),
-    ];
+    return getCurrentItemText(view, contentOnly);
   }, "view-current-item");
 }
