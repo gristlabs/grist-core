@@ -2,7 +2,7 @@
 
 set -e
 
-CHROME_VERSION="146.0.7680.80-1"
+CHROME_VERSION="159.0.8154.58-1"
 
 if [[ "$1" != "-y" ]]; then
   echo "Usage: $0 -y"
@@ -18,7 +18,7 @@ if [[ "$(uname -m)" != "x86_64" ]]; then
   exit 1
 fi
 
-curl -sS -o /tmp/chrome.deb https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_${CHROME_VERSION}_amd64.deb \
+curl -fsS -o /tmp/chrome.deb https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_${CHROME_VERSION}_amd64.deb \
   && sudo apt-get install --allow-downgrades -y /tmp/chrome.deb \
   && rm /tmp/chrome.deb \
   && sudo rm /usr/bin/chromedriver \
