@@ -2789,7 +2789,8 @@
         "Shortcut to close the inner left panel": "Shortcut to close the inner left panel",
         "Shortcut to open the inner left panel": "Shortcut to open the inner left panel",
         "Toggle the assistant": "Toggle the assistant",
-        "Save the code of a custom widget in its editor": "Save the code of a custom widget in its editor"
+        "Save the code of a custom widget in its editor": "Save the code of a custom widget in its editor",
+        "Maximize the active widget": "Maximize the active widget"
     },
     "GridViewMenusDateHelpers": {
         "12-hour format": "12-hour format",
