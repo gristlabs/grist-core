@@ -15,7 +15,7 @@ import { shortDesc } from "app/server/lib/shortDesc";
 import * as crypto from "crypto";
 import { IncomingMessage } from "http";
 
-import { i18n } from "i18next";
+import { i18n, TOptions } from "i18next";
 
 import type { Comm } from "app/server/lib/Comm";
 
@@ -133,7 +133,7 @@ export class Client {
 
   public toString() { return `Client ${this.clientId} #${this._counter}`; }
 
-  public t(key: string, args?: any): string {
+  public t(key: string, args?: TOptions): string {
     return this._i18Instance?.t(key, args) ?? key;
   }
 

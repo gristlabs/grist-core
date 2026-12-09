@@ -3,7 +3,7 @@ import { getGristConfig } from "app/common/urlUtils";
 
 import { DomContents } from "grainjs";
 import { G } from "grainjs/dist/cjs/lib/browserGlobals";
-import i18next from "i18next";
+import i18next, { TOptions } from "i18next";
 
 export async function setupLocale() {
   const now = Date.now();
@@ -12,12 +12,12 @@ export async function setupLocale() {
   const ns = getGristConfig().namespaces ?? ["client"];
   // Initialize localization plugin
   try {
-    // We don't await this promise, as it is resolved synchronously due to initImmediate: false.
+    // We don't await this promise, as it is resolved synchronously due to initAsync: false.
     i18next.init({
       // By default we use english language.
       fallbackLng: "en",
       // We will load resources ourselves.
-      initImmediate: false,
+      initAsync: false,
       // Read language from navigator object.
       lng,
       // By default we use client namespace.
@@ -86,7 +86,7 @@ export function setAnonymousLocale(lng: string) {
 /**
  * Resolves the translation of the given key using the given options.
  */
-export function tString(key: string, args?: any, instance = i18next): string {
+export function tString(key: string, args?: TOptions, instance = i18next): string {
   if (!instance.exists(key, args || undefined)) {
     const error = new Error(`Missing translation for key: ${key} and language: ${i18next.language}`);
     reportError(error);
@@ -106,7 +106,9 @@ export function t<T extends Record<string, any>>(key: string, args?: T | null, i
   return domT(key, args, instance.t);
 }
 
-function domT(key: string, args: any, tImpl: typeof i18next.t) {
+type TFunc = (key: string, args?: TOptions) => string;
+
+function domT(key: string, args: any, tImpl: TFunc) {
   // If there are any DomElements in args, handle it with missingInterpolationHandler.
   const domElements = !args ? [] : Object.entries(args).filter(([_, value]) => isLikeDomContents(value));
   if (!args || !domElements.length) {
@@ -155,7 +157,7 @@ function interpolationMarker(prop: string) {
 /**
  * Checks if the given key exists in the any supported language.
  */
-export function hasTranslation(key: string) {
+export function hasTranslation(key: string): boolean {
   return i18next.exists(key);
 }
 
@@ -181,7 +183,7 @@ function isLikeDomContents(value: any): boolean {
 export function makeT(scope: string, instance?: typeof i18next) {
   // Can't create the scopedInstance yet as it might not be initialized.
   let scopedInstance: null | typeof i18next = null;
-  let scopedResolver: null | typeof i18next.t = null;
+  let scopedResolver: null | TFunc = null;
   return function<T extends Record<string, any>>(key: string, args?: T | null) {
     // Create a scoped instance with disabled namespace and nested features.
     // This enables keys like `key1.key2:key3` to be resolved properly.
@@ -198,7 +200,7 @@ export function makeT(scope: string, instance?: typeof i18next) {
 
       // Override the resolver with a custom one, that will use the argument as a default.
       // This will remove all the overloads from the function, but we don't need them.
-      scopedResolver = (_key: string, _args?: any) => fixedResolver(_key, { defaultValue: _key, ..._args });
+      scopedResolver = (_key: string, _args?: TOptions) => fixedResolver(_key, { defaultValue: _key, ..._args });
     }
     return domT(key, args, scopedResolver!);
   };
