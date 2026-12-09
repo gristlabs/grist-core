@@ -11,6 +11,10 @@ import { renderAllRows } from "app/client/components/Printing";
 import { viewCommands } from "app/client/components/RegionFocusSwitcher";
 import { SelectionSummary } from "app/client/components/SelectionSummary";
 import viewCommon from "app/client/components/viewCommon";
+import {
+  announceCurrentItem,
+  announceCursorMovements,
+} from "app/client/components/viewScreenReader";
 import { onDblClickMatchElem } from "app/client/lib/dblclick";
 import { testId as oldTestId } from "app/client/lib/dom";
 import { isEventOnLink } from "app/client/lib/domUtils";
@@ -47,7 +51,6 @@ import { mouseDragMatchElem } from "app/client/ui/mouseDrag";
 import { IRowContextMenu, RowContextMenu } from "app/client/ui/RowContextMenu";
 import { applyRowHeightLimit } from "app/client/ui/RowHeightConfig";
 import { rowNumbersMenu } from "app/client/ui/RowNumbersMenu";
-import { formatForScreenReader } from "app/client/ui/ScreenReaderFormatters";
 import { ITooltipControl, showTooltip } from "app/client/ui/tooltips";
 import { isNarrowScreen, testId, zIndexes } from "app/client/ui2018/cssVars";
 import { closeRegisteredMenu, menu } from "app/client/ui2018/menus";
@@ -273,19 +276,9 @@ export default class GridView extends BaseView {
       if (cur.rowIndex !== prev.rowIndex || cur.fieldIndex !== prev.fieldIndex) {
         // …if so, update the row and scroll it into view (using kd.scrollChildIntoView in buildDom function).
         this.visibleRowIndex(cur.rowIndex);
-
-        // Also announce the current cell content to screen readers.
-        if (this.viewSection.hasRegionFocus()) {
-          this.announceCurrentItem();
-        }
       }
     }));
-    this.autoDispose(this.gristDoc.activeEditor.addListener((editor, prevEditor) => {
-      // Editor just closed — announce current cell for screen readers.
-      if (editor === null && prevEditor !== null && this.viewSection.hasRegionFocus()) {
-        this.announceCurrentItem();
-      }
-    }));
+    announceCursorMovements(this);
 
     this.autoDispose(this.cursor.fieldIndex.subscribe((idx) => {
       this._scrollColumnIntoView(idx);
@@ -2511,32 +2504,8 @@ export default class GridView extends BaseView {
     });
   }
 
-  public announceCurrentItem() {
-    this.gristDoc.appModel.screenReaderAnnouncer.announce(() => {
-      if (this.isDisposed()) {
-        return [];
-      }
-      const position = this.currentPosition.get();
-      if (position.rowIndex === null) {
-        return [];
-      }
-      const rowId = this.viewData.getRowId(position.rowIndex);
-      const field = this.viewSection.viewFields().at(position.fieldIndex);
-      if (!field) {
-        return [];
-      }
-      const rowNum = position.rowIndex + 1;
-      const colName = field.label();
-      if (rowId === "new") {
-        return t("row {{rowNum}} {{colName}} (new row)", { rowNum, colName });
-      }
-      const value = this.tableModel.tableData.getValue(rowId, field.displayColModel().colId());
-      const content = formatForScreenReader(field, value, {
-        screenReaderMode: this.gristDoc.appModel.screenReaderMode.get(),
-      });
-
-      return [content, t("row {{rowNum}} {{colName}}", { rowNum, colName })];
-    }, "view-current-item");
+  public override announceCurrentItem(): void {
+    announceCurrentItem(this);
   }
 }
 

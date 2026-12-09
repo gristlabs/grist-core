@@ -8,6 +8,10 @@ import { GristDoc } from "app/client/components/GristDoc";
 import { renderAllRows } from "app/client/components/Printing";
 import RecordLayout from "app/client/components/RecordLayout";
 import { viewCommands } from "app/client/components/RegionFocusSwitcher";
+import {
+  announceCurrentItem,
+  announceCursorMovements,
+} from "app/client/components/viewScreenReader";
 import { isEventOnLink } from "app/client/lib/domUtils";
 import kd from "app/client/lib/koDom";
 import koDomScrolly from "app/client/lib/koDomScrolly";
@@ -124,6 +128,8 @@ export default class DetailView extends BaseView {
       }, 0);
     }));
 
+    announceCursorMovements(this);
+
     // --------------------------------------------------
     // Set up DOM event handling.
     this._twoLastFieldIdsSelected = [null, null];
@@ -179,6 +185,10 @@ export default class DetailView extends BaseView {
     const hasSelection = this.autoDispose(ko.pureComputed(() =>
       Boolean(!this.cellSelector.isCurrentSelectType("") || this.copySelection())));
     this.autoDispose(commands.createGroup(DetailView.selectionCommands, this, hasSelection));
+  }
+
+  public override announceCurrentItem(): void {
+    announceCurrentItem(this);
   }
 
   protected onTableLoaded() {

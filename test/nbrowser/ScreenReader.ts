@@ -170,6 +170,34 @@ describe("ScreenReader", function() {
     await gu.sendKeys(Key.chord(Key.SHIFT, Key.F4));
   });
 
+  it("announces card fields when navigating with the keyboard", async function() {
+    await gu.changeWidget("Card");
+    await gu.assertScreenReaderAnnouncement("widget", { mustBeLast: false });
+    await gu.assertScreenReaderAnnouncement("record 1 Any");
+
+    // In card widgets, Up/Down move between fields.
+    await gu.sendKeys(Key.DOWN);
+    await gu.assertScreenReaderAnnouncement("record 1 TextBox");
+    await gu.assertScreenReaderAnnouncement("textbox text");
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "c"));
+    await gu.assertScreenReaderAnnouncement("textbox text");
+    await gu.assertScreenReaderAnnouncement("record 1 TextBox");
+  });
+
+  it("announces card list records when navigating with the keyboard", async function() {
+    await gu.changeWidget("Card List");
+    await gu.assertScreenReaderAnnouncement("widget", { mustBeLast: false });
+    await gu.assertScreenReaderAnnouncement("record 1");
+
+    // PageDown moves to the next record in card list.
+    await gu.sendKeys(Key.PAGE_DOWN);
+    await gu.assertScreenReaderAnnouncement("record 2");
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "t"));
+    await gu.assertScreenReaderAnnouncement("2");
+  });
+
   it("has cleaned up the announcements DOM on the fly", async function() {
     // After all this navigation, we announced a lot of things, but the announcer should not keep everything in the DOM.
     // This test is strongly tied to the implementation but we can't really test actual SRs behavior,
