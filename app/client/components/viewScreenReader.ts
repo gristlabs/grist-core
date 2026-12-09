@@ -5,6 +5,24 @@ import { Computed } from "grainjs";
 import type BaseView from "app/client/components/BaseView";
 import type { ViewFieldRec } from "app/client/models/entities/ViewFieldRec";
 
+export function contextAnnouncementCommands(view: BaseView) {
+  return {
+    announceRowHeader: function() {
+      view.gristDoc.appModel.screenReaderAnnouncer.announce(() => {
+        const rowNum = getCurrentRowNum(view);
+        return rowNum === null ? [] : String(rowNum);
+      }, "view-row-header");
+    },
+    announceColumnHeader: function() {
+      view.gristDoc.appModel.screenReaderAnnouncer.announce(() => {
+        return getCurrentFieldLabel(view) ?? [];
+      }, "view-column-header");
+    },
+    announceCurrentCell: function() { announceCurrentItem(view); },
+    announceCurrentValue: function() { announceCurrentItem(view, true); },
+  };
+}
+
 /**
  * Announce the current cell/field when the cursor moves or an editor closes, while the view has
  * region focus.
@@ -41,6 +59,11 @@ function getCurrentField(view: BaseView): ViewFieldRec | null {
     return null;
   }
   return view.viewSection.viewFields().at(view.cursor.fieldIndex()) ?? null;
+}
+
+function getCurrentFieldLabel(view: BaseView): string | null {
+  const field = getCurrentField(view);
+  return field ? field.label() : null;
 }
 
 /**

@@ -170,6 +170,27 @@ describe("ScreenReader", function() {
     await gu.sendKeys(Key.chord(Key.SHIFT, Key.F4));
   });
 
+  it("reads headers, widget title and active cell on demand", async function() {
+    await gu.sendKeys(Key.HOME);
+    await gu.assertScreenReaderAnnouncement("row 1 Any");
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "t"));
+    await gu.assertScreenReaderAnnouncement("1", { exactMatch: true });
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "h"));
+    await gu.assertScreenReaderAnnouncement("Any", { exactMatch: true });
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "w"));
+    await gu.assertScreenReaderAnnouncement("table1", { exactMatch: true });
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "c"));
+    await gu.assertScreenReaderAnnouncement("any text");
+    await gu.assertScreenReaderAnnouncement("row 1 Any");
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "v"));
+    await gu.assertScreenReaderAnnouncement("any text", { exactMatch: true });
+  });
+
   it("announces card fields when navigating with the keyboard", async function() {
     await gu.changeWidget("Card");
     await gu.assertScreenReaderAnnouncement("widget", { mustBeLast: false });

@@ -14,6 +14,7 @@ import viewCommon from "app/client/components/viewCommon";
 import {
   announceCurrentItem,
   announceCursorMovements,
+  contextAnnouncementCommands,
 } from "app/client/components/viewScreenReader";
 import { onDblClickMatchElem } from "app/client/lib/dblclick";
 import { testId as oldTestId } from "app/client/lib/dom";
@@ -403,6 +404,8 @@ export default class GridView extends BaseView {
     // Command groups implementing all grid level commands (except cancel)
     this.autoDispose(commands.createGroup(viewCommands(GridView.gridCommands, this), this, this.viewSection.hasFocus));
     this.autoDispose(commands.createGroup(GridView.gridFocusedCommands, this, this.viewSection.hasRegionFocus));
+    this.autoDispose(commands.createGroup(
+      contextAnnouncementCommands(this), this, this.viewSection.hasRegionFocus));
 
     // Cancel command is registered conditionally, only when there is an active
     // cell selection. This command is also used by Raw Data Views, to close the Grid popup.
