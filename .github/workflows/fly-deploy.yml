@@ -1,6 +1,9 @@
 # Follow-up of fly-build, with access to secrets for making deployments.
 # This workflow runs in the target repo context. It does not, and should never execute user-supplied code.
 # See https://securitylab.github.com/research/github-actions-preventing-pwn-requests/
+#
+# Only the image and fly-template.env are taken from the build run. The PR's number, source and
+# 'preview' label come from the GitHub API.
 
 name: fly.io Deploy
 on:
@@ -8,6 +11,11 @@ on:
     workflows: ["fly.io Build"]
     types:
       - completed
+
+permissions:
+  contents: read
+  actions: read         # download the build's artifact
+  pull-requests: write  # find the PR, comment on it
 
 jobs:
   deploy:
@@ -17,6 +25,33 @@ jobs:
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success'
     steps:
+      - name: Find the pull request
+        id: pr
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const owner = run.head_repository.owner.login;
+            const prs = await github.paginate(github.rest.pulls.list, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              base: 'main',
+              head: `${owner}:${run.head_branch}`,
+            });
+            const pr = prs.find(p => p.head.sha === run.head_sha);
+            if (!pr) {
+              core.setFailed(`No open pull request has head ${run.head_sha}`);
+              return;
+            }
+            if (!pr.labels.some(label => label.name === 'preview')) {
+              core.setFailed(`Pull request #${pr.number} does not have the 'preview' label`);
+              return;
+            }
+            core.setOutput('number', pr.number);
+            core.setOutput('sha', pr.head.sha);
+            // Looks like <owner>/<repo>-<branch>; see fly-deploy.js for how it becomes an app name.
+            core.setOutput('source', `${pr.head.repo.full_name}-${pr.head.ref}`);
       - uses: actions/checkout@v4
       - name: Set up flyctl
         uses: superfly/flyctl-actions/setup-flyctl@master
@@ -29,7 +64,7 @@ jobs:
             var artifacts = await github.rest.actions.listWorkflowRunArtifacts({
                owner: context.repo.owner,
                repo: context.repo.repo,
-               run_id: ${{ github.event.workflow_run.id }},
+               run_id: context.payload.workflow_run.id,
             });
             var matchArtifact = artifacts.data.artifacts.filter((artifact) => {
               return artifact.name == "docker-image"
@@ -42,34 +77,33 @@ jobs:
             });
             var fs = require('fs');
             fs.writeFileSync('${{github.workspace}}/docker-image.zip', Buffer.from(download.data));
-            await github.rest.actions.deleteArtifact({
-               owner: context.repo.owner,
-               repo: context.repo.repo,
-               artifact_id: matchArtifact.id,
-            });
+      # -p writes file contents only.
       - name: Extract artifacts
-        id: extract_artifacts
-        run: |
-          unzip -o docker-image.zip grist-core.tar pr-info.txt buildtools/fly-template.env
-          cat ./pr-info.txt >> $GITHUB_OUTPUT
+        run: unzip -p docker-image.zip buildtools/fly-template.env > buildtools/fly-template.env
       - name: Load Docker image
-        run: docker load --input grist-core.tar
+        run: unzip -p docker-image.zip grist-core.tar | docker load
       - name: Deploy to fly.io
         id: fly_deploy
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-          BRANCH_NAME: ${{ steps.extract_artifacts.outputs.PR_SOURCE }}
+          BRANCH_NAME: ${{ steps.pr.outputs.source }}
         run: |
           node buildtools/fly-deploy.js deploy
           flyctl config -c ./fly.toml env | awk '/APP_HOME_URL/{print "DEPLOY_URL=" $2}' >> $GITHUB_OUTPUT
           flyctl config -c ./fly.toml env | awk '/FLY_DEPLOY_EXPIRATION/{print "EXPIRES=" $2}' >> $GITHUB_OUTPUT
       - name: Comment on PR
         uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PR_SHA: ${{ steps.pr.outputs.sha }}
+          DEPLOY_URL: ${{ steps.fly_deploy.outputs.DEPLOY_URL }}
+          EXPIRES: ${{ steps.fly_deploy.outputs.EXPIRES }}
         with:
           script: |
-            github.rest.issues.createComment({
-              issue_number: ${{ steps.extract_artifacts.outputs.PR_NUMBER }},
+            const {PR_NUMBER, PR_SHA, DEPLOY_URL, EXPIRES} = process.env;
+            await github.rest.issues.createComment({
+              issue_number: Number(PR_NUMBER),
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: `Deployed commit \`${{ steps.extract_artifacts.outputs.PR_SHASUM }}\` as ${{ steps.fly_deploy.outputs.DEPLOY_URL }} (until ${{ steps.fly_deploy.outputs.EXPIRES }})`
-            })
+              body: `Deployed commit \`${PR_SHA}\` as ${DEPLOY_URL} (until ${EXPIRES})`
+            });
