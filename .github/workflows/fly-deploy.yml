@@ -54,7 +54,7 @@ jobs:
             core.setOutput('source', `${pr.head.repo.full_name}-${pr.head.ref}`);
       - uses: actions/checkout@v4
       - name: Set up flyctl
-        uses: superfly/flyctl-actions/setup-flyctl@master
+        uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1  # 1.6
         with:
           version: 0.2.72
       - name: Download artifacts
