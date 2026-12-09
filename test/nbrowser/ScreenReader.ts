@@ -33,7 +33,7 @@ describe("ScreenReader", function() {
 
   it("has announced current widget state on load", async function() {
     // Check that the current widget name, current cell content, and current cell position have been announced
-    await gu.assertScreenReaderAnnouncement("table1 widget", false);
+    await gu.assertScreenReaderAnnouncement("table1 widget", { mustBeLast: false });
     // "any" here is the name of the grid first column in the GridWithAllFields.grist doc
     await gu.assertScreenReaderAnnouncement("row 1 any");
     // "any text" here is the content of the first cell in the first column
