@@ -183,7 +183,7 @@ const cssSelectorBtn = styled(unstyledButton, `
   line-height: normal;
   min-width: 32px;
   white-space: nowrap;
-  padding: 4px 10px;
+  padding: 4px;
   border: 1px solid transparent;
   border-radius: ${vars.controlBorderRadius};
 
