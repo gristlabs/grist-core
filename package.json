@@ -106,6 +106,7 @@
     "@types/ws": "^8",
     "@typescript-eslint/eslint-plugin": "8.48.1",
     "@typescript-eslint/parser": "8.48.1",
+    "@sentry/webpack-plugin": "11.26.0",
     "app-module-path": "2.2.0",
     "chai": "4.5.0",
     "chai-as-promised": "7.1.2",

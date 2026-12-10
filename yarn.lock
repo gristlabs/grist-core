@@ -1294,6 +1294,13 @@
     "@sentry/conventions" "^0.38.0"
     "@sentry/core" "11.26.0"
 
+"@sentry/webpack-plugin@11.26.0":
+  version "11.26.0"
+  resolved "https://registry.yarnpkg.com/@sentry/webpack-plugin/-/webpack-plugin-11.26.0.tgz#0edc0ee7850de514187ace0f0961989ce9f57363"
+  integrity sha512-/8RqwVFJkzMgujY3dTqzS7841t8piGcS23RmASfYQkqULs7wRBhrlPJ/XtKUk3igOYq3XG2Td3yH1JlRMsawOA==
+  dependencies:
+    "@sentry/bundler-plugins" "11.26.0"
+
 "@sinonjs/commons@^3.0.1":
   version "3.0.1"
   resolved "https://registry.yarnpkg.com/@sinonjs/commons/-/commons-3.0.1.tgz#1029357e44ca901a615585f6d27738dbc89084cd"

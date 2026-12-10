@@ -7,6 +7,8 @@
  * monitoring only (no performance tracing, no session replay) by keeping the
  * trace sample rate at 0.
  */
+import * as version from "app/common/version";
+
 import * as Sentry from "@sentry/browser";
 
 export function setupSentry(dsn: string | undefined): void {
@@ -15,6 +17,10 @@ export function setupSentry(dsn: string | undefined): void {
   }
   Sentry.init({
     dsn,
+    // Flag events with the running version so they can be grouped/filtered by release.
+    // Cast gitcommit since, depending on how Grist is compiled, tsc may infer a string
+    // literal type (see VersionFooter.ts for the same pattern).
+    release: `${version.version}${(version.gitcommit as string) !== "unknown" ? `-${version.gitcommit}` : ""}`,
     // Error monitoring only: no performance traces and no session replay.
     tracesSampleRate: 0,
   });
