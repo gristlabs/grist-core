@@ -2764,7 +2764,8 @@
         "Shortcut to close the inner left panel": "Genväg för att stänga den inre vänstra panelen",
         "Shortcut to open the inner left panel": "Genväg för att öppna den inre vänstra panelen",
         "Toggle the assistant": "Slå av/på assistenten",
-        "Save the code of a custom widget in its editor": "Spara koden för en anpassad widget i dess editor"
+        "Save the code of a custom widget in its editor": "Spara koden för en anpassad widget i dess editor",
+        "Maximize the active widget": "Maximera den widget som är aktiv"
     },
     "GridViewMenusDateHelpers": {
         "12-hour format": "12-timmarsformat",
