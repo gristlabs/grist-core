@@ -257,7 +257,8 @@ OAuth apps are available with the [full version of Grist]({{fullGrist}}).`,
   }
 
   private async _fetchApiKey() {
-    this._apiKey.set(await this._appModel.api.fetchApiKey());
+    const apiKey = await this._appModel.api.fetchApiKey();
+    if (!this.isDisposed()) { this._apiKey.set(apiKey); }
   }
 
   private async _createApiKey() {
@@ -270,7 +271,8 @@ OAuth apps are available with the [full version of Grist]({{fullGrist}}).`,
   }
 
   private async _fetchUserProfile() {
-    this._userObs.set(await this._appModel.api.getUserProfile());
+    const user = await this._appModel.api.getUserProfile();
+    if (!this.isDisposed()) { this._userObs.set(user); }
   }
 
   private async _fetchAll() {

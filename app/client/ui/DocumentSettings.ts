@@ -302,13 +302,14 @@ document is first opened, or when a document responds to changes.",
         return;
       }
       const status = await this._gristDoc.docApi.getAttachmentTransferStatus();
-      if (transfer.get()) {
+      if (this.isDisposed() || transfer.get()) {
         return;
       }
       transfer.set(status);
     };
 
     const checkAvailableStores = () => this._gristDoc.docApi.getAttachmentStores().then((r) => {
+      if (this.isDisposed()) { return; }
       if (r.stores.length === 0) {
         // There are no external providers (for now there can be at most 1).
         stores.set([]);
@@ -327,7 +328,7 @@ document is first opened, or when a document responds to changes.",
       loadStatus(),
       checkAvailableStores(),
     ])
-      .then(() => attachmentsReady.set(true))
+      .then(() => { if (!this.isDisposed()) { attachmentsReady.set(true); } })
       .catch(reportError);
 
     return SectionCard(t("Attachment storage"), [
