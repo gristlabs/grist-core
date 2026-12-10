@@ -595,7 +595,10 @@
         "Can't be renamed": "Går ej att byta namn",
         "Disable syncing": "Stäng av synkronisering",
         "Disable {{tableName}} syncing?": "Stäng av {{tableName}} synkronisering?",
-        "Syncing": "Synkronisering"
+        "Syncing": "Synkronisering",
+        "Anyone who can view {{docName}} will be able to sync {{tableName}} into their own documents, as a read-only copy that stays up to date.": "Alla som kan visa {{docName}} kommer att kunna synkronisera {{tableName}} till sina egna dokument, som en skrivskyddad kopia som hålls uppdaterad.",
+        "Can't hide data with access rules": "Kan inte dölja data med åtkomstregler",
+        "Documents that sync {{tableName}} will stop getting updates from it. They keep the rows they already have.": "Dokument som att synkroniseringen för {{tableName}} slutar ta emot uppdateringar därifrån. De behåller de rader de redan har."
     },
     "DocHistory": {
         "Activity": "Händelse",
@@ -1061,7 +1064,10 @@
         "Learn more": "Lär dig mer",
         "download attachments": "ladda ner bilagor",
         "Attachments are external and not included in this download. If uploading the document to a separate Grist installation, you will also need to {{downloadLink}} separately. ": "Bilagor är externa och inte inkluderade i denna nedladdning. Om du laddar upp dokumentet till en separat Gristinstallation behöver du också {{downloadLink}} separat. ",
-        "If you're planning to upload this document to a Grist installation, you will need the archive in the \".tar\" format to restore attachments. ": "Im du planerar att ladda upp dokumentet till en Gristinstallation behöver du arkivet i \".tar\" format för att återställa bilagorna. "
+        "If you're planning to upload this document to a Grist installation, you will need the archive in the \".tar\" format to restore attachments. ": "Im du planerar att ladda upp dokumentet till en Gristinstallation behöver du arkivet i \".tar\" format för att återställa bilagorna. ",
+        "Attachments are external and not included in the copy. You can {{downloadLink}} now, and upload them in the document settings of the copy. {{learnMore}}.": "Bilagor är externa och inte inkluderade i denna kopia. Du kan {{downloadLink}} nu, och ladda upp dem i dokumentinställningarna för kopian. {{learnMore}}.",
+        "Attachments are external and not included in this download. If you plan to upload the document to Grist, you can {{downloadLink}} now, and upload them in the document settings of the new document. {{learnMore}}.": "Bilagor är externa och inte inkluderade i denna nedladdning. Om du planerar att ladda upp dokument till Grist, du kan {{downloadLink}} nu och ladda upp dem i dokumentinställningarna för det nya dokumentet. {{learnMore}}.",
+        "If you're planning to upload this document to Grist, or to restore attachments in a copy of it, you will need the archive in the \".tar\" format. {{learnMore}}.": "Om du planerar att ladda upp det här dokumentet till Grist, eller att återställa bilagor i en kopia av det, behöver du arkivet i formatet \".tar\". {{learnMore}}."
     },
     "NotifyUI": {
         "Ask for help": "Fråga efter hjälp",
