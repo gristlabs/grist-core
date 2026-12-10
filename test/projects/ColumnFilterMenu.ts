@@ -166,9 +166,9 @@ describe("ColumnFilterMenu", function() {
     // Deselect Apples
     await driver.findContent(".grist-floating-menu label", /Apples/).click();
 
-    // Check that Apples got deselected in the stored menu
+    // Check that Apples got deselected in the stored menu, which follows on a debounce
     assert.isFalse(await driver.findContent(".grist-floating-menu label", /Apples/).find("input").isSelected());
-    assert.isFalse(await applesCheck.isSelected());
+    await driver.wait(until.elementIsNotSelected(applesCheck), 1000);
     assert.equal(await driver.find(".fixture-json").getText(), JSON.stringify({ excluded: ["Apples"] }));
 
     // Close the menu
@@ -192,10 +192,10 @@ describe("ColumnFilterMenu", function() {
 
     // Select all values in the open menu and check values
     await driver.find(".grist-floating-menu .test-filter-menu-bulk-action").click();
-    assert.isTrue(await driver.findContent(".grist-floating-menu label", /Apples/).find("input").isSelected());
-    assert.isTrue(await driver.findContent(".grist-floating-menu label", /Bananas/).find("input").isSelected());
-    assert.isTrue(await applesCheck.isSelected());
-    assert.isTrue(await bananasCheck.isSelected());
+    await driver.wait(until.elementIsSelected(driver.findContent(".grist-floating-menu label", /Apples/).find("input")), 1000);
+    await driver.wait(until.elementIsSelected(driver.findContent(".grist-floating-menu label", /Bananas/).find("input")), 1000);
+    await driver.wait(until.elementIsSelected(applesCheck), 1000);
+    await driver.wait(until.elementIsSelected(bananasCheck), 1000);
     assert.equal(await driver.find(".fixture-json").getText(), JSON.stringify({ excluded: [] }));
 
     // Click apply in the open menu
@@ -222,7 +222,7 @@ describe("ColumnFilterMenu", function() {
     // Deselect Apples, check that stored menu is updated
     await driver.findContent(".grist-floating-menu label", /Apples/).click();
     assert.equal(await driver.find(".fixture-json").getText(), JSON.stringify({ excluded: ["Apples"] }));
-    assert.isFalse(await applesCheck.isSelected());
+    await driver.wait(until.elementIsNotSelected(applesCheck), 1000);
 
     // Click cancel, check that the menu closed
     await driver.find(".grist-floating-menu .test-filter-menu-cancel-btn").click();
@@ -232,7 +232,7 @@ describe("ColumnFilterMenu", function() {
     assert.equal(await driver.find(".fixture-json").getText(), JSON.stringify({ excluded: [] }));
     // Filter has been rebuilt, so need new reference to checkbox
     applesCheck = await driver.findContent(".fixture-stored-menu label", /Apples/).find("input");
-    assert.isTrue(await applesCheck.isSelected());
+    await driver.wait(until.elementIsSelected(applesCheck), 1000);
 
     // Open the filter menu again, check that Apples is selected
     await driver.find(".fixture-filter-menu-btn").click();
