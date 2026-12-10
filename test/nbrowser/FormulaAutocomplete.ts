@@ -238,15 +238,19 @@ describe("FormulaAutocomplete", function() {
       (window as any).answerAutocomplete = () => {
         docComm.autocomplete = autocomplete;
         held.forEach(resolve => resolve());
+        return held.length;
       };
     });
+    let heldCount: number;
     try {
       await gu.getCell({ rowNum: 1, col: "A" }).click();
       await startFormulaAutocomplete("$Title.");
       await gu.waitForServer();
     } finally {
-      await driver.executeScript(() => (window as any).answerAutocomplete());
+      heldCount = await driver.executeScript(() => (window as any).answerAutocomplete());
     }
+    // Several answers must be late for this to test anything.
+    assert.isAtLeast(heldCount, 2);
     await waitForAutocomplete();
     assert.match((await getCompletionLines())[0], /^\$Title\./);
     await driver.sendKeys(Key.ESCAPE, Key.ESCAPE);
