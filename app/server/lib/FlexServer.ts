@@ -88,6 +88,7 @@ import { adaptServerUrl, getOrgUrl, getOriginUrl, getScope, integerParam, isPara
   terminateSocketWithHttpResponse, TEST_HTTPS_OFFSET, trustOrigin } from "app/server/lib/requestUtils";
 import { buildScimRouter } from "app/server/lib/scim";
 import { ISendAppPageOptions, makeGristConfig, makeMessagePage, makeSendAppPage } from "app/server/lib/sendAppPage";
+import { isSentryEnabled } from "app/server/lib/sentry";
 import { getDatabaseUrl, listenPromise, timeoutReached } from "app/server/lib/serverUtils";
 import { Sessions } from "app/server/lib/Sessions";
 import * as shutdown from "app/server/lib/shutdown";
@@ -106,6 +107,7 @@ import net, { AddressInfo } from "net";
 import * as os from "os";
 import * as path from "path";
 
+import { expressErrorHandler } from "@sentry/node";
 import axios from "axios";
 import boxen from "boxen";
 import express from "express";
@@ -2002,6 +2004,13 @@ export class FlexServer implements GristServer {
   }
 
   public finalizeEndpoints() {
+    // Capture handled request errors with Sentry for error monitoring, well before
+    // the final Grist error handler below renders the response. The handler captures
+    // the error (only when Sentry is configured) and forwards it unchanged.
+    if (isSentryEnabled()) {
+      this.app.use(expressErrorHandler());
+    }
+
     this.addApiErrorHandlers();
 
     // add a final non-found handler for other content.
