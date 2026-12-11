@@ -242,7 +242,8 @@ export class ActiveDocImport {
       const origTableName = table.table_name ? table.table_name : "";
       const transformRule = transformRuleMap?.hasOwnProperty(origTableName) ?
         transformRuleMap[origTableName] : null;
-      const columnMetadata = cleanColumnMetadata(table.column_metadata, table.table_data, this._activeDoc);
+      const columnMetadata = cleanColumnMetadata(table.column_metadata, table.table_data, this._activeDoc,
+        getCopyDestinationTypes(transformRule));
       const result: ApplyUAResult = await this._activeDoc.applyUserActions(docSession,
         [["AddTable", hiddenTableName, columnMetadata]]);
       const retValue: AddTableRetValue = result.retValues[0];
@@ -709,20 +710,27 @@ function getMergeFunction({ type }: MergeStrategy): MergeFunction {
  * formula columns when they should be empty.
  * For columns of type DateTime, add the document timezone to the type.
  */
-function cleanColumnMetadata(columns: GristColumn[], tableData: unknown[][], activeDoc: ActiveDoc) {
+function cleanColumnMetadata(columns: GristColumn[], tableData: unknown[][], activeDoc: ActiveDoc,
+  destTypes: Map<string, string> = new Map<string, string>()) {
   return columns.map((c, index) => {
     const newCol: any = { ...c };
     if (c.id) {
       newCol.label = c.id;
     }
     if (c.type === "Any") {
-      // If import logic left it to us to decide on column type, then use our guessing logic to
-      // pick a suitable type and widgetOptions, and to convert values to it.
-      const origValues = tableData[index] as CellValue[];
-      const { values, colMetadata } = guessColInfoForImports(origValues, activeDoc.docData!);
-      tableData[index] = values;
-      if (colMetadata) {
-        Object.assign(newCol, colMetadata);
+      if (c.id && destTypes.get(normalizeColId(c.id)) === "Text") {
+        // The import target is a Text column, so keep the values exactly as they appear in the
+        // file. Guessing would turn date-like text into timestamps (#2798).
+        newCol.type = "Text";
+      } else {
+        // If import logic left it to us to decide on column type, then use our guessing logic to
+        // pick a suitable type and widgetOptions, and to convert values to it.
+        const origValues = tableData[index] as CellValue[];
+        const { values, colMetadata } = guessColInfoForImports(origValues, activeDoc.docData!);
+        tableData[index] = values;
+        if (colMetadata) {
+          Object.assign(newCol, colMetadata);
+        }
       }
     }
     const timezone = activeDoc.docData!.docInfo().timezone;
@@ -736,4 +744,35 @@ function cleanColumnMetadata(columns: GristColumn[], tableData: unknown[][], act
     }
     return newCol;
   });
+}
+
+/**
+ * Maps the source columns a transform rule copies to the type of the destination column they are
+ * copied into, keyed by normalized column id. Empty when importing into a new table, since a new
+ * table has no existing column types to respect.
+ */
+function getCopyDestinationTypes(transformRule: TransformRule | null): Map<string, string> {
+  const result = new Map<string, string>();
+  if (!transformRule?.destTableId) { return result; }
+
+  for (const destCol of transformRule.destCols) {
+    const copyFormula = /^\$(\w+)$/.exec((destCol.formula || "").trim());
+    if (copyFormula) {
+      result.set(normalizeColId(copyFormula[1]), destCol.type);
+    }
+  }
+  return result;
+}
+
+/**
+ * Normalizes a column id, so that a header from the file can be compared with the (sanitized)
+ * column id it gets in the hidden import table.
+ */
+function normalizeColId(colId: string): string {
+  return colId
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
 }
