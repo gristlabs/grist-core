@@ -31,6 +31,8 @@ export function toSCIMMYUser(user: User): SCIMMY.Schemas.User {
     },
     locale,
     preferredLanguage: locale, // Assume preferredLanguage is the same as locale
+    // Keep whatever identifier the provisioning client stored, so it can find the user again.
+    ...(user.externalId ? { externalId: user.externalId } : {}),
     photos: user.picture ? [{
       value: user.picture,
       type: "photo",
@@ -89,6 +91,7 @@ export function toSCIMMYGroup(group: Group): SCIMMY.Schemas.Group {
   return new SCIMMY.Schemas.Group({
     id: String(group.id),
     displayName: group.name,
+    ...(group.externalId ? { externalId: group.externalId } : {}),
     members: toSCIMMYMembers(group),
   });
 }
@@ -131,6 +134,7 @@ export function toGroupDescriptor(scimGroup: SCIMMY.Schemas.Group): GroupWithMem
   return {
     name: scimGroup.displayName,
     type: Group.TEAM_TYPE,
+    externalId: scimGroup.externalId,
     ...membersDescriptors(members),
   };
 }

@@ -37,6 +37,7 @@ class ScimUserController extends BaseController {
       if (user?.type !== "login") {
         throw new SCIMMY.Types.Error(404, null!, `User with ID ${id} not found`);
       }
+      user.externalId = await this.dbManager.getUserExternalId(id);
       return toSCIMMYUser(user);
     });
   }
@@ -84,6 +85,12 @@ class ScimUserController extends BaseController {
         users = await this.dbManager.getUsers({ type: "login" });
       }
 
+      // The externalId column is not selected by the regular user queries; add it for SCIM.
+      const externalIds = await this.dbManager.getUserExternalIds(users.map(user => user.id));
+      for (const user of users) {
+        user.externalId = externalIds.get(user.id) ?? null;
+      }
+
       const scimmyUsers = users.map(user => toSCIMMYUser(user));
       return this.maybeApplyFilter(scimmyUsers, resource.filter, {
         alreadyFiltered: Boolean(match),
@@ -104,7 +111,7 @@ class ScimUserController extends BaseController {
       const newUser = await this.dbManager.getUserByLoginWithRetry(userProfile.email, {
         profile: userProfile,
       });
-      return toSCIMMYUser(newUser);
+      return toSCIMMYUser(await this._applyExternalId(newUser, data.externalId));
     });
   }
 
@@ -127,7 +134,7 @@ class ScimUserController extends BaseController {
       }
       await this._checkEmailCanBeUsed(data.userName, id);
       const updatedUser = await this.dbManager.overwriteUser(id, toUserProfile(data));
-      return toSCIMMYUser(updatedUser);
+      return toSCIMMYUser(await this._applyExternalId(updatedUser, data.externalId));
     });
   }
 
@@ -172,6 +179,26 @@ class ScimUserController extends BaseController {
     if (existingUser !== undefined && existingUser.id !== userIdToUpdate) {
       throw new SCIMMY.Types.Error(409, "uniqueness", "An existing user with the passed email exist.");
     }
+  }
+
+  /**
+   * Applies the SCIM `externalId` attribute, which is the provisioning client's own stable
+   * identifier for a user (e.g. an OIDC subject). It is what clients filter on to find the users
+   * they created, instead of matching on the mutable email address.
+   *
+   * Returns the user unchanged when `externalId` is omitted, so a client that does not manage it
+   * cannot clear it by accident.
+   */
+  private async _applyExternalId(user: User, externalId?: string): Promise<User> {
+    // The column is not part of the user object loaded above, so read its current value.
+    const current = await this.dbManager.getUserExternalId(user.id);
+    if (externalId === undefined || externalId === current) {
+      user.externalId = current;
+      return user;
+    }
+    await this.dbManager.updateUser(user.id, { externalId });
+    user.externalId = externalId;
+    return user;
   }
 
   private _extractOpAndEmailFromSimpleFilter(

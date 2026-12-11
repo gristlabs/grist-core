@@ -525,6 +525,20 @@ export class HomeDBManager implements HomeDBAuth {
   }
 
   /**
+   * @see UsersManager.prototype.getUserExternalId
+   */
+  public async getUserExternalId(userId: number): Promise<string | null> {
+    return this._usersManager.getUserExternalId(userId);
+  }
+
+  /**
+   * @see UsersManager.prototype.getUserExternalIds
+   */
+  public async getUserExternalIds(userIds: number[]): Promise<Map<number, string>> {
+    return this._usersManager.getUserExternalIds(userIds);
+  }
+
+  /**
    * @see UsersManager.prototype.getUserByLoginWithRetry
    */
   public async getUserByLoginWithRetry(email: string, options: GetUserOptions = {}): Promise<User> {

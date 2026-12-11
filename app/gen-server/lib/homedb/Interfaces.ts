@@ -34,6 +34,7 @@ export interface UserProfileChange {
   isFirstTimeUser?: boolean;
   disabledAt?: Date | null;
   disabledReason?: string | null;
+  externalId?: string | null;
   options?: Partial<UserOptions>;
 }
 
@@ -81,6 +82,7 @@ export interface RoleGroupDescriptor {
 export interface GroupWithMembersDescriptor {
   readonly type: GroupTypes;
   readonly name: string;
+  readonly externalId?: string | null;
   readonly memberUsers?: number[];
   readonly memberGroups?: number[];
 }
