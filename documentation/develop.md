@@ -182,6 +182,12 @@ for i in {1..20}; do GREP_TESTS="^yourTestSuiteHere\b" yarn test:nbrowser:ci -- 
 for i in {1..20}; do GREP_TESTS="^yourTestSuiteHere\b" systemd-run --scope -p CPUQuota=50% --user yarn run test:nbrowser:ci -- -- --bail || break; echo "✅ Step $i 🎉"; done
 ```
 
+### Use a QWERTY keyboard layout
+
+One limit of the end-to-end tests suite is that it doesn't support non-US keyboard layouts. Before running tests, you should first change your local keyboard layout to QWERTY.
+
+If you try to run the tests locally and use a French or German or whatever keyboard layout, any test that types, outside of inputs, characters not placed as they are on a QWERTY layout, will fail (example: `sendKeys("A")` will actually send `Q` with an AZERTY layout). So, things like keyboard shortcuts, or keyboard navigation in selects, will fail when characters don't match.
+
 ### Browser version issues
 
 End-to-end tests are run in the GitHub CI with a specific _Chrome_ version that is known to run the tests smoothly.
