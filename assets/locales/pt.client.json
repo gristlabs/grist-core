@@ -366,8 +366,8 @@
         "Spinner": "Girador",
         "Text": "Texto",
         "Field Format": "Formato do campo",
-        "max": "máximo",
-        "min": "mínimo"
+        "max": "máx.",
+        "min": "mín."
     },
     "ACUserManager": {
         "Enter email address": "Digite o endereço de e-mail",

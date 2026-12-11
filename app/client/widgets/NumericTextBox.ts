@@ -110,7 +110,7 @@ export class NumericTextBox extends NTextBox {
         ),
       ]),
       cssLabel(t("Decimals")),
-      cssRow(
+      cssDecimalsRow(
         cssNumericSpinner(
           minDecimals,
           {
@@ -170,6 +170,10 @@ function updateOptions(prop: keyof NumberFormatOptions, value: unknown): Partial
   }
   return {};
 }
+
+const cssDecimalsRow = styled(cssRow, `
+  gap: 16px;
+`);
 
 const cssModeSelect = styled(makeButtonSelect, `
   flex: 4 4 0px;
