@@ -11,6 +11,10 @@ export interface IOptions {
   // resolve as the impersonated user, not the owner. Browser-only, and only needed for URLs the
   // browser fetches directly (downloads, <img> src).
   propagateViewAs?: boolean;
+  // If set, add the page's link-key params (e.g. UUID_) to requests, so URLs this API builds
+  // resolve as the same link-key visitor as the page. Browser-only, and needed for the same
+  // browser-fetched URLs as propagateViewAs (see #2805).
+  propagateLinkParameters?: boolean;
 }
 
 export interface UploadProgressCallbacks {
@@ -90,6 +94,19 @@ export class BaseAPI {
       if (key) {
         this._extraParameters = new Map(this._extraParameters);
         this._extraParameters.set(key, sp.get(key)!);
+      }
+    }
+    // Link keys are query parameters ending in "_" (e.g. "UUID_"). They tell the server which
+    // visitor a request belongs to, so browser-fetched URLs must carry them too, or a visitor
+    // admitted by a link key cannot download an attachment they can see (#2805).
+    if (options.propagateLinkParameters && typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location?.search);
+      const linkParameters = [...sp.entries()].filter(([key]) => key.length > 1 && key.endsWith("_"));
+      if (linkParameters.length > 0) {
+        this._extraParameters = new Map(this._extraParameters);
+        for (const [key, value] of linkParameters) {
+          this._extraParameters.set(key, value);
+        }
       }
     }
   }
