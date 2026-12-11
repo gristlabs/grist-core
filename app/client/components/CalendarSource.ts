@@ -145,11 +145,14 @@ export function buildEvent(
  * a pure type ("Date" or "DateTime"), not a raw one: a stored DateTime type carries its timezone,
  * as in "DateTime:America/New_York", and would not compare equal.
  */
-function adjust(
+export function adjust(
   date: CalendarDate, pureType: string, docTz: string, tzDate: MakeTZDate,
 ): CalendarDate {
   // `timezone` exists on TZDate (untyped) but not on plain Date, and we call this with both.
-  const dateTz = (date as { timezone?: string }).timezone;
+  // For a plain Date, fall back to the runtime local timezone so we skip `tzDate(date).tz(docTz)`
+  // when the document and browser timezones match (avoiding Toast UI TZDate DST shift bugs).
+  const dateTz = (date as { timezone?: string }).timezone ??
+    Intl.DateTimeFormat().resolvedOptions().timeZone;
   if (docTz && docTz !== dateTz && pureType === "DateTime") {
     return tzDate(date).tz(docTz);
   }
