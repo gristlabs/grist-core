@@ -1115,10 +1115,15 @@ export class FlexServer implements GristServer {
     new ApiServer(this, this.app, this._dbManager);
   }
 
-  public addScimApi() {
+  public async addScimApi() {
     if (this._check("scim", "api", "homedb", "json", "api-mw")) { return; }
 
-    const scimRouter = isAffirmative(process.env.GRIST_ENABLE_SCIM) ?
+    const enabled = isAffirmative(process.env.GRIST_ENABLE_SCIM);
+    if (enabled) {
+      await ensureScimAccount(this._dbManager);
+    }
+
+    const scimRouter = enabled ?
       buildScimRouter(this._dbManager, this._installAdmin) :
       () => {
         throw new ApiError("SCIM API is not enabled", 501);
@@ -3209,3 +3214,21 @@ type Part =
   "widgets";
 
 type CheckKey = Part | `!${Part}`;
+
+/**
+ * Creates the SCIM account if needed, and sets its API key to the value of GRIST_SCIM_API_KEY.
+ * This lets a deployment tool configure SCIM without the manual step of logging in as the
+ * account and creating a key (#2768). To rotate the key, change the value and restart.
+ */
+async function ensureScimAccount(dbManager: HomeDBManager) {
+  const email = process.env.GRIST_SCIM_EMAIL;
+  const apiKey = process.env.GRIST_SCIM_API_KEY;
+  if (!email || !apiKey) { return; }
+
+  const user = await dbManager.getUserByLoginWithRetry(email, {
+    profile: { email, name: "" },
+  });
+  if (user.apiKey === apiKey) { return; }
+  await dbManager.setApiKey(user.id, apiKey);
+  log.info("Set the API key of the SCIM account %s from GRIST_SCIM_API_KEY", email);
+}
