@@ -151,6 +151,35 @@ describe("AttachmentsWidget", function() {
     await checkState(["PDF", "foo2"], false); // false: attachment metadata un-deleted
   });
 
+  it("should allow downloading from the keyboard", async function() {
+    await gu.getCell(0, 2).click();
+    await gu.waitAppFocus();
+    await driver.sendKeys(Key.ENTER);
+    await driver.findContentWait(".test-pw-counter", /1 of 2/, 3000);
+
+    // Count clicks on the download link, and cancel them so that no download actually starts.
+    const download = await driver.find(".test-pw-download");
+    await driver.executeScript((elem: HTMLElement) => {
+      (window as any).testDownloadClicks = 0;
+      elem.addEventListener("click", (ev) => { ev.preventDefault(); (window as any).testDownloadClicks++; });
+      elem.focus();
+    }, download);
+    const getClicks = () => driver.executeScript(() => (window as any).testDownloadClicks);
+
+    // Space activates the link, as it would a button.
+    await driver.sendKeys(Key.SPACE);
+    await gu.waitToPass(async () => assert.equal(await getClicks(), 1));
+
+    // Enter activates it too, rather than closing the attachments editor.
+    await driver.sendKeys(Key.ENTER);
+    await gu.waitToPass(async () => assert.equal(await getClicks(), 2));
+    assert.isTrue(await driver.find(".test-pw-modal").isDisplayed());
+    assert.equal(await driver.find(".test-pw-counter").getText(), "1 of 2");
+
+    await driver.sendKeys(Key.ESCAPE);
+    await gu.waitToPass(async () => assert.isFalse(await driver.find(".test-pw-modal").isPresent()));
+  });
+
   it("should allow resizing thumbnails", async function() {
     const slider = await driver.find(".test-pw-thumbnail-size");
     assert.equal(
