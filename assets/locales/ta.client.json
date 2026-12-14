@@ -1957,8 +1957,8 @@
         "Field Format": "புலம் வடிவம்",
         "Spinner": "ச்பின்னர்",
         "Text": "உரை",
-        "max": "அதிகபட்சம்",
-        "min": "மணித்துளி"
+        "max": "max",
+        "min": "min"
     },
     "Reference": {
         "CELL FORMAT": "செல் வடிவம்",
