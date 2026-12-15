@@ -1599,6 +1599,23 @@ describe("FormView1", function() {
       await revert();
     });
 
+    it("pasting from the menu works", async function() {
+      await question("A").click();
+      await gu.waitAppFocus();
+      await clipboard.lockAndPerform(async (cb) => {
+        await cb.cut();
+        await question("C").rightClick();
+        await clickMenu("Paste");
+        // The menu reads the clipboard first, and waitForPaste doesn't cover that.
+        await gu.waitToPass(async () => {
+          assert.deepEqual(await labels(), ["B", "A", "C"]);
+        });
+        await gu.waitForPaste();
+      });
+      await gu.undo();
+      assert.deepEqual(await labels(), ["A", "B", "C"]);
+    });
+
     const checkInitial = async () => assert.deepEqual(await labels(), ["A", "B", "C"]);
     const checkNewCol = async () => {
       assert.equal(await selectedLabel(), "D");

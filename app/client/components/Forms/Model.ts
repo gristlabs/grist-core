@@ -130,20 +130,20 @@ export abstract class BoxModel extends Disposable {
   }
 
   /**
-   * Copies self and puts it into clipboard.
+   * Clears any cut marks, and returns self as JSON text for the clipboard.
    */
-  public async copySelf() {
+  public copySelf(): string {
     [...this.root().traverse()].forEach(box => box?.cut.set(false));
-    // Add this box as a json to clipboard.
-    await navigator.clipboard.writeText(JSON.stringify(this.toJSON()));
+    return JSON.stringify(this.toJSON());
   }
 
   /**
-   * Cuts self and puts it into clipboard.
+   * Marks self as cut, and returns it as JSON text for the clipboard.
    */
-  public async cutSelf() {
-    await this.copySelf();
+  public cutSelf(): string {
+    const text = this.copySelf();
     this.cut.set(true);
+    return text;
   }
 
   /**
