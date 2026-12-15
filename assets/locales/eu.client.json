@@ -1428,7 +1428,7 @@
         "Search Columns": "Bilatu zutabea"
     },
     "Importer": {
-        "New Table": "Taula berria",
+        "New table": "Taula berria",
         "Grist column": "Grist zutabea",
         "Import from file": "Inportatu fitxategitik",
         "Merge rows that match these fields:": "Batu ondorengo eremuekin bat datozen errenkadak:",
