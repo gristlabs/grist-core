@@ -634,7 +634,7 @@
         "Skip Import": "インポートをスキップ",
         "{{count}} unmatched field_other": "{{count}} 個の不一致フィールド",
         "Select fields to match on": "フィールドを選択",
-        "New table": "新しいテーブル",
+        "New Table": "新しいテーブル",
         "Skip": "スキップ",
         "Column Mapping": "列のマッピング",
         "Destination table": "宛先テーブル",
