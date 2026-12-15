@@ -1505,8 +1505,8 @@ export class HomeDBManager implements HomeDBAuth {
    *       not, throws an error.
    * - For setting userPrefs or userOrgPrefs:
    *     - These are user-specific setting, so are allowed with VIEW access
-   *       (that includes guests). Prefs are replaced in their entirety, not
-   *       merged.
+   *       (that includes guests, but not the anonymous user). Prefs are
+   *       replaced in their entirety, not merged.
    * - For setting orgPrefs:
    *     - These are not user-specific, so require UPDATE permissions.
    *
@@ -1530,7 +1530,11 @@ export class HomeDBManager implements HomeDBAuth {
         markPermissions = Permissions.SCHEMA_EDIT;
         modifyPrefs = true;
       } else if (key === "userPrefs" || key === "userOrgPrefs") {
-        // These keys only affect the current user.
+        // These keys only affect the current user. The anonymous user is shared by all
+        // logged-out visitors, so it can't have any.
+        if (scope.userId === this._usersManager.getAnonymousUserId()) {
+          throw new ApiError("anonymous user cannot save preferences", 403);
+        }
         modifyPrefs = true;
       } else {
         markPermissions = Permissions.SCHEMA_EDIT;

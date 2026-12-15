@@ -1,6 +1,6 @@
 import { Role } from "app/common/roles";
 import * as roles from "app/common/roles";
-import { getRealAccess, PermissionData, PermissionDelta, UserAPI } from "app/common/UserAPI";
+import { ANONYMOUS_USER_EMAIL, getRealAccess, PermissionData, PermissionDelta, UserAPI } from "app/common/UserAPI";
 import { Organization } from "app/gen-server/entity/Organization";
 import { Product } from "app/gen-server/entity/Product";
 import { User } from "app/gen-server/entity/User";
@@ -330,6 +330,26 @@ describe("ApiServerAccess", function() {
     const oid = await dbManager.testGetId("NASA");
     const url = `${homeUrl}/api/orgs/${oid}/access`;
     await testAllowNonOwnersToRemoveThemselves(url);
+  });
+
+  it("PATCH /api/orgs/{oid}/access does not allow the anonymous user to remove itself", async function() {
+    const oid = await dbManager.testGetId("NASA");
+    const url = `${homeUrl}/api/orgs/${oid}`;
+    let delta: PermissionDelta = { users: { [ANONYMOUS_USER_EMAIL]: "viewers" } };
+    let resp = await axios.patch(`${url}/access`, { delta }, chimpy);
+    assert.equal(resp.status, 200);
+
+    delta = { users: { [ANONYMOUS_USER_EMAIL]: null } };
+    resp = await axios.patch(`${url}/access`, { delta }, nobody);
+    assert.equal(resp.status, 403);
+    resp = await axios.get(url, nobody);
+    assert.equal(resp.status, 200);
+
+    // An owner can still remove the anonymous user.
+    resp = await axios.patch(`${url}/access`, { delta }, chimpy);
+    assert.equal(resp.status, 200);
+    resp = await axios.get(url, nobody);
+    assert.equal(resp.status, 403);
   });
 
   it("PATCH /api/orgs/{oid}/access returns 404 appropriately", async function() {

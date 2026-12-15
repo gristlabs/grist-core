@@ -866,7 +866,9 @@ export class UsersManager {
       ...Object.keys(foundUserIdDelta),
       ...Object.keys(notFoundUserEmailDelta),
     ];
+    // The anonymous user is shared by all logged-out visitors, so none of them may remove it.
     const removingSelf =
+      userId !== this.getAnonymousUserId() &&
       userIdsAndEmails.length === 1 &&
       userIdsAndEmails[0] === String(userId) &&
       delta.maxInheritedRole === undefined &&
