@@ -3,7 +3,6 @@
 from __future__ import absolute_import
 
 import datetime
-import decimal as _decimal
 import math as _math
 import operator
 import random
@@ -45,38 +44,31 @@ def _chain_numeric_or_date(*values_or_iterables):
       yield v
 
 
-# Rounding works in decimal on the number read to 15 significant digits, as Excel reads it:
-# 0.3 is 0.3, not 0.29999999999999998890, and 147.7*50 is 7385, not 7384.999999999999.
-# With binary floats, ROUNDDOWN(0.3, 1) returned 0.2 and FLOOR(0.15, 0.05) returned 0.1.
-def _dec(x):
-  x = float(x)
-  int(x)    # inf and nan raise here (OverflowError, ValueError), as before
-  return _decimal.Decimal(format(x, '.15g'))
-
-_wide = _decimal.Context(prec=400)   # room for every float's digits (1e308 has 309)
-
-def _float(d):
-  f = float(d)
-  if _math.isinf(f):
-    raise OverflowError("result too large")
-  return f + 0.0    # + 0.0 turns -0.0 into 0.0, as the float code returned
+# Dividing or multiplying floats often lands just off the exact result: 0.3 / 0.1 is
+# 2.9999999999999996. Reading the number at 15 significant digits, as Excel does, gives 3.
+# Numbers from 1e15 up are left alone, since 15 digits would change their whole part.
+def _clean(x):
+  return float('%.15g' % x) if -1e15 < x < 1e15 else x
 
 def _round_places(value, places, rounding):
-  d, places = _dec(value), int(places)
-  if d.as_tuple().exponent >= -places:
-    return d    # nothing past that place: no rounding needed
-  r = d.quantize(_decimal.Decimal(1).scaleb(-places), rounding=rounding, context=_wide)
-  _float(r)   # a result too large for a float raises OverflowError, as before
-  return r
+  if places > 0:
+    p = 10 ** places
+    scaled = float(value) * p
+    # From 2**53 up, floats are whole numbers: the value has no digits past this place.
+    if 2 ** 53 <= abs(scaled) < float('inf'):
+      return float(value)
+    return int(rounding(_clean(scaled))) / p
+  factor = 10 ** -places
+  return int(rounding(_clean(float(value) / factor))) * factor
 
-def _to_multiple(value, factor, rounding):
-  float(value) / factor   # a zero factor raises ZeroDivisionError (shown as #DIV/0!), as before
-  q = _wide.divide(_dec(value), _dec(factor)).to_integral_value(rounding=rounding, context=_wide)
-  return int(q) * factor if isinstance(factor, int) else _float(_wide.multiply(q, _dec(factor)))
+def _round_multiple(value, factor, rounding):
+  result = int(rounding(_clean(float(value) / factor))) * factor
+  # Clean up 3 * 0.1 = 0.30000000000000004, but keep all the digits of a factor like 1/3.
+  return _clean(result) if isinstance(factor, float) and _clean(factor) == factor else result
 
-def _int_places(places):
-  # The float code returned an int for a whole-number int places <= 0 (10**-places is an int then).
-  return places <= 0 and not isinstance(places, float)
+def _round_half_away(value):
+  whole = int(value)
+  return whole + (1 if value > 0 else -1) if abs(value - whole) >= 0.5 else whole
 
 def _round_toward_zero(value):
   return _math.floor(value) if value >= 0 else _math.ceil(value)
@@ -217,12 +209,14 @@ def CEILING(value, factor=1):
   0.07
   >>> CEILING(-0.05, 0.1)
   0.0
+  >>> CEILING(1, 1/3)
+  1.0
   >>> CEILING(5, 0)
   Traceback (most recent call last):
     ...
   ZeroDivisionError: float division by zero
   """
-  return _to_multiple(value, factor, _decimal.ROUND_CEILING)
+  return _round_multiple(value, factor, _math.ceil)
 
 def COMBIN(n, k):
   """
@@ -361,10 +355,12 @@ def FLOOR(value, factor=1):
   0.15
   >>> FLOOR(0.3, 0.1)
   0.3
+  >>> FLOOR(0.5, 1/3) == 1/3
+  True
   """
   if (factor < 0) != (value < 0):
     raise ValueError("factor argument invalid")
-  return _to_multiple(value, factor, _decimal.ROUND_FLOOR)
+  return _round_multiple(value, factor, _math.floor)
 
 def _gcd(a, b):
   while a != 0:
@@ -517,10 +513,12 @@ def MROUND(value, factor):
   0.2
   >>> MROUND(-0.15, -0.1)
   -0.2
+  >>> MROUND(1, 1/3)
+  1.0
   """
   if (factor < 0) != (value < 0):
     raise ValueError("factor argument invalid")
-  return _to_multiple(value, factor, _decimal.ROUND_HALF_UP)
+  return _round_multiple(value, factor, _round_half_away)
 
 def MULTINOMIAL(value1, *more_values):
   """
@@ -715,8 +713,14 @@ def ROUND(value, places=0):
   0.0
   >>> ROUND(1e300, 2)
   1e+300
+  >>> ROUND(1.7976931348623157e308)
+  1.7976931348623157e+308
+  >>> ROUND(5000000000000001)
+  5000000000000001.0
+  >>> ROUND(1, 23)
+  1.0
   """
-  return _float(_round_places(value, places, _decimal.ROUND_HALF_UP))
+  return float(_round_places(value, places, _round_half_away))
 
 
 def ROUNDDOWN(value, places=0):
@@ -745,9 +749,10 @@ def ROUNDDOWN(value, places=0):
   0.0
   >>> ROUNDDOWN(3.7, 0.0)
   3.0
+  >>> ROUNDDOWN(1234567890123456, 0)
+  1234567890123456
   """
-  r = _round_places(value, places, _decimal.ROUND_DOWN)
-  return int(r) if _int_places(places) else _float(r)
+  return _round_places(value, places, _round_toward_zero)
 
 def ROUNDUP(value, places=0):
   """
@@ -769,9 +774,10 @@ def ROUNDUP(value, places=0):
   0.07
   >>> ROUNDUP(3*1.09 - 3*0.09, 2)
   3.0
+  >>> ROUNDUP(1234567890123454, 0)
+  1234567890123454
   """
-  r = _round_places(value, places, _decimal.ROUND_UP)
-  return int(r) if _int_places(places) else _float(r)
+  return _round_places(value, places, _round_away_from_zero)
 
 def SERIESSUM(x, n, m, a):
   """
