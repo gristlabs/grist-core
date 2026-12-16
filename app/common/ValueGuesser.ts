@@ -5,12 +5,10 @@ import { isObject } from "app/common/gristTypes";
 import { countIf } from "app/common/gutil";
 import { NumberFormatOptions } from "app/common/NumberFormat";
 import NumberParse from "app/common/NumberParse";
-import { dateTimeWidgetOptions, guessDateFormat } from "app/common/parseDate";
+import { dateTimeWidgetOptions, guessDateFormat, parseExactFormat } from "app/common/parseDate";
 import { MetaRowRecord } from "app/common/TableData";
 import { createFormatter } from "app/common/ValueFormatter";
 import { createParserRaw, ValueParser } from "app/common/ValueParser";
-
-import * as moment from "moment-timezone";
 
 interface GuessedColInfo {
   type: string;
@@ -164,7 +162,7 @@ class DateGuesser extends ValueGuesser<number> {
   // Note that this parsing is much stricter than parseDate to prevent loss of information.
   // Dates which can be parsed by parseDate based on the guessed widget options may not be parsed here.
   public parse(value: string): number | string {
-    const m = moment.tz(value, this._format, true, this._tz);
+    const m = parseExactFormat(value, this._format, this._tz);
     return m.isValid() ? m.valueOf() / 1000 : value;
   }
 }

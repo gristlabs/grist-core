@@ -8,8 +8,8 @@ const exec = util.promisify(childProcess.exec);
 const org = "grist-labs";
 const expirationSec = 30 * 24 * 60 * 60;  // 30 days
 
-function getAppName() {
-  return sanitizeName(getBranchName(), {
+function getAppName(branchName = getBranchName()) {
+  return sanitizeName(branchName, {
     prefix: "grist-",
     maxLength: 62,
     separator: "-",
@@ -69,7 +69,9 @@ async function main() {
   deploy:   create (if needed) and deploy fly app grist-{BRANCH_NAME}.
   destroy:  destroy fly app grist-{BRANCH_NAME}
   clean:    destroy all grist-* fly apps whose time has come
-            (according to FLY_DEPLOY_EXPIRATION env var set at deploy time)
+            (according to FLY_DEPLOY_EXPIRATION env var set at deploy time),
+            and, with GITHUB_TOKEN set, this repo's apps whose pull request is
+            closed or no longer has the 'preview' label
 
   DRYRUN=1 in environment will show what would be done
 `);
@@ -132,6 +134,7 @@ async function prepConfig(name, volName) {
     .replace(/{APP_NAME}/g, name)
     .replace(/{VOLUME_NAME}/g, volName)
     .replace(/{FLY_DEPLOY_EXPIRATION}/g, expiration)
+    .replace(/{FLY_DEPLOY_REPO}/g, process.env.GITHUB_REPOSITORY || "")
 
     // If there are any process.env vars starting with "FLY_ENV__",
     // append them (without the prefix) at the point after the line
@@ -207,27 +210,55 @@ async function runAction(cmd) {
   });
 }
 
+// Names of apps that fly-deploy.yml deploys for open pull requests with the 'preview' label.
+async function getPreviewAppNames() {
+  const {GITHUB_REPOSITORY, GITHUB_TOKEN} = process.env;
+  const names = new Set();
+  for (let page = 1; ; page++) {
+    const url = `https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls?state=open&base=main&per_page=100&page=${page}`;
+    const resp = await fetch(url, {headers: {Authorization: `Bearer ${GITHUB_TOKEN}`}});
+    if (!resp.ok) {
+      throw new Error(`Listing pull requests failed: ${resp.status} ${await resp.text()}`);
+    }
+    const prs = await resp.json();
+    for (const pr of prs) {
+      if (pr.head.repo && pr.labels.some(label => label.name === "preview")) {
+        names.add(getAppName(`${pr.head.repo.full_name}-${pr.head.ref}`));
+      }
+    }
+    if (prs.length < 100) { break; }
+  }
+  return names;
+}
+
 async function findStaleApps() {
   const {stdout} = await runFetch(`flyctl apps list -j`);
   const list = JSON.parse(stdout);
+  // Fetched after listing apps, so that an app deployed meanwhile has its pull request here.
+  const repo = process.env.GITHUB_REPOSITORY;
+  const previewAppNames = (repo && process.env.GITHUB_TOKEN) ? await getPreviewAppNames() : null;
   const appNames = [];
   for (const app of list) {
     if (app.Organization?.Slug !== org) {
       continue;
     }
     const {stdout} = await runFetch(`flyctl config display -a ${app.Name}`);
-    const expiration = JSON.parse(stdout).env?.FLY_DEPLOY_EXPIRATION;
+    const env = JSON.parse(stdout).env;
+    const expiration = env?.FLY_DEPLOY_EXPIRATION;
     if (!expiration) {
       continue;
     }
-    const expired = (Date.now() > Number(new Date(expiration)));
-    if (isNaN(expired)) {
+    const expiresAt = Number(new Date(expiration));
+    if (isNaN(expiresAt)) {
       console.warn(`Skipping ${app.Name} with invalid expiration ${expiration}`);
-    } else if (!expired) {
-      console.log(`Skipping ${app.Name}; not reached expiration of ${expiration}`);
-    } else {
+    } else if (Date.now() > expiresAt) {
       console.log(`Will clean ${app.Name}; expired at ${expiration}`);
       appNames.push(app.Name);
+    } else if (previewAppNames && env.FLY_DEPLOY_REPO === repo && !previewAppNames.has(app.Name)) {
+      console.log(`Will clean ${app.Name}; no open pull request with the 'preview' label`);
+      appNames.push(app.Name);
+    } else {
+      console.log(`Skipping ${app.Name}; not reached expiration of ${expiration}`);
     }
   }
   return appNames;

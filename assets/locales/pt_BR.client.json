@@ -1399,8 +1399,8 @@
         "Field Format": "Formato do campo",
         "Spinner": "Girador",
         "Text": "Texto",
-        "max": "máximo",
-        "min": "mínimo"
+        "max": "máx.",
+        "min": "mín."
     },
     "TypeTransformation": {
         "Preview": "Prévisualizar",

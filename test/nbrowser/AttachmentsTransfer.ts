@@ -49,6 +49,27 @@ describe("AttachmentsTransfer", function() {
       assert.isTrue(await noStoresWarning().isDisplayed());
     });
 
+    it("should not fail when the page is left before stores are listed", async function() {
+      await driver.find(".test-tools-raw").click();
+      await gu.waitForUrl(/data/);
+      // Hold back the list of stores until the settings page is gone.
+      await driver.executeScript(() => {
+        const proto = Object.getPrototypeOf((window as any).gristDocPageModel.gristDoc.get().docApi);
+        const getAttachmentStores = proto.getAttachmentStores;
+        proto.getAttachmentStores = () => new Promise((resolve) => {
+          (window as any).listStores = () => {
+            proto.getAttachmentStores = getAttachmentStores;
+            resolve({ stores: [] });
+          };
+        });
+      });
+      await gu.openDocumentSettings();
+      await driver.find(".test-tools-raw").click();
+      await gu.waitForUrl(/data/);
+      await driver.executeScript(() => (window as any).listStores());
+      await gu.checkForErrors();
+    });
+
     it("should hide section for non owner", async function() {
       // Now login as editor and viewer, and make sure section is hidden.
       const homeApi = session.createHomeApi();

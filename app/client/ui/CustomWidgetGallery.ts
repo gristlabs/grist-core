@@ -178,14 +178,13 @@ class CustomWidgetGallery extends Disposable {
     ];
     try {
       const remoteWidgets = await this._gristDoc.appModel.topAppModel.getWidgets();
-      if (this.isDisposed()) { return; }
-
       widgets.push(...remoteWidgets
         .filter(({ published }) => published !== false)
         .sort((a, b) => a.name.localeCompare(b.name)));
     } catch (e) {
       reportError(e);
     }
+    if (this.isDisposed()) { return; }
 
     this._widgets.set(widgets.map(w => ({ ...w, cleanText: getWidgetCleanText(w) })));
     this._selectedWidgetId.set(this._savedWidgetId.get());

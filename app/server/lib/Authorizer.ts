@@ -592,7 +592,7 @@ export async function addRequestUser(
     const locale = mreq.authSession?.identifiedUser?.locale || mreq.user?.options?.locale;
     if (locale) {
       mreq.language = locale;
-      // This is a synchronous call (as it was configured with initImmediate: false).
+      // This is a synchronous call (as it was configured with initAsync: false).
       mreq.i18n.changeLanguage(mreq.language).catch(() => {});
     }
   }

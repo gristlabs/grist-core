@@ -1991,12 +1991,12 @@ class ObsRulePart extends Disposable {
     const emptyPerms = emptyPermissionSet();
     this.ruleStatus = Computed.create(this, (use) => {
       if (use(this._error)) { return RuleStatus.Invalid; }
-      if (use(this._checkPending)) { return RuleStatus.CheckPending; }
-      return getChangedStatus(
-        use(this._aclFormula) !== (this._rulePart?.aclFormula ?? "") ||
+      const changed = use(this._aclFormula) !== (this._rulePart?.aclFormula ?? "") ||
         use(this._memo) !== (this._rulePart?.memo ?? "") ||
-        !isEqual(use(this._permissions), this._rulePart?.permissions ?? emptyPerms),
-      );
+        !isEqual(use(this._permissions), this._rulePart?.permissions ?? emptyPerms);
+      // A saved rule being rechecked is still saved.
+      if (changed && use(this._checkPending)) { return RuleStatus.CheckPending; }
+      return getChangedStatus(changed);
     });
     // The formula may be invalid from the beginning. Make sure we show errors in this
     // case.

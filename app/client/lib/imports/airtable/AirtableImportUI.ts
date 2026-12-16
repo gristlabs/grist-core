@@ -592,8 +592,8 @@ Your token is never sent to Grist's servers, and is only used to make API calls 
     void this._doAsyncWork(async () => {
       try {
         const payload = await this._oauth2ClientsApi.fetchToken();
-        this._isOAuthConfigured.set(true);
         if (this.isDisposed()) { return; }
+        this._isOAuthConfigured.set(true);
         this._handleTokenPayload(payload);
       } catch (err) {
         if (this.isDisposed()) { return; }

@@ -1199,8 +1199,8 @@
         "Default currency ({{defaultCurrency}})": "Валюта по умолчанию ({{defaultCurrency}})",
         "Decimals": "Десятичные",
         "Text": "Текст",
-        "max": "максимум",
-        "min": "минимум",
+        "max": "макс.",
+        "min": "мин.",
         "Spinner": "Спиннер",
         "Field Format": "Формат поля"
     },

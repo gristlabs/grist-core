@@ -131,13 +131,14 @@ const cssNumericSpinner = styled("div", `
 `);
 
 const cssNumLabel = styled("div", `
+  position: absolute;
+  left: 8px;
   color: ${theme.lightText};
-  flex-shrink: 0;
-  padding-left: 8px;
-  pointer-events: none;
 `);
 
+// Positioned to stack the input over the label, so that a click on the label lands on the input.
 const cssNumInput = styled("input", `
+  position: relative;
   flex-grow: 1;
   padding: 4px 32px 4px 8px;
   width: 100%;

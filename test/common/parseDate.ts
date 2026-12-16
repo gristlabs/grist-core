@@ -491,6 +491,15 @@ describe("parseDate", function() {
       assert.deepEqual(guessDateFormat(["01/01/2020", "20/01/2020"]), "DD/MM/YYYY");
       assert.deepEqual(guessDateFormat(["01/01/2020", "01/20/2020"]), "MM/DD/YYYY");
 
+      // A format without leading zeros covers dates that have them, so the last date here
+      // still settles the order of day and month.
+      assert.deepEqual(guessDateFormats(["01/02/2020", "02/03/2020", "25/1/2020"]), ["DD/M/YYYY"]);
+      // The same goes when a single date has leading zeros in some places and not others.
+      assert.deepEqual(
+        guessDateFormats(["13/1/2020 9:30", "1/5/2020 09:30", "3/5/2020 09:30", "2/6/2020 9:30"]),
+        ["D/M/YYYY H:mm"],
+      );
+
       // Not a date at all, guess YYYY-MM-DD as the default.
       assert.deepEqual(guessDateFormats(["foo bar"]), null);
       assert.deepEqual(guessDateFormat(["foo bar"]), "YYYY-MM-DD");

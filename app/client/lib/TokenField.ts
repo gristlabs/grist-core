@@ -158,14 +158,17 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
             null
           ),
           dom.onKeyDown({
-            Escape$: (ev) => { this._acHolder.clear(); },
+            // preventDefault() stops a search input from clearing its text on Escape.
+            Escape$: (ev) => { ev.preventDefault(); this._acHolder.clear(); },
             Enter$: ev => addSelectedItem() && stop(ev),
             ArrowDown$: openAutocomplete,
             Tab$: ev => addSelectedItem() && stop(ev),
           }),
           dom.on("input", openAutocomplete),
-          dom.attr("type", "text"),
-          dom.attr("autocomplete", "new-password"),  // Disable autocomplete and password manager dropdowns.
+          // Password managers skip search inputs. Bitwarden treats a text input with
+          // "new-password" as a password field (https://github.com/bitwarden/clients/pull/23722).
+          dom.attr("type", "search"),
+          dom.attr("autocomplete", "new-password"),  // Disable autocomplete dropdowns.
           // More context on this:
           // https://adamsilver.io/blog/stopping-chrome-from-ignoring-autocomplete-off/
           testId("tokenfield-input"),
@@ -706,6 +709,9 @@ const cssTokenInput = styled("input", `
   border: none;
   outline: none;
   line-height: inherit;
+  &::-webkit-search-cancel-button {
+    display: none;
+  }
 `);
 
 // This class is applied to tokens and the input box on start of dragging, to use them as drag

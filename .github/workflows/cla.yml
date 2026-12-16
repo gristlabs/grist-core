@@ -1,14 +1,14 @@
-# Workflow body from https://github.com/contributor-assistant/github-action
-
+# Checks that pull request authors have signed the CLA, and records signatures.
+# Runs in the base repo's context; it never runs code from the pull request.
 name: "CLA Assistant"
 on:
+  workflow_run:
+    workflows: ["CLA Trigger"]
+    types: [completed]
   issue_comment:
     types: [created]
-  pull_request_target:
-    types: [opened,closed,synchronize]
 
 permissions:
-  actions: write
   contents: write
   pull-requests: write
   statuses: write
@@ -16,13 +16,37 @@ permissions:
 jobs:
   CLAAssistant:
     runs-on: ubuntu-latest
+    if: |
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+       (github.event.comment.body == 'recheck' ||
+        github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'))
     steps:
+      - name: Find the pull request
+        id: pr
+        if: github.event_name == 'workflow_run'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd  # v8
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const prs = await github.paginate(github.rest.pulls.list, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              head: `${run.head_repository.owner.login}:${run.head_branch}`,
+            });
+            const pr = prs.find(p => p.head.sha === run.head_sha);
+            if (!pr) {
+              core.setFailed(`No open pull request has head ${run.head_sha}`);
+              return;
+            }
+            core.setOutput('number', pr.number);
       - name: "CLA Assistant"
-        if: (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA') || github.event_name == 'pull_request_target'
-        uses: contributor-assistant/github-action@v2.6.1
+        uses: gristlabs/cla-action@4eac14e29772ca14feee3b1e996a29e83b14b6ed
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          pr-number: ${{ steps.pr.outputs.number || github.event.issue.number }}
           path-to-signatures: '.github/cla/signatures.json'
           path-to-document: 'https://github.com/gristlabs/grist-core/blob/main/.github/cla/individual-cla.md'
           branch: 'main'

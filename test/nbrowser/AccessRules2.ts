@@ -841,6 +841,27 @@ describe("AccessRules2", function() {
     await revertAccessRules();
   });
 
+  it("should not count rules being rechecked as unsaved changes", async function() {
+    const mainSession = await gu.session().teamSite.user("user1").login();
+    await mainSession.loadDoc(`/doc/${docId}`);
+
+    // Hold every formula check, as a slow server would.
+    await driver.executeScript(`
+      const docComm = window.gristDocPageModel.gristDoc.get().docComm;
+      window.testHeldChecks = 0;
+      docComm.checkAclFormula = () => { window.testHeldChecks++; return new Promise(() => {}); };
+    `);
+
+    // Opening the page rechecks the saved rules, which are still saved.
+    await startEditingAccessRules();
+    assert.isAbove(await driver.executeScript("return window.testHeldChecks"), 0);
+    assert.equal(await driver.find(".test-rules-non-save").getText(), "Saved");
+
+    // Leaving the page doesn't ask about unsaved changes.
+    await gu.openPage("Access");
+    assert.equal(await gu.getCurrentPageName(), "Access");
+  });
+
   it("should have a working dots menu", async function() {
     const mainSession = await gu.session().teamSite.user("user1").login();
     await mainSession.loadDoc(`/doc/${docId}/p/3`);

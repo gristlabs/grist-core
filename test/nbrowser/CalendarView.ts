@@ -284,11 +284,10 @@ describe("CalendarView", function() {
     assert.isNotNull(before);
 
     // Drag the event body downward. Jiggle first so TUI registers the drag start. If the grid is
-    // still settling the press can land on the wrong pixel: TUI then ignores the gesture entirely
-    // and nothing is written, so retry rather than waiting on a write that will never come. Each
-    // attempt first resets the row to its starting time, so a retry drags from the same place and
-    // the duration check below stays meaningful. The calendar can redraw the event, so each try
-    // finds it again. (waitToPass re-runs the body until it passes.)
+    // still settling the press can land on the wrong pixel and the event is not moved, so retry.
+    // Each attempt first resets the row to its starting time, so a retry drags from the same place
+    // and the duration check below stays meaningful. The calendar can redraw the event, so each
+    // try finds it again. (waitToPass re-runs the body until it passes.)
     const rowId = await driver.executeScript<number>(`
       const table = window.gristDocPageModel.gristDoc.get().docData.getTable("Table1");
       return table.getRowIds().find(id => table.getValue(id, "Label") === "DragMe");
@@ -483,6 +482,16 @@ describe("CalendarView", function() {
     await dismissCalendarPopup();
     await driver.find(".test-calendar-perspective-day").click();
     await driver.find(".test-calendar-today").click();
+    // Showing today scrolls the time grid smoothly to the current time. Let that finish, or it
+    // can move the grid under a later drag.
+    await driver.wait(() => driver.executeScript(`
+      const grid = document.querySelector(".toastui-calendar-panel.toastui-calendar-time");
+      const now = document.querySelector(".toastui-calendar-timegrid-now-indicator");
+      if (!grid || !now) { return false; }
+      const top = now.offsetTop - grid.offsetHeight / 2;
+      const maxTop = grid.scrollHeight - grid.clientHeight;
+      return Math.abs(grid.scrollTop - Math.max(0, Math.min(top, maxTop))) < 2;
+    `), 2000);
     for (let i = 0; i < daysAhead; i++) { await driver.find(".test-calendar-next").click(); }
     return moment(new Date(await getCalendarDate())).format("YYYY-MM-DD");
   }
