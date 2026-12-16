@@ -1560,7 +1560,8 @@
         "Row IDs are stable and unique numeric identifiers, used by reference columns to identify records.": "Row IDs are stable and unique numeric identifiers, used by reference columns to identify records.",
         "To configure your calendar, select columns for start/end dates and event titles. Note each column's type.": "To configure your calendar, select columns for start/end dates and event titles. Note each column's type.",
         "Editors can edit structure, so they, like Owners, may bypass table and column access rules and read and change any data in this document. Turn off structure editing in Access Rules to limit them.": "Editors can edit structure, so they, like Owners, may bypass table and column access rules and read and change any data in this document. Turn off structure editing in Access Rules to limit them.",
-        "This widget is one file of HTML and JavaScript, saved in this document. It reads the rows of the table you pick.": "This widget is one file of HTML and JavaScript, saved in this document. It reads the rows of the table you pick."
+        "This widget is one file of HTML and JavaScript, saved in this document. It reads the rows of the table you pick.": "This widget is one file of HTML and JavaScript, saved in this document. It reads the rows of the table you pick.",
+        "Use tables from other documents and keep them in sync.": "Use tables from other documents and keep them in sync."
     },
     "DescriptionConfig": {
         "DESCRIPTION": "DESCRIPTION",
@@ -3491,7 +3492,8 @@
         "Connect an AI provider": "Connect an AI provider",
         "Connect email delivery": "Connect email delivery",
         "Invite emails": "Invite emails",
-        "Use a plan with automations": "Use a plan with automations"
+        "Use a plan with automations": "Use a plan with automations",
+        "Table syncing": "Table syncing"
     },
     "VersionFooter": {
         "Compare editions": "Compare editions",
@@ -3768,5 +3770,28 @@
         "AI Assistant": "AI Assistant",
         "Enable the AI Assistant on this site": "Enable the AI Assistant on this site",
         "When off, nobody on this site can use the AI Assistant.": "When off, nobody on this site can use the AI Assistant."
+    },
+    "TableSyncCore": {
+        "Available in full Grist.": "Available in full Grist.",
+        "Enterprise": "Enterprise",
+        "Learn more": "Learn more",
+        "Sync tables between documents with full Grist.": "Sync tables between documents with full Grist."
+    },
+    "TableSyncParts": {
+        "Close": "Close",
+        "Cross-document tables": "Cross-document tables",
+        "Employees": "Employees",
+        "Expense Tracker": "Expense Tracker",
+        "HR": "HR",
+        "HR Directory": "HR Directory",
+        "Keep a table in one document and use it in many others. Each copy is read-only and updates when the source changes, so everyone works from the same list.": "Keep a table in one document and use it in many others. Each copy is read-only and updates when the source changes, so everyone works from the same list.",
+        "Keep tables in sync across documents": "Keep tables in sync across documents",
+        "Learn more": "Learn more",
+        "Name": "Name",
+        "New": "New",
+        "Ops": "Ops",
+        "Payroll": "Payroll",
+        "Sales": "Sales",
+        "Team": "Team"
     }
 }
