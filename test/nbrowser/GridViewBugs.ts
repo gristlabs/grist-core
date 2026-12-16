@@ -1,9 +1,9 @@
 import { DocCreationInfo } from "app/common/DocListAPI";
 import { UserAPI } from "app/common/UserAPI";
 import * as gu from "test/nbrowser/gristUtils";
-import { setupTestSuite } from "test/nbrowser/testUtils";
+import { server, setupTestSuite } from "test/nbrowser/testUtils";
 
-import { assert, driver } from "mocha-webdriver";
+import { assert, driver, Key } from "mocha-webdriver";
 
 describe("GridViewBugs", function() {
   this.timeout("20s");
@@ -89,5 +89,47 @@ describe("GridViewBugs", function() {
     await gu.selectSectionByTitle("TODO");
     // This throws an error, as the cell is not rendered.
     assert.equal(await gu.getCell(0, 2).getText(), "2021-09-27 Mo\n2021-10-04 Mo");
+  });
+
+  describe("inserting rows on a slow connection", function() {
+    before(async function() {
+      if (server.isExternalServer()) { this.skip(); }
+      await session.tempDoc(cleanup, "Hello.grist");
+    });
+
+    const insertRowAfter = async () => gu.sendKeys(Key.chord(await gu.modKey(), Key.ENTER));
+
+    it("should leave the cursor alone if it has moved to another row", async function() {
+      await gu.getCell("A", 3).click();
+      await server.pauseUntil(async () => {
+        await insertRowAfter();
+        await gu.getCell("A", 1).click();
+      });
+      await gu.waitForServer();
+      assert.deepEqual(await gu.getCursorPosition(), { rowNum: 1, col: 0 });
+      assert.equal(await gu.getGridRowCount(), 6);
+      await gu.undo();
+    });
+
+    it("should leave the cursor alone if it has moved to another column", async function() {
+      await gu.getCell("A", 3).click();
+      await server.pauseUntil(async () => {
+        await insertRowAfter();
+        await gu.getCell("B", 3).click();
+      });
+      await gu.waitForServer();
+      assert.deepEqual(await gu.getCursorPosition(), { rowNum: 3, col: 1 });
+      await gu.undo();
+    });
+
+    it("should move the cursor to the last row inserted", async function() {
+      await gu.getCell("A", 1).click();
+      await server.pauseUntil(async () => {
+        await insertRowAfter();
+        await insertRowAfter();
+      });
+      await gu.waitForServer();
+      assert.deepEqual(await gu.getCursorPosition(), { rowNum: 3, col: 0 });
+    });
   });
 });
