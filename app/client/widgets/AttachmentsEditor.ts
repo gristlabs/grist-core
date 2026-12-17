@@ -182,6 +182,7 @@ export class AttachmentsEditor extends NewBaseEditor {
             this.options.readonly ? null : [
               cssButton(cssButtonIcon("FieldAttachment"), t("Add"),
                 dom.on("click", () => this._select()),
+                clickOnEnter(),
                 testId("pw-add"),
               ),
               dom.maybe(this._selected, () =>
@@ -189,6 +190,7 @@ export class AttachmentsEditor extends NewBaseEditor {
                   // Removing replaces or removes this button, which drops the focus. Take it back
                   // right away so that the next key reaches the editor.
                   dom.on("click", (ev, elem) => { this._remove(); FocusLayer.grabFocus(elem); }),
+                  clickOnEnter(),
                   testId("pw-remove"),
                 ),
               ),
@@ -377,6 +379,12 @@ const cssHeader = styled("div", `
     }
   }
 `);
+
+// Buttons in the editor see Enter before the editor does, which would otherwise close the editor
+// and cancel the button's own click. Click them ourselves instead.
+function clickOnEnter() {
+  return dom.onKeyDown({ Enter: (_ev, elem) => elem.click() });
+}
 
 const cssCloseButton = styled("div", `
   padding: 6px;
