@@ -110,6 +110,7 @@ export default class BaseView extends DisposableWithEvents {
   private _filteredRowSource: rowset.FilteredRowSource;
   private _newRowSource: rowset.RowSource;
   private _isLoading: ko.Observable<boolean>;
+  private _lastInsertedRowId: number | undefined;
   private _pendingCursorPos: { cursorPos: CursorPos, showFirstRowIfRowMissing: boolean } | null;
   protected _isPrinting: ko.Observable<boolean>;
 
@@ -594,7 +595,8 @@ export default class BaseView extends DisposableWithEvents {
 
   /**
    * Insert a new row immediately before the row at the given index if given an Integer. Otherwise
-   * insert a new row at the end.
+   * insert a new row at the end. Moves the cursor to the new row, unless it has been moved
+   * elsewhere in the meantime.
    */
   public insertRow(index?: number): Promise<number> | undefined {
     if (this.gristDoc.isReadonly.get()) {
@@ -607,12 +609,20 @@ export default class BaseView extends DisposableWithEvents {
     const rowId = index != null ? this.viewData.getRowId(index) : undefined;
     const insertPos = Number.isInteger(rowId) ?
       this.tableModel.tableData.getValue(rowId, "manualSort") : null;
+    const origRowId = this.cursor.rowId.peek();
+    const origFieldIndex = this.cursor.fieldIndex.peek();
 
     return this.sendTableAction(["AddRecord", null, { manualSort: insertPos }])!
       .then((rowId) => {
         if (!this.isDisposed()) {
           this._exemptFromFilterRows.addExemptRow(rowId);
-          this.setCursorPos({ rowId });
+          // If several rows are inserted quickly, the cursor may be on the previous one.
+          const cursorRowId = this.cursor.rowId.peek();
+          if (this.cursor.fieldIndex.peek() === origFieldIndex &&
+            (cursorRowId === origRowId || cursorRowId === this._lastInsertedRowId)) {
+            this.setCursorPos({ rowId });
+            this._lastInsertedRowId = rowId;
+          }
         }
         return rowId;
       });
