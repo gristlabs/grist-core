@@ -194,8 +194,7 @@ export function descriptionInfoTooltip(
       // implementation (some of them start).
       cssTooltipCorner(testId("tooltip-origin")),
       testId(`${testPrefix}-info-tooltip-popup`),
-      // No tabindex: a focusable tip steals focus on mousedown and breaks
-      // drag-to-select (and, with openOnFocus, can dismiss via trigger blur).
+      { tabIndex: "-1" },
     ), {
       closeDelay: 200,
       openOnClick: true,
