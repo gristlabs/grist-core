@@ -1,8 +1,7 @@
 /**
  * Info-tooltip widgets that compose low-level hover/transient tips with a11y labels.
  *
- * Kept separate from tooltips.ts so that module does not depend on a11yLabels
- * (a11yLabels already imports tooltip primitives, which would form a cycle).
+ * Kept separate from tooltips.ts to avoid circular dependency issues with a11yLabels.
  */
 
 import { FocusLayer } from "app/client/lib/FocusLayer";
@@ -78,7 +77,7 @@ function buildClickableInfoTooltip(
             return cssInfoTooltipPopup(
               cssInfoTooltipPopupCloseButton(
                 { type: "button" },
-                iconLabel(t("Close")),
+                iconLabel(t("Close"), { showTooltip: false }),
                 icon("CrossSmall"),
                 dom.on("click", () => ctl.close()),
                 testId("info-tooltip-close"),
@@ -188,7 +187,6 @@ export function descriptionInfoTooltip(
     testId(`${testPrefix}-info-tooltip`),
     dom.on("mousedown", e => e.stopPropagation()),
     dom.on("click", e => e.stopPropagation()),
-    // Name only; description tip (with test hooks) is attached below.
     iconLabel(t("Info"), { showTooltip: false }),
     hoverTooltip(() => cssInfoTooltipTransientPopup(
       makeLinks(content),
@@ -213,7 +211,7 @@ export function descriptionInfoTooltip(
  * Build a handy button for closing a tooltip.
  */
 export function tooltipCloseButton(ctl: ITooltipControl): HTMLElement {
-  return cssTooltipCloseButton(icon("CrossSmall"), iconLabel(t("Close")),
+  return cssTooltipCloseButton(icon("CrossSmall"), iconLabel(t("Close"), { showTooltip: false }),
     dom.on("mousedown", (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
