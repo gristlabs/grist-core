@@ -1647,8 +1647,6 @@
     },
     "GridView": {
         "Click to insert": "Cliquer pour insérer",
-        "row {{rowNum}} {{colName}}": "ligne {{rowNum}} {{colName}}",
-        "row {{rowNum}} {{colName}} (new row)": "ligne {{rowNum}} {{colName}} (nouvelle ligne)",
         "ID": "ID"
     },
     "SupportGristPage": {
@@ -2757,7 +2755,13 @@
         "Shortcut to close the inner left panel": "Raccourci pour fermer le panneau latéral gauche",
         "Shortcut to open the inner left panel": "Raccourci pour ouvrir le panneau latéral gauche",
         "Toggle the assistant": "Afficher/masquer l'assistant",
-        "Save the code of a custom widget in its editor": "Enregistrer le code d'un widget personnalisé dans son éditeur"
+        "Save the code of a custom widget in its editor": "Enregistrer le code d'un widget personnalisé dans son éditeur",
+        "In a table or card widget: announce the active cell or field": "Dans une vue table ou fiche : annoncer la cellule ou le champ actuel",
+        "In a table or card widget: announce the active cell or field content, without position info": "Dans une vue table ou fiche : annoncer le contenu de la cellule ou du champ actuel, sans information de position",
+        "In a table or card widget: announce the active column header or active field label": "Dans une vue table ou fiche : annoncer l'en-tête de colonne ou le libellé du champ actuel",
+        "In a table or card widget: announce the active row number or active record number": "Dans une vue table ou fiche : annoncer le numéro de ligne ou d'enregistrement actuel",
+        "In a table or card widget: spell letter by letter the active cell or field content": "Dans une vue table ou fiche : prononcer lettre par lettre le contenu de la cellule ou du champ actuel",
+        "In a widget: announce the active widget title": "Dans une vue : annoncer le titre de la vue actuelle"
     },
     "GridViewMenusDateHelpers": {
         "12-hour format": "format 12-heures",
@@ -3368,7 +3372,12 @@
         "unconfirmed": "non confirmé"
     },
     "ScreenReaderAnnouncer": {
-        "Notification: {{notification}}": "Notification : {{notification}}"
+        "Notification: {{notification}}": "Notification : {{notification}}",
+        "comma": "virgule",
+        "exclamation mark": "point d'exclamation",
+        "period": "point",
+        "question mark": "point d'interrogation",
+        "space": "espace"
     },
     "ScreenReaderConfig": {
         "Enable screen reader improvements": "Activer les améliorations pour lecteurs d'écran",
@@ -3383,7 +3392,11 @@
         "heading {{- text}}": "titre {{- text}}",
         "link {{- label}}": "lien {{- label}}",
         "list: {{- items}}": "liste : {{- items}}",
-        "{{- text}} (link)": "{{- text}} (lien)"
+        "{{- text}} (link)": "{{- text}} (lien)",
+        "record {{rowNum}} {{fieldLabel}}": "ligne {{rowNum}} {{fieldLabel}}",
+        "record {{rowNum}} {{fieldLabel}} (new record)": "ligne {{rowNum}} {{fieldLabel}} (nouvelle ligne)",
+        "row {{rowNum}} {{colName}}": "ligne {{rowNum}} {{colName}}",
+        "row {{rowNum}} {{colName}} (new row)": "ligne {{rowNum}} {{colName}} (nouvelle ligne)"
     },
     "AdminAccessDeniedCard": {
         "Administrator Panel Unavailable": "Panneau d'administration indisponible",

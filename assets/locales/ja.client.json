@@ -1505,9 +1505,7 @@
         "Light (High Contrast)": "ライト（ハイコントラスト）"
     },
     "GridView": {
-        "Click to insert": "クリックして挿入",
-        "row {{rowNum}} {{colName}}": "行 {{rowNum}} {{colName}}",
-        "row {{rowNum}} {{colName}} (new row)": "行 {{rowNum}} {{colName}}（新しい行）"
+        "Click to insert": "クリックして挿入"
     },
     "pages": {
         "Duplicate page": "ページを複製",
@@ -3117,7 +3115,9 @@
         "heading {{- text}}": "見出し {{- text}}",
         "link {{- label}}": "リンク {{- label}}",
         "list: {{- items}}": "リスト: {{- items}}",
-        "{{- text}} (link)": "{{- text}}（リンク）"
+        "{{- text}} (link)": "{{- text}}（リンク）",
+        "row {{rowNum}} {{colName}}": "行 {{rowNum}} {{colName}}",
+        "row {{rowNum}} {{colName}} (new row)": "行 {{rowNum}} {{colName}}（新しい行）"
     },
     "OutgoingRequestsStatus": {
         "Allowed: any host (*)": "許可: すべてのホスト (*)",

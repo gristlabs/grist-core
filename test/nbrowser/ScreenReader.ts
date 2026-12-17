@@ -33,7 +33,7 @@ describe("ScreenReader", function() {
 
   it("has announced current widget state on load", async function() {
     // Check that the current widget name, current cell content, and current cell position have been announced
-    await gu.assertScreenReaderAnnouncement("table1 widget", false);
+    await gu.assertScreenReaderAnnouncement("table1 widget", { mustBeLast: false });
     // "any" here is the name of the grid first column in the GridWithAllFields.grist doc
     await gu.assertScreenReaderAnnouncement("row 1 any");
     // "any text" here is the content of the first cell in the first column
@@ -168,6 +168,58 @@ describe("ScreenReader", function() {
 
     // Disable SR improvements
     await gu.sendKeys(Key.chord(Key.SHIFT, Key.F4));
+  });
+
+  it("reads headers, widget title and active cell on demand", async function() {
+    await gu.sendKeys(Key.HOME);
+    await gu.assertScreenReaderAnnouncement("row 1 Any");
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "t"));
+    await gu.assertScreenReaderAnnouncement("1", { exactMatch: true });
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "h"));
+    await gu.assertScreenReaderAnnouncement("Any", { exactMatch: true });
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "w"));
+    await gu.assertScreenReaderAnnouncement("table1", { exactMatch: true });
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "c"));
+    await gu.assertScreenReaderAnnouncement("any text");
+    await gu.assertScreenReaderAnnouncement("row 1 Any");
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "v"));
+    await gu.assertScreenReaderAnnouncement("any text", { exactMatch: true });
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "s"));
+    await gu.assertScreenReaderAnnouncement("a n y t e x t", { exactMatch: true });
+  });
+
+  it("announces card fields when navigating with the keyboard", async function() {
+    await gu.changeWidget("Card");
+    await gu.assertScreenReaderAnnouncement("widget", { mustBeLast: false });
+    await gu.assertScreenReaderAnnouncement("record 1 Any");
+
+    // In card widgets, Up/Down move between fields.
+    await gu.sendKeys(Key.DOWN);
+    await gu.assertScreenReaderAnnouncement("record 1 TextBox");
+    await gu.assertScreenReaderAnnouncement("textbox text");
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "c"));
+    await gu.assertScreenReaderAnnouncement("textbox text");
+    await gu.assertScreenReaderAnnouncement("record 1 TextBox");
+  });
+
+  it("announces card list records when navigating with the keyboard", async function() {
+    await gu.changeWidget("Card List");
+    await gu.assertScreenReaderAnnouncement("widget", { mustBeLast: false });
+    await gu.assertScreenReaderAnnouncement("record 1");
+
+    // PageDown moves to the next record in card list.
+    await gu.sendKeys(Key.PAGE_DOWN);
+    await gu.assertScreenReaderAnnouncement("record 2");
+
+    await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "t"));
+    await gu.assertScreenReaderAnnouncement("2");
   });
 
   it("has cleaned up the announcements DOM on the fly", async function() {

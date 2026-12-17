@@ -1647,9 +1647,7 @@
     },
     "GridView": {
         "Click to insert": "انقر كي تضيف",
-        "ID": "المعرِّف",
-        "row {{rowNum}} {{colName}}": "الصف {{rowNum}} {{colName}}",
-        "row {{rowNum}} {{colName}} (new row)": "الصف {{rowNum}} {{colName}} (صف جديد)"
+        "ID": "المعرِّف"
     },
     "WelcomeSitePicker": {
         "Welcome back": "مرحبًا بعودتك",
@@ -3395,7 +3393,9 @@
         "heading {{- text}}": "ترويسة {{- text}}",
         "link {{- label}}": "رابط {{- label}}",
         "list: {{- items}}": "لائحة: {{- items}}",
-        "{{- text}} (link)": "{{- text}} (رابط)"
+        "{{- text}} (link)": "{{- text}} (رابط)",
+        "row {{rowNum}} {{colName}}": "الصف {{rowNum}} {{colName}}",
+        "row {{rowNum}} {{colName}} (new row)": "الصف {{rowNum}} {{colName}} (صف جديد)"
     },
     "OutgoingRequestsStatus": {
         "Allowed: any host (*)": "المسموح: أي خادم مضيف (*)",

@@ -1580,9 +1580,7 @@
     },
     "GridView": {
         "Click to insert": "Нажмите для вставки",
-        "ID": "ID",
-        "row {{rowNum}} {{colName}}": "ряд {{rowNum}}{{colName}}",
-        "row {{rowNum}} {{colName}} (new row)": "ряд {{rowNum}}{{colName}}(новый ряд)"
+        "ID": "ID"
     },
     "WelcomeSitePicker": {
         "Welcome back": "С возвращением",
@@ -2476,5 +2474,9 @@
         "This summary table has no text column. Events will show without labels.": "В этой сводной таблице нет текстового столбца. События будут отображаться без названий.",
         "Title": "Название",
         "Title (optional)": "Название (необязательно)"
+    },
+    "ScreenReaderFormatters": {
+        "row {{rowNum}} {{colName}}": "ряд {{rowNum}}{{colName}}",
+        "row {{rowNum}} {{colName}} (new row)": "ряд {{rowNum}}{{colName}}(новый ряд)"
     }
 }
