@@ -157,11 +157,11 @@ describe("AttachmentsWidget", function() {
     await driver.sendKeys(Key.ENTER);
     await driver.findContentWait(".test-pw-counter", /1 of 2/, 3000);
 
-    // Count clicks on the download link, and cancel them so that no download actually starts.
+    // Count clicks on the download link.
     const download = await driver.find(".test-pw-download");
     await driver.executeScript((elem: HTMLElement) => {
       (window as any).testDownloadClicks = 0;
-      elem.addEventListener("click", (ev) => { ev.preventDefault(); (window as any).testDownloadClicks++; });
+      elem.addEventListener("click", () => { (window as any).testDownloadClicks++; });
       elem.focus();
     }, download);
     const getClicks = () => driver.executeScript(() => (window as any).testDownloadClicks);
@@ -175,6 +175,8 @@ describe("AttachmentsWidget", function() {
     await gu.waitToPass(async () => assert.equal(await getClicks(), 2));
     assert.isTrue(await driver.find(".test-pw-modal").isDisplayed());
     assert.equal(await driver.find(".test-pw-counter").getText(), "1 of 2");
+    // The downloads should not have opened another tab.
+    assert.lengthOf(await driver.getAllWindowHandles(), 1);
 
     await driver.sendKeys(Key.ESCAPE);
     await gu.waitToPass(async () => assert.isFalse(await driver.find(".test-pw-modal").isPresent()));
