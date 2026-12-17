@@ -2,7 +2,7 @@ import BaseView from "app/client/components/BaseView";
 import { parsePasteForView } from "app/client/components/BaseView2";
 import * as selector from "app/client/components/CellSelector";
 import { ElemType } from "app/client/components/CellSelector";
-import { CutCallback } from "app/client/components/Clipboard";
+import { CutCallback, PasteContent } from "app/client/components/Clipboard";
 import * as commands from "app/client/components/commands";
 import { GristDoc } from "app/client/components/GristDoc";
 import { renderAllRows } from "app/client/components/Printing";
@@ -212,8 +212,8 @@ export default class DetailView extends BaseView {
     hideCardFields: function() { this._hideCardFields().catch(reportError); },
     copy: function() { return this.copy(this.getSelection()); },
     cut: function() { return this.cut(this.getSelection()); },
-    paste: function(pasteObj: PasteData, cutCallback: CutCallback | null) {
-      return this.gristDoc.docData.bundleActions(null, () => this.paste(pasteObj, cutCallback));
+    paste: function({ cells, cutCallback }: PasteContent) {
+      return this.gristDoc.docData.bundleActions(null, () => this.paste(cells, cutCallback));
     },
   };
 
