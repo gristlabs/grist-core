@@ -169,6 +169,7 @@ export function makeGristConfig(options: MakeGristConfigOptions): GristLoadConfi
     userPresenceMaxUsers: getUserPresenceMaxUsers(),
     warnBeforeSharingPublicly: isAffirmative(process.env.GRIST_WARN_BEFORE_SHARING_PUBLICLY),
     helpUsImproveSurveyUrl: getHelpUsImproveSurveyUrl(),
+    sentryClientDsn: process.env.GRIST_SENTRY_CLIENT_DSN,
   };
   return {
     ...config,

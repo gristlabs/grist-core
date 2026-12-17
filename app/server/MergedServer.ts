@@ -10,6 +10,12 @@ import { FlexServer, FlexServerOptions } from "app/server/lib/FlexServer";
 import { getHomeUrl } from "app/server/lib/gristSettings";
 import { initializeAppSettings } from "app/server/lib/initializeAppSettings";
 import log from "app/server/lib/log";
+import { setupSentry } from "app/server/lib/sentry";
+
+// Initialize Sentry error monitoring for the backend as early as possible, so
+// that errors thrown during startup are also captured. No-op unless
+// GRIST_SENTRY_DSN is set.
+setupSentry();
 
 // Allowed server types. We'll start one or a combination based on the value of GRIST_SERVERS
 // environment variable.
