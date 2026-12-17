@@ -585,6 +585,18 @@ describe("AttachmentsWidget", function() {
     );
   });
 
+  it("should allow closing from the keyboard with the close button", async function() {
+    await gu.getCell({ col: 0, rowNum: 2 }).click();
+    await driver.sendKeys(Key.ENTER);
+    await driver.findContentWait(".test-pw-counter", /1 of 2/, 3000);
+
+    // Tab past the file name, Download, Add and Delete to reach the close button.
+    await driver.sendKeys(Key.TAB, Key.TAB, Key.TAB, Key.TAB, Key.TAB);
+    assert.isTrue(await gu.hasFocus(".test-pw-close"));
+    await driver.sendKeys(Key.ENTER);
+    await ensureDialogIsClosed();
+  });
+
   it("should preview images properly", async function() {
     const cell = await gu.getCell({ col: 0, rowNum: 2 });
     await cell.click();
