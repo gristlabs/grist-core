@@ -75,14 +75,14 @@ describe("tooltips", function() {
   it("should allow a button that closes it", async function() {
     await driver.find(".test-closable").mouseMove();
     await waitEqual(() => driver.find(".test-tooltip").isDisplayed(), true, 500);
-    assert.equal(await driver.find(".test-tooltip").getText(), "Tooltip3");
+    assert.equal(await gu.getVisibleText(driver.find(".test-tooltip")), "Tooltip3");
     await driver.find(".test-tooltip-close").click();
     assert.equal(await driver.find(".test-tooltip").isPresent(), false);
 
     // It should continue working normally afterwards.
     await driver.find(".test-closable").mouseMove();
     await waitEqual(() => driver.find(".test-tooltip").isDisplayed(), true, 500);
-    assert.equal(await driver.find(".test-tooltip").getText(), "Tooltip3");
+    assert.equal(await gu.getVisibleText(driver.find(".test-tooltip")), "Tooltip3");
     await driver.mouseMoveBy({ x: 200 });
     await waitEqual(() => driver.find(".test-tooltip").isPresent(), false, 1000);
   });

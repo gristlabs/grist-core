@@ -1,5 +1,6 @@
 import { makeT } from "app/client/lib/localization";
-import { ITooltipControl, showTooltip, tooltipCloseButton } from "app/client/ui/tooltips";
+import { tooltipCloseButton } from "app/client/ui/infoTooltips";
+import { ITooltipControl, showTooltip } from "app/client/ui/tooltips";
 import { testId, theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { cssLink } from "app/client/ui2018/links";

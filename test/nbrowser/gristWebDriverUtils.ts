@@ -540,7 +540,6 @@ export class GristWebDriverUtils {
 
   /**
    * Like mocha-webdriver's findContent, but ignores visually-hidden nodes.
-   * `content` may be a plain string (substring match) or a RegExp.
    */
   public findVisibleContent(selector: string, content: RegExp | string): WebElementPromise {
     return new WebElementPromise(this.driver, (async () => {
@@ -575,7 +574,6 @@ export class GristWebDriverUtils {
    */
   public getSection(sectionOrTitle: string | WebElement): WebElement | WebElementPromise {
     if (typeof sectionOrTitle !== "string") { return sectionOrTitle; }
-    // Titles may include a description info button with visually-hidden "Info" text.
     return this.findVisibleContent(
       `.test-viewsection-title`,
       this.exactMatch(sectionOrTitle, "i"),
@@ -602,7 +600,6 @@ export class GristWebDriverUtils {
         title = this.exactMatch(title, "i");
       }
       // .test-viewsection is a special 1px width element added for tests only.
-      // Use findVisibleContent so description info buttons' hidden "Info" text is ignored.
       await this.findVisibleContent(`.test-viewsection-title`, title).find(".test-viewsection-blank").click();
     } catch (e) {
       // We might be in mobile view.

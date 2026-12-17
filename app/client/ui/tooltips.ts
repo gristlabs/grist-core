@@ -9,8 +9,6 @@
 
 import { prepareForTransition } from "app/client/ui/transitions";
 import { testId, theme, vars } from "app/client/ui2018/cssVars";
-import { icon } from "app/client/ui2018/icons";
-import { unstyledButton } from "app/client/ui2018/unstyled";
 import { tokens } from "app/common/ThemePrefs";
 
 import { dom, DomContents, DomElementMethod, Observable, styled } from "grainjs";
@@ -465,20 +463,6 @@ export function setHoverTooltip(
   dom.onDisposeElem(refElem, close);
 }
 
-/**
- * Build a handy button for closing a tooltip.
- */
-export function tooltipCloseButton(ctl: ITooltipControl): HTMLElement {
-  return cssTooltipCloseButton(icon("CrossSmall"),
-    dom.on("mousedown", (ev) => {
-      ev.stopPropagation();
-      ev.preventDefault();
-      ctl.close();
-    }),
-    testId("tooltip-close"),
-  );
-}
-
 const cssTooltip = styled("div", `
   position: absolute;
   z-index: ${vars.tooltipZIndex};      /* should be higher than a modal */
@@ -499,22 +483,5 @@ const cssTooltip = styled("div", `
 const cssDisableSelectOnAll = styled("div", `
   & *:not(.${cssTooltip.className}, .${cssTooltip.className} *) {
     user-select: none;
-  }
-`);
-
-const cssTooltipCloseButton = styled(unstyledButton, `
-  cursor: pointer;
-  user-select: none;
-  width: 16px;
-  height: 16px;
-  line-height: 16px;
-  text-align: center;
-  margin: -4px -4px -4px 8px;
-  --icon-color: ${theme.tooltipCloseButtonFg};
-  border-radius: 16px;
-
-  &:hover {
-    background-color: ${theme.tooltipCloseButtonHoverBg};
-    --icon-color: ${theme.tooltipCloseButtonHoverFg};
   }
 `);

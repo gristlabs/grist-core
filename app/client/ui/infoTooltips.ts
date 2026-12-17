@@ -10,7 +10,7 @@ import { enableTabTrap, kbFocusHighlighterClass } from "app/client/lib/focusUtil
 import { makeT } from "app/client/lib/localization";
 import { logTelemetryEvent } from "app/client/lib/telemetry";
 import { GristTooltips, Tooltip } from "app/client/ui/GristTooltips";
-import { hoverTooltip } from "app/client/ui/tooltips";
+import { hoverTooltip, ITooltipControl } from "app/client/ui/tooltips";
 import { clarifyingLabel, iconLabel, regionLabel } from "app/client/ui2018/a11yLabels";
 import { colors, testId, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
@@ -209,6 +209,20 @@ export function descriptionInfoTooltip(
   );
 }
 
+/**
+ * Build a handy button for closing a tooltip.
+ */
+export function tooltipCloseButton(ctl: ITooltipControl): HTMLElement {
+  return cssTooltipCloseButton(icon("CrossSmall"), iconLabel(t("Close")),
+    dom.on("mousedown", (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      ctl.close();
+    }),
+    testId("tooltip-close"),
+  );
+}
+
 const cssInfoTooltip = styled("div", `
   display: flex;
   align-items: center;
@@ -303,6 +317,23 @@ const cssInfoTooltipPopupBody = styled("div", `
   color: ${theme.text};
   text-align: left;
   padding: 20px;
+`);
+
+const cssTooltipCloseButton = styled(unstyledButton, `
+  cursor: pointer;
+  user-select: none;
+  width: 16px;
+  height: 16px;
+  line-height: 16px;
+  text-align: center;
+  margin: -4px -4px -4px 8px;
+  --icon-color: ${theme.tooltipCloseButtonFg};
+  border-radius: 16px;
+
+  &:hover {
+    background-color: ${theme.tooltipCloseButtonHoverBg};
+    --icon-color: ${theme.tooltipCloseButtonHoverFg};
+  }
 `);
 
 const cssInfoTooltipPopupCloseButton = styled(unstyledButton, `
