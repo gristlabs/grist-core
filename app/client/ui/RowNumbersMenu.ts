@@ -1,7 +1,7 @@
 import { makeT } from "app/client/lib/localization";
 import { ViewSectionRec } from "app/client/models/entities/ViewSectionRec";
 import { reportError } from "app/client/models/errors";
-import { withInfoTooltip } from "app/client/ui/tooltips";
+import { withInfoTooltip } from "app/client/ui/infoTooltips";
 import { testId, theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { IOptionFull, menuGroup, menuItem } from "app/client/ui2018/menus";

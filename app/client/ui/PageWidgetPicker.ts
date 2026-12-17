@@ -10,8 +10,9 @@ import { focusAdjacentFocusable, kbFocusHighlighterClass, trapTabKey } from "app
 import { makeT } from "app/client/lib/localization";
 import { reportError } from "app/client/models/AppModel";
 import { ColumnRec, TableRec, ViewSectionRec } from "app/client/models/DocModel";
+import { withInfoTooltip } from "app/client/ui/infoTooltips";
 import { linkId, NoLink } from "app/client/ui/selectBy";
-import { overflowTooltip, withInfoTooltip } from "app/client/ui/tooltips";
+import { overflowTooltip } from "app/client/ui/tooltips";
 import { getWidgetTypes } from "app/client/ui/widgetTypesMap";
 import { bigPrimaryButton } from "app/client/ui2018/buttons";
 import { theme, vars } from "app/client/ui2018/cssVars";

@@ -1,9 +1,9 @@
 import { GristDoc } from "app/client/components/GristDoc";
 import { makeT } from "app/client/lib/localization";
 import { ViewSectionRec } from "app/client/models/DocModel";
+import { withInfoTooltip } from "app/client/ui/infoTooltips";
 import { textInput } from "app/client/ui/inputs";
 import { shadowScroll } from "app/client/ui/shadowScroll";
-import { withInfoTooltip } from "app/client/ui/tooltips";
 import { userTrustsCustomWidget } from "app/client/ui/userTrustsCustomWidget";
 import { bigBasicButton, bigPrimaryButton } from "app/client/ui2018/buttons";
 import { theme } from "app/client/ui2018/cssVars";
