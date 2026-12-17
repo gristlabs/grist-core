@@ -648,7 +648,10 @@ class Engine(object):
     # Build WorkItems from a list of nodes, maintaining classic Grist ordering (in order by name).
     # WorkItems are processed from the end (hence reverse=True). Additionally, we sort all
     # #lookups to be processed first. See note in _bring_mlookups_up_to_date why this is important.
-    nodes = sorted(nodes, reverse=True, key=lambda n: (not n.col_id.startswith('#lookup'), n))
+    # Summary helper columns go before those, for the same reason: recomputing them invalidates the
+    # groups that rows move into, and a #lookup may need values calculated from those groups.
+    nodes = sorted(nodes, reverse=True, key=lambda n: (
+      not n.col_id.startswith('#summary#'), not n.col_id.startswith('#lookup'), n))
     return [WorkItem(node, None, []) for node in nodes]
 
   def _bring_all_up_to_date(self):

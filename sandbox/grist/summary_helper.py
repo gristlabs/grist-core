@@ -106,19 +106,24 @@ class SummaryHelperMixin():
 class _SummaryGroupRelation(relation.Relation):
   """
   Relation for the summary table's "group" column's dependency on the source table's helper
-  column. Row-level changes are invalidated precisely -- old and new memberships -- by the
-  helper's set()/unset() (see SummaryHelperMixin._update_references), so this relation only
-  passes through full-column invalidations; its main role is that the edge's _use_node call
-  brings the helper up to date before "group" reads the inverse map.
+  column. When a source row changes, the groups it currently belongs to are affected. They must be
+  known before the helper is recomputed: otherwise an aggregate needed early (e.g. by a lookup
+  sorted by it) is computed using the old group, and isn't computed again in the same update. The
+  groups a row moves into are only known later, and are invalidated by the helper's set()/unset()
+  (see SummaryHelperMixin._update_references).
   """
   def __init__(self, helper_col):
     super().__init__(helper_col._summary_table_id, helper_col.table_id)
+    self._helper_col = helper_col
 
   def __str__(self):
     return "_SummaryGroupRelation(%s)" % self.target_table
 
   def get_affected_rows(self, input_rows):
-    return depend.ALL_ROWS if input_rows == depend.ALL_ROWS else set()
+    if input_rows == depend.ALL_ROWS:
+      return depend.ALL_ROWS
+    col = self._helper_col
+    return set().union(*[col._value_iterable(col.raw_get(r)) for r in input_rows])
 
 
 # When grouping doesn't involve any list columns (ChoiceList/ReferenceList), then each row of the
