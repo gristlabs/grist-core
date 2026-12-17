@@ -176,6 +176,12 @@ export class AttachmentsEditor extends NewBaseEditor {
                 dom.attr("href", selected.url),
                 dom.attr("target", "_blank"),
                 dom.attr("download", selected.filename),
+                // Space doesn't activate a link, and Enter would also reach the editor's Enter handler
+                // above, which closes the editor and cancels the link. Click it ourselves, like a button.
+                dom.onKeyDown({
+                  " ": (_ev, elem) => elem.click(),
+                  "Enter": (_ev, elem) => elem.click(),
+                }),
                 testId("pw-download"),
               ),
             ),
