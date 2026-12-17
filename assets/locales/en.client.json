@@ -3418,6 +3418,8 @@
         "link {{- label}}": "link {{- label}}",
         "list: {{- items}}": "list: {{- items}}",
         "{{- text}} (link)": "{{- text}} (link)",
+        "record {{rowNum}} {{fieldLabel}}": "record {{rowNum}} {{fieldLabel}}",
+        "record {{rowNum}} {{fieldLabel}} (new record)": "record {{rowNum}} {{fieldLabel}} (new record)",
         "row {{rowNum}} {{colName}}": "row {{rowNum}} {{colName}}",
         "row {{rowNum}} {{colName}} (new row)": "row {{rowNum}} {{colName}} (new row)"
     },

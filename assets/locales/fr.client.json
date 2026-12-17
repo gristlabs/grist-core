@@ -3387,6 +3387,8 @@
         "link {{- label}}": "lien {{- label}}",
         "list: {{- items}}": "liste : {{- items}}",
         "{{- text}} (link)": "{{- text}} (lien)",
+        "record {{rowNum}} {{fieldLabel}}": "ligne {{rowNum}} {{fieldLabel}}",
+        "record {{rowNum}} {{fieldLabel}} (new record)": "ligne {{rowNum}} {{fieldLabel}} (nouvelle ligne)",
         "row {{rowNum}} {{colName}}": "ligne {{rowNum}} {{colName}}",
         "row {{rowNum}} {{colName}} (new row)": "ligne {{rowNum}} {{colName}} (nouvelle ligne)"
     },
