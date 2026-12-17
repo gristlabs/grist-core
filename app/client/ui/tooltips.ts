@@ -81,8 +81,7 @@ export interface IHoverTipOptions extends ITransientTipOptions {
   /**
    * Also show the tip when the element receives keyboard focus.
    *
-   * Defaults to false. The trigger must be focusable (e.g. tabindex="0").
-   * Pointer-originated focus is ignored so hover/click behavior is unchanged.
+   * Defaults to false.
    */
   openOnFocus?: boolean;
 
@@ -331,7 +330,6 @@ export function setHoverTooltip(
     if (isPopupOpen()) { return; }
     tipControl = showTooltip(refElem, ctl => tipContentFunc({ ...ctl, close }), {
       ...options,
-      // Keyboard opens at full opacity even when no other tip is warming the session.
       skipFade: fromKeyboard || options.skipFade,
     });
     const tipDom = tipControl.getDom();
@@ -344,7 +342,7 @@ export function setHoverTooltip(
     dom.onElem(tipDom, "pointerleave", () => scheduleCloseIfOpen());
     dom.onElem(tipDom, "mousedown", grabMouse.bind(null, tipDom));
     dom.onDisposeElem(tipDom, () => close());
-    // Escape must work while hovering even if the trigger is not focused.
+    // Pressing Escape when a tooltip is shown should hide the tooltip, even if it's not focused
     const onEscape = dom.onElem(document, "keydown", (ev) => {
       if (ev.key !== "Escape" || !tipControl) { return; }
       ev.preventDefault();
@@ -394,14 +392,13 @@ export function setHoverTooltip(
   });
 
   if (openOnClick) {
-    // Open on click. If already open (e.g. from hover), keep it; do not close+reopen,
-    // which races with focus/blur and dispose handlers and can leave no tip visible.
+    // Open on click. If already open (e.g. from hover), keep it; do not close+reopen.
     dom.onElem(refElem, "click", () => {
       clearTimer();
       if (!tipControl) { open(); }
     });
   } else if (closeOnClick) {
-    // If requested, close on click and stay closed until the pointer leaves.
+    // If requested, close on click.
     dom.onElem(refElem, "click", () => { dismiss(); });
   }
 
@@ -432,26 +429,15 @@ export function setHoverTooltip(
       keyboardFocused = false;
       blockFocus = false;
       clearTimer();
-      if (!tipControl) { return; }
-      // Keep the tip if the pointer is still on the trigger: click/hover opened it, and
-      // something else (e.g. Clipboard FocusLayer reclaiming focus from a <button>) stole
-      // focus. Closing here made click-to-open tips vanish immediately in the grid.
-      // Also keep it while the user is selecting text in the tip (mousedown may not focus
-      // the tip in all drivers, but grabMouse already ran).
-      if (pointerInside || mouseGrabbed) { return; }
-      const next = ev.relatedTarget as Node | null;
-      // Focus still inside the trigger, or moved into the tip itself.
-      if (next && (refElem.contains(next) || tipControl.getDom().contains(next))) { return; }
-      if (next) {
-        // Keyboard opens use skipFade, so Tab can replace this tip without a fade flash.
-        close();
-        return;
-      }
-      // relatedTarget can be null in some drivers / cross-document cases — re-check once
-      // focus has settled (same deferral style as FocusLayer).
+      // Wait for activeElement to settle after focusout
       setTimeout(() => {
-        if (!tipControl) { return; }
-        if (pointerInside || mouseGrabbed || tipControl.getDom().contains(document.activeElement)) {
+        const active = document.activeElement;
+        // Close only when focus it out of tooltip, out of the trigger, and mouse is elsewhere
+        if (!tipControl ||
+          pointerInside ||
+          mouseGrabbed ||
+          refElem.contains(active) ||
+          tipControl.getDom().contains(active)) {
           return;
         }
         close();
