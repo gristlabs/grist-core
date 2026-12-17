@@ -1665,9 +1665,7 @@
     },
     "GridView": {
         "Click to insert": "Click to insert",
-        "ID": "ID",
-        "row {{rowNum}} {{colName}}": "row {{rowNum}} {{colName}}",
-        "row {{rowNum}} {{colName}} (new row)": "row {{rowNum}} {{colName}} (new row)"
+        "ID": "ID"
     },
     "WelcomeSitePicker": {
         "Welcome back": "Welcome back",
@@ -3419,7 +3417,9 @@
         "heading {{- text}}": "heading {{- text}}",
         "link {{- label}}": "link {{- label}}",
         "list: {{- items}}": "list: {{- items}}",
-        "{{- text}} (link)": "{{- text}} (link)"
+        "{{- text}} (link)": "{{- text}} (link)",
+        "row {{rowNum}} {{colName}}": "row {{rowNum}} {{colName}}",
+        "row {{rowNum}} {{colName}} (new row)": "row {{rowNum}} {{colName}} (new row)"
     },
     "OutgoingRequestsStatus": {
         "Allowed: any host (*)": "Allowed: any host (*)",

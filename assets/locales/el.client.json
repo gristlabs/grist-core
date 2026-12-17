@@ -1976,9 +1976,7 @@
         "Type DELETE if you are sure you do indeed wish to do this deletion.\nIf you are not sure, or do not understand what this operation will do,\nit would be wise to cancel it.": "Πληκτρολογήστε DELETE αν είστε βέβαιοι ότι πράγματι επιθυμείτε να κάνετε αυτήν τη διαγραφή.\nΕάν δεν είστε σίγουροι ή δεν καταλαβαίνετε τι θα κάνει αυτή η λειτουργία,\nθα ήταν συνετό να την ακυρώσετε."
     },
     "GridView": {
-        "Click to insert": "Κάντε κλικ για εισαγωγή",
-        "row {{rowNum}} {{colName}}": "σειρά {{rowNum}} {{colName}}",
-        "row {{rowNum}} {{colName}} (new row)": "σειρά {{rowNum}} {{colName}} (νέα σειρά)"
+        "Click to insert": "Κάντε κλικ για εισαγωγή"
     },
     "WelcomeSitePicker": {
         "Welcome back": "Καλώς ήρθες πίσω",
@@ -2784,5 +2782,9 @@
         "When the event ends. If empty, the event lasts as long as its start.": "Η στιγμή λήξης του σύμβαντος. Εαν είναι κενή, το συμβάν έχει στιγμιαία διάρκεια.",
         "When the event starts.": "Η στιγμή αρχής σύμβαντος.",
         "Whether the event lasts all day.": "Επιλογή ολοήμερου σύμβαντος."
+    },
+    "ScreenReaderFormatters": {
+        "row {{rowNum}} {{colName}}": "σειρά {{rowNum}} {{colName}}",
+        "row {{rowNum}} {{colName}} (new row)": "σειρά {{rowNum}} {{colName}} (νέα σειρά)"
     }
 }

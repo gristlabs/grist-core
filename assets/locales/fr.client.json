@@ -1647,8 +1647,6 @@
     },
     "GridView": {
         "Click to insert": "Cliquer pour insérer",
-        "row {{rowNum}} {{colName}}": "ligne {{rowNum}} {{colName}}",
-        "row {{rowNum}} {{colName}} (new row)": "ligne {{rowNum}} {{colName}} (nouvelle ligne)",
         "ID": "ID"
     },
     "SupportGristPage": {
@@ -3388,7 +3386,9 @@
         "heading {{- text}}": "titre {{- text}}",
         "link {{- label}}": "lien {{- label}}",
         "list: {{- items}}": "liste : {{- items}}",
-        "{{- text}} (link)": "{{- text}} (lien)"
+        "{{- text}} (link)": "{{- text}} (lien)",
+        "row {{rowNum}} {{colName}}": "ligne {{rowNum}} {{colName}}",
+        "row {{rowNum}} {{colName}} (new row)": "ligne {{rowNum}} {{colName}} (nouvelle ligne)"
     },
     "AdminAccessDeniedCard": {
         "Administrator Panel Unavailable": "Panneau d'administration indisponible",

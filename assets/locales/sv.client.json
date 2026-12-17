@@ -1678,8 +1678,6 @@
     },
     "GridView": {
         "Click to insert": "Klicka för att infoga",
-        "row {{rowNum}} {{colName}}": "rad {{rowNum}} {{colName}}",
-        "row {{rowNum}} {{colName}} (new row)": "rad {{rowNum}} {{colName}} (ny rad)",
         "ID": "ID"
     },
     "WelcomeSitePicker": {
@@ -3406,7 +3404,9 @@
         "Toggled off": "Avstängd",
         "Toggled on": "Påslagen",
         "Checked": "Ibockad",
-        "Unchecked": "Obockad"
+        "Unchecked": "Obockad",
+        "row {{rowNum}} {{colName}}": "rad {{rowNum}} {{colName}}",
+        "row {{rowNum}} {{colName}} (new row)": "rad {{rowNum}} {{colName}} (ny rad)"
     },
     "OutgoingRequestsStatus": {
         "Allowed: any host (*)": "Tillåtna: alla värdar (*)",
