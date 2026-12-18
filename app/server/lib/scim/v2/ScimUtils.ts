@@ -31,6 +31,9 @@ export function toSCIMMYUser(user: User): SCIMMY.Schemas.User {
     },
     locale,
     preferredLanguage: locale, // Assume preferredLanguage is the same as locale
+    // A user with a disabledAt date is disabled, as set by the admin endpoints
+    // /api/users/{id}/disable (and now by SCIM's `active` attribute).
+    active: !user.disabledAt,
     photos: user.picture ? [{
       value: user.picture,
       type: "photo",
