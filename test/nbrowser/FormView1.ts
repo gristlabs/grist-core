@@ -1550,6 +1550,9 @@ describe("FormView1", function() {
       // Send copy command.
       await clipboard.lockAndPerform(async (cb) => {
         await cb.cut();
+        // Cutting writes to the clipboard asynchronously. Wait for it, or the paste could start
+        // before the write lands, and fail to read the clipboard.
+        await driver.findWait(".test-forms-field-editor-selected.test-forms-field-editor-cut", 2000);
         await gu.sendKeys(Key.ARROW_DOWN); // Focus on B.
         await gu.sendKeys(Key.ARROW_DOWN); // Focus on C.
         await cb.paste();
@@ -1571,6 +1574,7 @@ describe("FormView1", function() {
       await gu.waitAppFocus();
       await clipboard.lockAndPerform(async (cb) => {
         await cb.cut();
+        await driver.findWait(".test-forms-field-editor-selected.test-forms-field-editor-cut", 2000);
         // Go over A and paste there.
         await gu.sendKeys(Key.ARROW_UP); // Focus on C.
         await gu.sendKeys(Key.ARROW_UP); // Focus on B.
