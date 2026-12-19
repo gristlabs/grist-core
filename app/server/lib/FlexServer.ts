@@ -1260,6 +1260,9 @@ export class FlexServer implements GristServer {
         this._disabled = true;
       } else {
         this._disabled = true;
+        // A real crash kills this timer too - left running, it would re-register the worker
+        // in the pool while nothing is listening.
+        this._docWorkerLoadTracker?.stop();
         if (this._comm) {
           this._comm.setServerActivation(false);
           this._comm.destroyAllClients();
