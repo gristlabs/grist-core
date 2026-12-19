@@ -3,7 +3,9 @@ import { parseSubdomain } from "app/common/gristUrls";
 import { expressWrap } from "app/server/lib/expressWrap";
 import { getHomeUrl } from "app/server/lib/gristSettings";
 import log from "app/server/lib/log";
-import { getOriginUrl, optStringParam, stringParam } from "app/server/lib/requestUtils";
+import {
+  allowHost, getEndUserProtocol, getOriginUrl, optStringParam, stringParam,
+} from "app/server/lib/requestUtils";
 
 import { URL } from "url";
 
@@ -139,12 +141,12 @@ export function addGoogleAuthEndpoint(
     if (optStringParam(req.query.code, "code")) {
       log.debug("GoogleAuth - response from Google with valid code");
       messagePage(req, res, { code: stringParam(req.query.code, "code"),
-        origin: stringParam(req.query.state, "state") });
+        origin: getOpenerOrigin(req) });
     } else if (optStringParam(req.query.error, "error")) {
       log.debug("GoogleAuth - response from Google with error code", stringParam(req.query.error, "error"));
       if (stringParam(req.query.error, "error") === "access_denied") {
         messagePage(req, res, { error: stringParam(req.query.error, "error"),
-          origin: stringParam(req.query.state, "state") });
+          origin: getOpenerOrigin(req) });
       } else {
         // This should not happen, either code or error is a mandatory query parameter.
         throw new ApiError("Error authenticating with Google", 500);
@@ -167,6 +169,25 @@ export function addGoogleAuthEndpoint(
       res.redirect(authUrl);
     }
   }));
+}
+
+/**
+ * Returns the `state` parameter, which names the origin of the page that opened the popup and is
+ * where the message page posts the response. Throws unless it is the bare origin of a page of
+ * this Grist installation, since anyone can send a user here with a `state` of their choosing.
+ */
+function getOpenerOrigin(req: express.Request): string {
+  const state = stringParam(req.query.state, "state");
+  const url = URL.canParse(state) ? new URL(state) : undefined;
+  if (url?.origin !== state) {
+    throw new ApiError("Invalid origin in state", 400);
+  }
+  // Custom domains of orgs aren't accepted: they aren't needed in practice today, and recognizing
+  // them would add complexity.
+  if (url.protocol !== `${getEndUserProtocol(req)}:` || !allowHost(req, url)) {
+    throw new ApiError("Untrusted origin in state", 403);
+  }
+  return state;
 }
 
 /**
