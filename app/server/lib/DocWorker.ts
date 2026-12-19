@@ -138,7 +138,7 @@ export class DocWorker {
       startBundleUserActions: method("editors", "startBundleUserActions"),
       stopBundleUserActions: method("editors", "stopBundleUserActions"),
       autocomplete: method("viewers", "autocomplete"),
-      fetchURL: method("viewers", "fetchURL"),
+      fetchURL: method("editors", "fetchURL"),
       getActionSummaries: method("viewers", "getActionSummaries"),
       // Reloading changes nothing in the document, so it works while it is held read-only.
       reloadDoc: method("editors", "reloadDoc", { writes: false }),

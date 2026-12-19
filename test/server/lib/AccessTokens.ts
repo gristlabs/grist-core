@@ -229,5 +229,19 @@ describe("AccessTokens", function() {
       assert.deepEqual(rows.map(r => r.fields.A), ["direct", "via-token"]);
       assert.deepEqual(rows.map(r => r.fields.CreatedBy), ["Charon", "Charon"]);
     });
+
+    it("lets token-authenticated requests use the assistant", async function() {
+      await freshDoc();
+      sandbox.stub(home.server, "getAssistant").returns({
+        version: 2, getAssistance: async () => ({ reply: "ok" }),
+      } as any);
+      const tok = await mintEditorToken();
+      const resp = await fetch(`${tok.baseUrl}/assistant?auth=${tok.token}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId: "c1", context: {}, text: "Hi" }),
+      });
+      assert.equal(resp.status, 200);
+    });
   });
 });

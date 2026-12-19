@@ -333,6 +333,40 @@ describe("Authorizer", function() {
     assert.equal(parts.forkUserId, undefined);
   });
 
+  it("websocket forbids fetchURL for viewer", async function() {
+    const cli = await openClient(server, "charon@getgrist.com", "nasa");
+    cli.ignoreTrivialActions();
+    assert.equal((await cli.readMessage()).type, "clientConnect");
+    assert.equal((await cli.send("openDoc", "sampledocid_2")).error, undefined);
+    const fetchURL = await cli.send("fetchURL", 0, "https://example.com/data.csv");
+    assert.equal(fetchURL.errorCode, "AUTH_NO_EDIT");
+    await cli.close();
+  });
+
+  it("anon cannot use fetchURL or the assistant", async function() {
+    const scope = {
+      userId: await dbManager.testGetId("Chimpy") as number,
+      urlId: "sampledocid_2",
+      org: "nasa",
+    };
+    await dbManager.updateDocPermissions(scope, { users: { "anon@getgrist.com": "editors" } });
+    dbManager.flushDocAuthCache();
+    const cli = await openClient(server, "anon@getgrist.com", "nasa");
+    try {
+      cli.ignoreTrivialActions();
+      assert.equal((await cli.readMessage()).type, "clientConnect");
+      assert.equal((await cli.send("openDoc", "sampledocid_2")).error, undefined);
+      const fetchURL = await cli.send("fetchURL", 0, "https://example.com/data.csv");
+      assert.match(fetchURL.error!, /Sign in to import from a URL/);
+      const assistance = await cli.send("getAssistance", 0, { conversationId: "c1", context: {}, text: "Hi" });
+      assert.match(assistance.error!, /Sign in to use the assistant/);
+    } finally {
+      await cli.close();
+      await dbManager.updateDocPermissions(scope, { users: { "anon@getgrist.com": null } });
+      dbManager.flushDocAuthCache();
+    }
+  });
+
   for (const { method, getAuth } of [
     { method: "API key", getAuth: async () => chimpy },
     { method: "session cookie", getAuth: getChimpyCookie },

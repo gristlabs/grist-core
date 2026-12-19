@@ -759,6 +759,9 @@ export class ActiveDoc extends EventEmitter {
 
   public async getAssistance(docSession: OptDocSession,
     params: AssistanceRequest): Promise<AssistanceResponse> {
+    if (docSession.identifiedUser?.anonymous) {
+      throw new ApiError("Sign in to use the assistant", 401);
+    }
     const dbManager = this._getHomeDbManagerOrFail();
     const userId = docSession.userId || dbManager.getAnonymousUserId();
     const scope: Scope = {
@@ -1940,6 +1943,9 @@ export class ActiveDoc extends EventEmitter {
   }
 
   public fetchURL(docSession: DocSession, url: string, options?: FetchUrlOptions): Promise<UploadResult> {
+    if (docSession.identifiedUser?.anonymous) {
+      throw new ApiError("Sign in to import from a URL", 401);
+    }
     if (this._isUntrustedRequestBehaviorSet === undefined) {
       this._isUntrustedRequestBehaviorSet = isUntrustedRequestBehaviorSet();
     }

@@ -88,6 +88,8 @@ describe("AiAssistantSiteConfig", function() {
     for (const org of [gu.session().teamSite.orgDomain, gu.session().personalSite.orgDomain]) {
       await deleteStoredSettings(org);
     }
+    // setupTestSuite's own logout ran before this hook logged in again.
+    await gu.removeLogin();
   });
 
   describe("with no assistant on the install", function() {
