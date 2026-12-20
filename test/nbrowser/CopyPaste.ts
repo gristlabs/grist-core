@@ -64,6 +64,42 @@ describe("CopyPaste", function() {
     await gu.checkForErrors();
   });
 
+  it("should keep the selection valid when pasting wider data into the last column", async function() {
+    const session = await gu.session().login();
+    await session.tempNewDoc(cleanup, "CopyPasteRightEdge");
+    await gu.enterGridRows({ rowNum: 1, col: 0 }, [
+      ["alpha", "beta", "gamma"],
+      ["delta", "epsilon", "zeta"],
+    ]);
+
+    await clipboard.lockAndPerform(async (cb) => {
+      // Copy two columns (A1:B1), and paste them starting at the last column (C1).
+      await gu.getCell({ col: "A", rowNum: 1 }).click();
+      await gu.sendKeys(Key.chord(Key.SHIFT, Key.RIGHT));
+      await cb.copy();
+      await gu.getCell({ col: "C", rowNum: 1 }).click();
+      await gu.waitAppFocus();
+      await cb.paste();
+    });
+    await gu.waitForServer();
+
+    // Only the first copied column fits into the grid.
+    assert.deepEqual(await gu.getVisibleGridCells({ rowNums: [1, 2], cols: ["A", "B", "C"] }), [
+      "alpha", "beta", "alpha",
+      "delta", "epsilon", "zeta",
+    ]);
+
+    // Delete reads the selection and used to fail when it extended past the last column.
+    await gu.sendKeys(Key.DELETE);
+    await gu.waitForServer();
+    await gu.checkForErrors();
+    assert.deepEqual(await gu.getVisibleGridCells({ rowNums: [1, 2], cols: ["C"] }), ["", "zeta"]);
+    assert.deepEqual(await gu.getVisibleGridCells({ rowNums: [1, 2], cols: ["A", "B"] }), [
+      "alpha", "beta",
+      "delta", "epsilon",
+    ]);
+  });
+
   it("should allow pasting merged cells", async function() {
     // Test that we can paste uneven data, i.e. containing merged cells.
 
