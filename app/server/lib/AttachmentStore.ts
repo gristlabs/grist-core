@@ -12,6 +12,26 @@ import * as fse from "fs-extra";
 export type DocPoolId = string;
 type FileId = string;
 
+/**
+ * An attachment ident is the sha1 of the file's contents plus an optional extension, e.g.
+ * "0b7a81997af46a3cad6d47953d702fb2a39110d2.jpg".
+ */
+export function isValidAttachmentIdent(ident: string): boolean {
+  return /^[0-9a-f]{40}(\.[^/\\\0]*)?$/.test(ident);
+}
+
+export class InvalidAttachmentIdentError extends Error {
+  constructor(ident: string) {
+    super(`Invalid attachment file identifier '${ident}'`);
+  }
+}
+
+export function assertValidAttachmentIdent(ident: string) {
+  if (!isValidAttachmentIdent(ident)) {
+    throw new InvalidAttachmentIdentError(ident);
+  }
+}
+
 // Minimum document info needed to know which document pool to use.
 // Compatible with Document entity for ease of use
 export interface AttachmentStoreDocInfo {
@@ -182,6 +202,7 @@ export class ExternalStorageAttachmentStore implements IAttachmentStore {
   }
 
   private _getKey(docPoolId: string, fileId: string): string {
+    assertValidAttachmentIdent(fileId);
     return joinKeySegments([this._getPoolPrefix(docPoolId), fileId]);
   }
 }
@@ -221,14 +242,15 @@ export class FilesystemAttachmentStore implements IAttachmentStore {
   }
 
   public async removePool(docPoolId: DocPoolId): Promise<void> {
-    await fse.remove(this._createPath(docPoolId));
+    await fse.remove(path.join(this._rootFolderPath, docPoolId));
   }
 
   public async close(): Promise<void> {
     // Not needed here, no resources held.
   }
 
-  private _createPath(docPoolId: DocPoolId, fileId: FileId = ""): string {
+  private _createPath(docPoolId: DocPoolId, fileId: FileId): string {
+    assertValidAttachmentIdent(fileId);
     return path.join(this._rootFolderPath, docPoolId, fileId);
   }
 }

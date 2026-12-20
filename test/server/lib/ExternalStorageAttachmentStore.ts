@@ -1,6 +1,6 @@
 import {
   ExternalStorageAttachmentStore,
-  ExternalStorageSupportingAttachments, loadAttachmentFileIntoMemory,
+  ExternalStorageSupportingAttachments, InvalidAttachmentIdentError, loadAttachmentFileIntoMemory,
 } from "app/server/lib/AttachmentStore";
 
 import * as stream from "node:stream";
@@ -10,7 +10,7 @@ import sinon from "sinon";
 
 const testStoreId = "test-store-1";
 const testPoolId = "pool1";
-const testFileId = "file1";
+const testFileId = "0b7a81997af46a3cad6d47953d702fb2a39110d2.txt";
 const expectedPoolPrefix = "pool1";
 const testFileContents = "This is the contents of a file";
 const testFileBuffer = Buffer.from(testFileContents);
@@ -99,5 +99,16 @@ describe("ExternalStorageAttachmentStore", () => {
     assert.isTrue(fakeStorage.removeAllWithPrefix.calledOnce, "removeAllWithPrefix should be called exactly once");
     const call = fakeStorage.removeAllWithPrefix.getCalls()[0];
     assert.equal(call.args[0], expectedPoolPrefix, "path of attachment pool is incorrect");
+  });
+
+  it("rejects file ids that are not a hash plus extension", async () => {
+    const fakeStorage = {
+      uploadStream: sinon.fake.resolves(undefined),
+    };
+    const storage = fakeStorage as unknown as ExternalStorageSupportingAttachments;
+    const store = new ExternalStorageAttachmentStore(testStoreId, storage);
+    await assert.isRejected(store.upload(testPoolId, "not-a-hash.txt", stream.Readable.from(testFileBuffer)),
+      InvalidAttachmentIdentError);
+    assert.isFalse(fakeStorage.uploadStream.called);
   });
 });

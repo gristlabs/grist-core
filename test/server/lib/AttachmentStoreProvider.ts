@@ -83,7 +83,7 @@ describe("Snapshot attachment store option", () => {
     const create = new CoreCreatorExternalStorageStub(() => new FakeAttachmentExternalStorage());
     const store = await create.getAttachmentStoreOptions().snapshots.create("anything");
     // Exact method checked doesn't matter - just that we get a valid instance.
-    assert.isFalse(await store.exists("pool1", "doc1"));
+    assert.isFalse(await store.exists("pool1", "0b7a81997af46a3cad6d47953d702fb2a39110d2.txt"));
   });
 });
 

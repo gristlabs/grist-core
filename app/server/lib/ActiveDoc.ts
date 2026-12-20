@@ -140,6 +140,7 @@ import { AssistanceTracker } from "app/server/lib/AssistanceTracker";
 import { AssistantDisabledError, getAssistantOrgConfig } from "app/server/lib/Assistant";
 import { getAndRemoveAssistantStatePermit } from "app/server/lib/AssistantStatePermit";
 import { AttachmentFileManager, MismatchedFileHashError } from "app/server/lib/AttachmentFileManager";
+import { isValidAttachmentIdent } from "app/server/lib/AttachmentStore";
 import { IAttachmentStoreProvider } from "app/server/lib/AttachmentStoreProvider";
 import { AuditEventAction } from "app/server/lib/AuditEvent";
 import { RequestWithLogin } from "app/server/lib/Authorizer";
@@ -1299,6 +1300,10 @@ export class ActiveDoc extends EventEmitter {
       for (const attachment of attachments) {
         if (doc._shuttingDown) {
           throw new ApiError("Document is shutting down, archiving aborted", 500);
+        }
+        if (!isValidAttachmentIdent(attachment.fileIdent)) {
+          doc._log.warn(docSession, "Skipping attachment with invalid identifier in archive: %s", attachment.fileIdent);
+          continue;
         }
         const file = await attachmentFileManager.getFile(attachment.fileIdent);
         const name = attachmentToArchiveFilePath(attachment);

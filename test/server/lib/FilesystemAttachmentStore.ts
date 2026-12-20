@@ -1,5 +1,6 @@
 import {
   FilesystemAttachmentStore,
+  InvalidAttachmentIdentError,
   loadAttachmentFileIntoMemory,
 } from "app/server/lib/AttachmentStore";
 import { IAttachmentStoreConfig } from "app/server/lib/AttachmentStoreProvider";
@@ -94,5 +95,16 @@ describe("FilesystemAttachmentStore", () => {
     await store.removePool(testingDocPoolId);
 
     assert.isFalse(await store.exists(testingDocPoolId, testingFileId));
+  });
+
+  it("rejects file ids that are not a hash plus extension", async () => {
+    const spec = await makeTestingFilesystemStoreSpec();
+    const store = await spec.create("test-filesystem-store");
+    const badId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/../other.txt";
+    await assert.isRejected(store.upload(testingDocPoolId, badId, getTestingFileAsReadableStream()),
+      InvalidAttachmentIdentError);
+    await assert.isRejected(store.download(testingDocPoolId, "not-a-hash.txt"),
+      InvalidAttachmentIdentError);
+    assert.isFalse(await pathExists(path.join(spec.rootDirectory, testingDocPoolId, "other.txt")));
   });
 });
