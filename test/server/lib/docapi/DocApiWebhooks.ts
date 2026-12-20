@@ -72,6 +72,8 @@ describe("DocApiWebhooks", function() {
       // These tests deliver to the loopback test server, and internal addresses are
       // blocked by default.
       GRIST_EGRESS_ALLOWED_INTERNAL_IPS: "127.0.0.1,::1",
+      // For the allowedOrigin tests. The excepted path is in the Timesheets doc.
+      GRIST_UNTRUSTED_ORIGIN_SUBDOMAINS: "www:-/api/docs/sampledocid_13/sql,forum",
     },
   });
 });
@@ -1642,6 +1644,47 @@ function addWebhooksTests(getCtx: () => TestContext) {
       response = await axios.post(url, JSON.stringify(data), chimpyConfig);
       assert.equal(response.status, 403);
       assert.deepEqual(response.data, { error: "Credentials not supported for cross-origin requests" });
+    });
+
+    it("should treat untrusted subdomains as cross-origin, except for paths excepted for them", async function() {
+      const { serverUrl, home, docIds, chimpy } = getCtx();
+      // An origin is only a subdomain relative to a Host with a base domain, and a proxied server sets its own Host.
+      if (home.proxiedServer) { this.skip(); }
+
+      const config: AxiosRequestConfig = { ...chimpy, headers: { ...chimpy.headers, Host: "api.example.com" } };
+      const docUrl = `${serverUrl}/api/docs/${docIds.Timesheets}`;
+      const sqlData = { sql: "select 1" };
+      let response: AxiosResponse;
+
+      // The one excepted path gets the same headers as a trusted origin.
+      config.headers!.Origin = "http://www.example.com";
+      for (response of [
+        await axios.post(`${docUrl}/sql`, sqlData, config),
+        await axios.options(`${docUrl}/sql`, config),
+      ]) {
+        assert.equal(response.status, 200);
+        assert.equal(response.headers["access-control-allow-headers"], "Authorization, Content-Type, X-Requested-With");
+        assert.equal(response.headers["access-control-allow-origin"], "http://www.example.com");
+        assert.equal(response.headers["access-control-allow-credentials"], "true");
+      }
+
+      // Anything else gets the same response as an unrelated origin.
+      const url = `${docUrl}/tables/Table1/records`;
+      const data = { records: [{ fields: {} }] };
+      for (const origin of ["http://www.example.com", "http://forum.example.com"]) {
+        config.headers!.Origin = origin;
+        for (response of [
+          await axios.post(url, data, config),
+          await axios.get(url, config),
+          await axios.options(url, config),
+        ]) {
+          assert.equal(response.status, 403);
+          assert.deepEqual(response.data, { error: "Credentials not supported for cross-origin requests" });
+          assert.equal(response.headers["access-control-allow-headers"], "Content-Type, X-Requested-With");
+          assert.equal(response.headers["access-control-allow-origin"], "*");
+          assert.equal(response.headers["access-control-allow-credentials"], undefined);
+        }
+      }
     });
   });
 }

@@ -31,6 +31,11 @@ import { Request, Response } from "express";
 import mapKeys from "lodash/mapKeys";
 import memoize from "lodash/memoize";
 
+export const Deps = {
+  // Subdomains of the base domain to consider cross-origin.
+  untrustedOriginSubdomains: parseUntrustedOriginSubdomains(process.env.GRIST_UNTRUSTED_ORIGIN_SUBDOMAINS || ""),
+};
+
 const shouldLogApiDetails = appSettings.section("log").flag("apiDetails").readBool({
   envVar: ["GRIST_LOG_API_DETAILS", "GRIST_HOSTED_VERSION"],
   preferredEnvVar: "GRIST_LOG_API_DETAILS",
@@ -129,12 +134,43 @@ export function trustOrigin(req: IncomingMessage, resp?: Response): boolean {
   if (origin === "null") { return false; }
   if (!allowHost(req, origin.url)) { return false; }
 
+  const originSubdomain = parseSubdomain(origin.url.hostname).org;
+  if (originSubdomain && considerSubdomainCrossOrigin(req, originSubdomain)) { return false; }
+
   if (resp) {
     // For a request to a custom domain, the full hostname must match.
     // Access-Control-Allow-Origin should match the Origin value exactly (https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Origin)
     resp.header("Access-Control-Allow-Origin", origin.raw);
     resp.header("Vary", "Origin");
   }
+  return true;
+}
+
+// GRIST_UNTRUSTED_ORIGIN_SUBDOMAINS is a comma-separated list of subdomains of Grist's base domain
+// that are served by something else, e.g. "www,forum". Logged-in cross-origin requests and
+// websocket connections from them are refused, like those from any unrelated origin.
+//
+// The list may include exceptions for some paths, by following the subdomain with ":-/path" for
+// each, e.g. "www:-/foo/:-/bar,forum".
+//
+// Parses the setting into a map from each listed subdomain to the paths it may still call with
+// credentials. Throws if the setting is malformed.
+export function parseUntrustedOriginSubdomains(setting: string) {
+  const subdomains = new Map<string, string[]>();
+  for (const entry of setting.split(",").map(e => e.trim()).filter(Boolean)) {
+    const [subdomain, ...exceptions] = entry.split(":");
+    if (!exceptions.every(e => e.startsWith("-/"))) {
+      throw new Error(`GRIST_UNTRUSTED_ORIGIN_SUBDOMAINS: expected ":-/path" after the name in "${entry}"`);
+    }
+    subdomains.set(subdomain, exceptions.map(e => e.slice(1)));   // Strip the leading "-" from each entry
+  }
+  return subdomains;
+}
+
+function considerSubdomainCrossOrigin(req: IncomingMessage, originSubdomain: string): boolean {
+  const allowedPaths = Deps.untrustedOriginSubdomains.get(originSubdomain);
+  if (!allowedPaths) { return false; }
+  if (isExpressRequest(req) && allowedPaths.includes(req.baseUrl + req.path)) { return false; }
   return true;
 }
 

@@ -2,7 +2,9 @@ import { expressWrap } from "app/server/lib/expressWrap";
 import {
   BufferedResponse,
   buildProxyRequestUrl,
+  Deps,
   forwardHttpRequest,
+  parseUntrustedOriginSubdomains,
   proxyHttpRequest,
   ProxyHttpRequestOptions,
   relayBufferedResponse,
@@ -58,6 +60,45 @@ describe("requestUtils", function() {
         assert.throws(() => trustOrigin({ headers: { origin } } as any));
       });
     }
+
+    describe("untrusted-subdomains", function() {
+      const sandbox = sinon.createSandbox();
+      before(function() {
+        sandbox.stub(Deps, "untrustedOriginSubdomains").value(
+          parseUntrustedOriginSubdomains("www:-/api/foo:-/bar,forum"));
+      });
+      after(function() { sandbox.restore(); });
+
+      // A path of undefined simulates a request that isn't an express one, like a websocket upgrade.
+      function makeReq(origin: string, path: string | undefined) {
+        const express = path === undefined ? {} : { baseUrl: "", path };
+        return { headers: { origin, host: "docs.getgrist.com" }, ...express } as any;
+      }
+
+      it("untrusted origins are treated as cross-origin", function() {
+        assert.equal(trustOrigin(makeReq("https://forum.getgrist.com", "/api/foo")), false);
+        assert.equal(trustOrigin(makeReq("https://forum.getgrist.com:8080", "/api/foo")), false);
+        assert.equal(trustOrigin(makeReq("https://www.getgrist.com", "/api/foo")), true);
+        assert.equal(trustOrigin(makeReq("https://www.getgrist.com", "/bar")), true);
+        assert.equal(trustOrigin(makeReq("https://www.getgrist.com", "/api/foo/x")), false);
+        assert.equal(trustOrigin(makeReq("https://www.getgrist.com", "/api")), false);
+        assert.equal(trustOrigin(makeReq("https://www.getgrist.com", undefined)), false);
+        assert.equal(trustOrigin(makeReq("https://nasa.getgrist.com", "/api/orgs")), true);
+        assert.equal(trustOrigin(makeReq("https://docs.getgrist.com", "/api/orgs")), true);
+      });
+    });
+  });
+
+  describe("parseUntrustedOriginSubdomains", function() {
+    it("maps each subdomain to the paths excepted for it", function() {
+      assert.deepEqual([...parseUntrustedOriginSubdomains("www:-/api/foo:-/bar, forum,,")],
+        [["www", ["/api/foo", "/bar"]], ["forum", []]]);
+      assert.deepEqual([...parseUntrustedOriginSubdomains("")], []);
+    });
+
+    it("throws on an exception that lacks the leading minus", function() {
+      assert.throws(() => parseUntrustedOriginSubdomains("www:/api/foo"), /expected ":-\/path"/);
+    });
   });
 
   describe("buildProxyRequestUrl", function() {

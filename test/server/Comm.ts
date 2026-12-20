@@ -16,7 +16,11 @@ import { createDummyGristServer, GristServer } from "app/server/lib/GristServer"
 import { getBootKey } from "app/server/lib/gristSettings";
 import { InstallAdmin } from "app/server/lib/InstallAdmin";
 import { IPermitStore, Permit } from "app/server/lib/Permit";
-import { terminateSocketWithHttpResponse } from "app/server/lib/requestUtils";
+import {
+  Deps,
+  parseUntrustedOriginSubdomains,
+  terminateSocketWithHttpResponse,
+} from "app/server/lib/requestUtils";
 import { fromCallback, listenPromise } from "app/server/lib/serverUtils";
 import { Sessions } from "app/server/lib/Sessions";
 import { TcpForwarder } from "test/server/tcpForwarder";
@@ -1356,6 +1360,12 @@ describe("Comm", function() {
       await checkOrigin({ origin: "https://front.example.com", host: "worker.example.com" }, true);
       await checkOrigin({ origin: "https://front.example.com:3000", host: "worker.example.com" }, true);
       await checkOrigin({ origin: "https://example.com", host: "example.com" }, true);
+    });
+
+    it("origin should not be an untrusted subdomain", async () => {
+      sandbox.stub(Deps, "untrustedOriginSubdomains").value(parseUntrustedOriginSubdomains("forum"));
+      await checkOrigin({ origin: "https://forum.example.com", host: "worker.example.com" }, false);
+      await checkOrigin({ origin: "https://front.example.com", host: "worker.example.com" }, true);
     });
 
     it("with custom domains, origin should match the full hostname", async () => {
