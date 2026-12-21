@@ -191,7 +191,7 @@ describe("ScreenReader", function() {
     await gu.assertScreenReaderAnnouncement("any text", { exactMatch: true });
 
     await gu.sendKeys(Key.chord(Key.CONTROL, Key.ALT, Key.SHIFT, "s"));
-    await gu.assertScreenReaderAnnouncement("a n y t e x t", { exactMatch: true });
+    await gu.assertScreenReaderAnnouncement("a n y , space t e x t", { exactMatch: true });
   });
 
   it("announces card fields when navigating with the keyboard", async function() {
