@@ -2,6 +2,7 @@ import { GristDoc } from "app/client/components/GristDoc";
 import { normalizeText } from "app/client/lib/ACIndex";
 import { ColumnFilter } from "app/client/models/ColumnFilter";
 import { FilterInfo } from "app/client/models/entities/ViewSectionRec";
+import { nativeCompare } from "app/common/gutil";
 import { CellValue } from "app/plugin/GristData";
 
 import { Computed, Disposable, Observable } from "grainjs";
@@ -83,6 +84,8 @@ export class ColumnFilterMenuModel extends Disposable {
       const comparator: ICompare<any> = (a, b) => {
         if (isShownFirst(a)) { return -1; }
         if (isShownFirst(b)) { return 1; }
+        // The collator would compare numbers as text, misordering negatives, decimals and pre-1970 dates.
+        if (typeof a === "number" && typeof b === "number") { return nativeCompare(a, b); }
         return localeCompare(a,  b);
       };
 
