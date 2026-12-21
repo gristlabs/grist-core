@@ -2808,9 +2808,10 @@ export class GranularAccess implements GranularAccessForBundle {
           return dummyAccessCheck;
         }
         // Renaming is the one change users may make here, since the attachment editor
-        // offers it. Check it like any other update, so rules still have their say.
+        // offers it. No rule covers this table, so require structure permission as for
+        // other metadata.
         if (isAttachmentRenameAction(a)) {
-          return accessChecks[severity].update;
+          return accessChecks[severity].schemaEdit;
         }
         // Users cannot take any other action on _grist_Attachments through the
         // regular action interface.

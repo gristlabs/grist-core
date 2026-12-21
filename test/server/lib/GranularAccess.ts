@@ -4542,6 +4542,20 @@ describe("GranularAccess", function() {
     });
   }
 
+  it("needs structure permission to rename attachments", async function() {
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "*", colIds: "*" }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "user.Access != OWNER", permissionsText: "-S",
+      }],
+    ]);
+    const i1 = await owner.getDocAPI(docId).uploadAttachment("content1", "1.txt");
+    await assert.isRejected(
+      editor.getDocAPI(docId).updateRows("_grist_Attachments", { id: [i1], fileName: ["renamed.txt"] }),
+      /structure access rules/);
+  });
+
   it("stops applying a share's rules once the share is gone", async function() {
     await freshDoc();
     await owner.applyUserActions(docId, [
@@ -4748,6 +4762,31 @@ describe("GranularAccess", function() {
       ]]);
       // Check we can no longer read film titles in the share.
       await assert.isRejected(hamShare.getRecords("Films"), /Forbidden/);
+
+      await removeShares(docId, owner);
+    });
+
+    it("do not let form users rename attachments", async function() {
+      await freshDoc("FilmsWithImages.grist");
+      await owner.applyUserActions(docId, [
+        ["AddRecord", "_grist_Shares", null, {
+          linkId: "x",
+          options: '{"publish": true}',
+        }],
+      ]);
+      await owner.applyUserActions(docId, [
+        ["UpdateRecord", "_grist_Views_section", 7,
+          { shareOptions: '{"publish": true, "form": true}' }],
+        ["UpdateRecord", "_grist_Pages", 2, { shareRef: 1 }],
+      ]);
+      const ham = await home.createHomeApi("ham", "docs", true);
+      const hamShare = ham.getDocAPI(await getShareKeyForUrl("x"));
+
+      await assert.isRejected(
+        hamShare.updateRows("_grist_Attachments", { id: [1], fileName: ["renamed.jpg"] }),
+        /structure access rules/);
+      const rows = await owner.getDocAPI(docId).getRows("_grist_Attachments");
+      assert.equal(rows.fileName[0], "the-avengers.jpg");
 
       await removeShares(docId, owner);
     });
