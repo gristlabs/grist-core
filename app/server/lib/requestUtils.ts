@@ -19,6 +19,7 @@ import { getHomeUrl } from "app/server/lib/gristSettings";
 import log from "app/server/lib/log";
 import { LogMethods } from "app/server/lib/LogMethods";
 import { Permit } from "app/server/lib/Permit";
+import { getProxyLogMeta, getTrustedClientIp } from "app/server/lib/proxyLogMeta";
 
 import http, { IncomingMessage, ServerResponse } from "http";
 import https from "https";
@@ -185,6 +186,7 @@ export function allowHost(req: IncomingMessage, allowedHost: string | URL) {
     origin: req.headers.origin,
     actualUrl: actualUrl.hostname,
     allowedUrl: allowedUrl.hostname,
+    ...getProxyLogMeta(req),
   });
   if ((req as RequestWithOrg).isCustomHost) {
     // For a request to a custom domain, the full hostname must match.
@@ -327,6 +329,7 @@ export async function sendReply<T>(
       org: mreq.org,
       params: req.params,
       ...(docId ? { docId } : {}),
+      ...getProxyLogMeta(req),
     });
   }
   res.status(result.status);
@@ -507,15 +510,17 @@ export function getOriginUrl(req: IncomingMessage) {
 /**
  * Returns the original request IP address.
  *
- * If the request was made through a proxy or load balancer, the IP address
- * is read from forwarded headers. See:
+ * With GRIST_TRUST_PROXY set, it is the address that the trusted proxies report. Without it, the
+ * address is read from forwarded headers as is, and a client can forge it. See:
  *
  *  - https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Forwarded-For
  *  - https://docs.aws.amazon.com/elasticloadbalancing/latest/classic/x-forwarded-headers.html
  */
 export function getOriginIpAddress(req: IncomingMessage) {
   return (
+    getTrustedClientIp(req) ||
     // May contain multiple comma-separated values; the first one is the original.
+    // (TODO: the below trusts headers like proxyaddr(req, () => true). Review if it's a good default.)
     (req.headers["x-forwarded-for"] as string | undefined)
       ?.split(",")
       .map(value => value.trim())[0] ||

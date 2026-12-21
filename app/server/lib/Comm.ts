@@ -248,9 +248,9 @@ export class Comm extends EventEmitter {
       this._clients.set(client.clientId, client);
     }
 
-    log.rawInfo("Comm: Got Websocket connection", { ...client.getLogMeta(), urlPath: req.url, reuseClient });
-
     client.setConnection({ websocket, req, counter, browserSettings, authSession });
+
+    log.rawInfo("Comm: Got Websocket connection", { ...client.getLogMeta(), urlPath: req.url, reuseClient });
 
     await client.sendConnectMessage(newClient, reuseClient, lastSeqId, {
       serverVersion: this._serverVersion || version.gitcommit,

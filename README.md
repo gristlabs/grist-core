@@ -481,6 +481,7 @@ Grist can be configured in many ways. Here are the main environment variables it
 | ~GRIST_PROXY_AUTH_HEADER~ | Deprecated, and interpreted as a synonym for GRIST_FORWARD_AUTH_HEADER. |
 | GRIST_REQUEST_TIMEOUT_MS | if set, override nodes's server.requestTimeout flag. |
 | GRIST_RESTART_SHELL | set to "true"/"false" to enable/disable restarting in place to apply config changes without dropping the listening socket. On by default for Linux under Node, off for Windows and Electron. |
+| GRIST_REQUEST_ID_HEADER | name of a request header in which your reverse proxy identifies each request, e.g. `X-Request-Id`, or `X-Amzn-Trace-Id`. If set, Grist includes its value in the log lines. Unset by default. |
 | GRIST_ROUTER_URL | optional url for an api that allows servers to be (un)registered with a load balancer |
 | GRIST_SERVE_SAME_ORIGIN | set to "true" to access home server and doc workers on the same protocol-host-port as the top-level page, same as for custom domains (careful, host header should be trustworthy) |
 | GRIST_SERVERS | the types of server to setup. Comma separated values which may contain "home", "docs", static" and/or "app". Defaults to "home,docs,static". |
@@ -505,6 +506,7 @@ Grist can be configured in many ways. Here are the main environment variables it
 | GRIST_TELEMETRY_LEVEL | the telemetry level. Can be set to: `off` (default), `limited`, or `full`. |
 | GRIST_THROTTLE_CPU | if set, CPU throttling is enabled |
 | GRIST_TRUST_PLUGINS | if set, plugins are expect to be served from the same host as the rest of the Grist app, rather than from a distinct host. Ordinarily, plugins are served from a distinct host so that the cookies used by the Grist app are not automatically available to them. Enable this only if you understand the security implications. |
+| GRIST_TRUST_PROXY | comma-separated addresses or subnets of the reverse proxies in front of Grist (any value [proxy-addr](https://github.com/jshttp/proxy-addr#readme) accepts, e.g. `172.31.0.0/16` or `uniquelocal`). If set, Grist trusts `X-Forwarded-For` from these to find the client IP address. Unset by default. |
 | GRIST_USER_ROOT | an extra path to look for plugins in - Grist will scan for plugins in `$GRIST_USER_ROOT/plugins`. |
 | GRIST_UI_FEATURES | comma-separated list of UI features to enable. Allowed names of parts: `helpCenter`, `billing`, `templates`, `createSite`, `multiSite`, `multiAccounts`, `importFromAirtable`, `sendToDrive`, `tutorials`, `supportGrist`, `themes`, `automations`, `importFromGrist`. If a part also exists in GRIST_HIDE_UI_ELEMENTS, it won't be enabled. Note: `importFromAirtable`, `importFromGrist` and `automations` are enabled by default even without being listed here; use GRIST_HIDE_UI_ELEMENTS to disable them. |
 | GRIST_UNTRUSTED_PORT | if set, plugins will be served from the given port. This is an alternative to setting APP_UNTRUSTED_URL. |
@@ -515,6 +517,7 @@ Grist can be configured in many ways. Here are the main environment variables it
 | GRIST_LOG_HTTP_BODY | When set to `true`, log request bodies with API errors. If `GRIST_LOG_HTTP` is also `true`, log request bodies with all HTTP requests. :warning: Be aware it may leak confidential information in the logs.:warning: Defaults to `false`. |
 | GRIST_LOG_AS_JSON | When this variable is set to `true` or a truthy value, output log lines in JSON as opposed to a plain text format. |
 | GRIST_LOG_API_DETAILS | When this variable is set to `true` or a truthy value, log the API calls details. |
+| GRIST_LOG_CLIENT_IP | When `true`, include the client IP address in the log lines. If behind a reverse proxy, see `GRIST_TRUST_PROXY`. Defaults to `false`. |
 | COOKIE_MAX_AGE | session cookie max age, defaults to 90 days; can be set to "none" to make it a session cookie |
 | HOME_PORT | port number to listen on for REST API server; if set to "share", add API endpoints to regular grist port. |
 | PORT | port number to listen on for Grist server |

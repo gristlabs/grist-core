@@ -1,6 +1,7 @@
 import { isAffirmative } from "app/common/gutil";
 import { RequestWithLogin } from "app/server/lib/Authorizer";
 import log from "app/server/lib/log";
+import { getProxyLogMeta } from "app/server/lib/proxyLogMeta";
 
 import * as express from "express";
 
@@ -43,6 +44,7 @@ const buildJsonErrorHandler = (options: JsonErrorHandlerOptions): express.ErrorR
       altSessionId: mreq.altSessionId,
       body: shouldLogBody ? req.body : undefined,
       params: shouldLogParams ? req.params : undefined,
+      ...getProxyLogMeta(req),
     };
     const headersNote = res.headersSent ? " (headersSent)" : "";
     log.rawWarn(`Error during api call to ${meta.path}${headersNote}: ${err.message}`, meta);

@@ -82,6 +82,7 @@ import { getAppPathTo, getAppRoot, getInstanceRoot, getUnpackedAppRoot } from "a
 import { addPluginEndpoints, limitToPlugins } from "app/server/lib/PluginEndpoint";
 import { PluginManager } from "app/server/lib/PluginManager";
 import { getEgressAllowedInternalIpsConfig, getProxyAgentConfiguration } from "app/server/lib/ProxyAgent";
+import { getProxyLogMeta } from "app/server/lib/proxyLogMeta";
 import { createPubSubManager, IPubSubManager } from "app/server/lib/PubSubManager";
 import { adaptServerUrl, getOrgUrl, getOriginUrl, getScope, integerParam, isParameterOn, optIntegerParam,
   optStringParam, RequestWithGristInfo, stringArrayParam, stringParam,
@@ -621,6 +622,7 @@ export class FlexServer implements GristServer {
         timeMs: parseFloat(tokens["response-time"](req, res)) || undefined,
         contentLength: parseInt(tokens.res(req, res, "content-length"), 10) || undefined,
         altSessionId: req.altSessionId,
+        ...getProxyLogMeta(req),
       });
     }
     this.app.use(morganLogger(logAsJson ? outputJson : msg, {

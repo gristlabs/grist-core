@@ -4,6 +4,7 @@ import { ActiveDoc } from "app/server/lib/ActiveDoc";
 import { RequestWithLogin } from "app/server/lib/Authorizer";
 import { AuthSession } from "app/server/lib/AuthSession";
 import { Client } from "app/server/lib/Client";
+import { getProxyLogMeta } from "app/server/lib/proxyLogMeta";
 
 import type { DocAuthorizer } from "app/server/lib/DocAuthorizer";
 
@@ -64,7 +65,9 @@ export class OptDocSession extends AuthSession {
   public get isApiKeyAuth() { return this._authSession.isApiKeyAuth; }
 
   // Like AuthSession.getLogMeta(), but includes a bit more info when we have a Client.
-  public getLogMeta() { return this.client?.getLogMeta() || super.getLogMeta(); }
+  public getLogMeta() {
+    return this.client?.getLogMeta() || { ...super.getLogMeta(), ...(this.req ? getProxyLogMeta(this.req) : {}) };
+  }
 }
 
 export function makeOptDocSession(client: Client | null): OptDocSession {

@@ -9,6 +9,7 @@ import { GristServerSocket } from "app/server/lib/GristServerSocket";
 import log from "app/server/lib/log";
 import { LogMethods } from "app/server/lib/LogMethods";
 import { MemoryPool } from "app/server/lib/MemoryPool";
+import { getProxyLogMeta } from "app/server/lib/proxyLogMeta";
 import { fromCallback } from "app/server/lib/serverUtils";
 import { shortDesc } from "app/server/lib/shortDesc";
 
@@ -469,6 +470,7 @@ export class Client {
     return {
       ...meta,
       ...this._authSession.getLogMeta(),
+      ...(this._req ? getProxyLogMeta(this._req) : {}),
       clientId: this.clientId,    // identifies a client connection, essentially a websocket
       counter: this._counter,     // identifies a GristWSConnection in the connected browser tab
     };

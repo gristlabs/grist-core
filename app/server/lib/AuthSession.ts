@@ -19,6 +19,7 @@ import { ApiError } from "app/common/ApiError";
 import { FullUser } from "app/common/LoginSessionAPI";
 import { AuthCredential } from "app/server/lib/AuthCredential";
 import { ILogMeta } from "app/server/lib/log";
+import { getProxyLogMeta } from "app/server/lib/proxyLogMeta";
 
 import moment from "moment";
 
@@ -106,6 +107,7 @@ class AuthSessionForReq extends AuthSession {
   public get userId() { return this._req.userId ?? null; }
   public get userIsAuthorized() { return this._req.userIsAuthorized || false; }
   public get fullUser() { return this._req.fullUser ?? null; }
+  public getLogMeta(): ILogMeta { return { ...super.getLogMeta(), ...getProxyLogMeta(this._req) }; }
 }
 
 class AuthSessionForUser extends AuthSession {

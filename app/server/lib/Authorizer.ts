@@ -24,6 +24,7 @@ import { COOKIE_MAX_AGE,
 import { getBootKey } from "app/server/lib/gristSettings";
 import log from "app/server/lib/log";
 import { IPermitStore, Permit } from "app/server/lib/Permit";
+import { getProxyLogMeta, REQUEST_ID_HEADER } from "app/server/lib/proxyLogMeta";
 import {
   allowHost,
   buildXForwardedForHeader,
@@ -607,6 +608,7 @@ export async function addRequestUser(
     email: mreq.authSession?.identifiedUser?.email || mreq.user?.loginEmail,
     userId: identifiedUserId,
     altSessionId: mreq.altSessionId,
+    ...getProxyLogMeta(mreq),
   };
   log.rawDebug(`Auth[${meta.method}]: ${meta.host} ${meta.path}`, meta);
   if (identity.hasApiKey) {
@@ -816,10 +818,11 @@ export function getTransitiveHeaders(
     ...((includeOrigin && Origin) ? { Origin } : undefined),
   };
 
-  const extraHeader = process.env.GRIST_FORWARD_AUTH_HEADER;
-  const extraHeaderValue = extraHeader && req.headers[extraHeader.toLowerCase()];
-  if (extraHeader && extraHeaderValue) {
-    result[extraHeader] = toCommaSeparatedString(extraHeaderValue);
+  for (const extraHeader of [process.env.GRIST_FORWARD_AUTH_HEADER, REQUEST_ID_HEADER]) {
+    const extraHeaderValue = extraHeader && req.headers[extraHeader.toLowerCase()];
+    if (extraHeader && extraHeaderValue) {
+      result[extraHeader] = toCommaSeparatedString(extraHeaderValue);
+    }
   }
   return result;
 }
