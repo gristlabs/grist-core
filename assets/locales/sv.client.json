@@ -111,7 +111,8 @@
         "You have **{{limit}}** monthly **API** calls": "Du får göra **{{limit}}** **API-anrop** per månad",
         "You have **{{limit}}** one time **AI Assistant** credits": "Du har **{{limit}}** engångs **AI-assitent** krediter",
         "You have **{{left}} of {{limit}}** monthly **API** calls left": "Du har **{{left}} av {{limit}}** kvar av månadens **API** anrop",
-        "You have **{{left}} of {{limit}}** one time **AI Assistant** credits left": "Du har **{{left}} av {{limit}}** engångs **AI-assistent krediter kvar"
+        "You have **{{left}} of {{limit}}** one time **AI Assistant** credits left": "Du har **{{left}} av {{limit}}** engångs **AI-assistent krediter kvar",
+        "AI Assistant": "AI-assistent"
     },
     "AccountWidget": {
         "Access Details": "Tillgångsdetaljer",
@@ -1626,7 +1627,8 @@
         "Row IDs are stable and unique numeric identifiers, used by reference columns to identify records.": "Rad IDn är fasta och unika numeriska identifierare, som används av referenskolumner för att identifiera rader.",
         "To configure your calendar, select columns for start/end dates and event titles. Note each column's type.": "För att ställa in din kalender, välj columner för start/slut datum och händelsetitel. Observera respektive kolumntyp.",
         "This widget is one file of HTML and JavaScript, saved in this document. It reads the rows of the table you pick.": "Denna widget är en fil med HTML och JavaScript, sparad i detta dokument. Den läser raderna i den tabell du väljer.",
-        "Editors can edit structure, so they, like Owners, may bypass table and column access rules and read and change any data in this document. Turn off structure editing in Access Rules to limit them.": "Redigerare kan redigera struktur, så de kan likt ägare komma förbi behörighetsregler för tabeller och columner, läsa och ändra alla data i detta dokument. Sträng av redigering av strukturen under Behörighetsregler för att begränsa dom."
+        "Editors can edit structure, so they, like Owners, may bypass table and column access rules and read and change any data in this document. Turn off structure editing in Access Rules to limit them.": "Redigerare kan redigera struktur, så de kan likt ägare komma förbi behörighetsregler för tabeller och columner, läsa och ändra alla data i detta dokument. Sträng av redigering av strukturen under Behörighetsregler för att begränsa dom.",
+        "Use tables from other documents and keep them in sync.": "Använd tabeller från andra dokument och håll dem synkroniserade."
     },
     "DescriptionConfig": {
         "DESCRIPTION": "BESKRIVNING",
@@ -3564,7 +3566,8 @@
         "Connect an AI provider": "Anslut en AI tjänst",
         "Connect email delivery": "Anslut en e-post-tjänst",
         "Invite emails": "Injudnings e-post",
-        "Use a plan with automations": "Använd ett abonnemang med automatiserade flöden"
+        "Use a plan with automations": "Använd ett abonnemang med automatiserade flöden",
+        "Table syncing": "Tabell synkronisering"
     },
     "VersionFooter": {
         "Compare editions": "Jämför varianter",
@@ -3796,5 +3799,33 @@
     },
     "errors": {
         "The table '{{tableId}}' is managed by Grist and can't be modified": "Tabellen '{{tableId}}' hanteras av Grist och kan inte ändras"
+    },
+    "AiAssistantSettings": {
+        "AI Assistant": "AI-assistent",
+        "Enable the AI Assistant on this site": "Slå på AI-assistenten på den här webbplatsen",
+        "When off, nobody on this site can use the AI Assistant.": "När funktionen är avstängd kan ingen på den här webbplatsen använda AI-assistenten."
+    },
+    "TableSyncCore": {
+        "Available in full Grist.": "Tillgänglig i fullständiga Grist.",
+        "Enterprise": "Företagsversion",
+        "Learn more": "Lär dig mer",
+        "Sync tables between documents with full Grist.": "Synkronisera tabeller mellan dokument med fullständiga Grist."
+    },
+    "TableSyncParts": {
+        "Close": "Stäng",
+        "Cross-document tables": "Tabeller som sträcker sig över flera dokument",
+        "Employees": "Anställda",
+        "Expense Tracker": "Utgiftsspårare",
+        "HR": "HR",
+        "HR Directory": "HR katalog",
+        "Keep a table in one document and use it in many others. Each copy is read-only and updates when the source changes, so everyone works from the same list.": "Behåll en tabell i ett dokument och använd den i många andra. Varje kopia är skrivskyddad och uppdateras när källan ändras, så att alla arbetar utifrån samma lista.",
+        "Keep tables in sync across documents": "Behåll tabeller synkroniserade mellan dokument",
+        "Learn more": "Lär dig mer",
+        "Name": "Namn",
+        "New": "Ny",
+        "Ops": "Operatörer",
+        "Payroll": "Lönesumma",
+        "Sales": "Säljare",
+        "Team": "Arbetslag"
     }
 }
