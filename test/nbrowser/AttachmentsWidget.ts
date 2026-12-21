@@ -162,9 +162,12 @@ describe("AttachmentsWidget", function() {
     await driver.executeScript((elem: HTMLElement) => {
       (window as any).testDownloadClicks = 0;
       elem.addEventListener("click", () => { (window as any).testDownloadClicks++; });
-      elem.focus();
     }, download);
     const getClicks = () => driver.executeScript(() => (window as any).testDownloadClicks);
+
+    // Tab past the file name to reach the download link, as a user would.
+    await driver.sendKeys(Key.TAB, Key.TAB);
+    assert.isTrue(await gu.hasFocus(".test-pw-download"));
 
     // Space activates the link, as it would a button.
     await driver.sendKeys(Key.SPACE);
