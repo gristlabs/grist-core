@@ -430,6 +430,7 @@ Grist can be configured in many ways. Here are the main environment variables it
 | APP_DOC_INTERNAL_URL | like `APP_DOC_URL` but used by other servers to reach this one using an internal domain name resolution (like in a docker environment). It only makes sense to define this value in the doc worker. Defaults to `APP_DOC_URL`. If both are unset, an address is derived from `GRIST_HOST`, or from the interface this server reaches Redis on. Workers that share a host can be told apart by path, and the id derived from this url includes it. |
 | APP_HOME_URL | url prefix for home api (home and doc servers need this) |
 | APP_HOME_INTERNAL_URL | like `APP_HOME_URL` but used by the home and the doc servers to reach any home workers using an internal domain name resolution (like in a docker environment). Defaults to `APP_HOME_URL` |
+| APP_ROOT_PATH | directory containing Grist sandbox and assets (specifically the sandbox and static subdirectories). |
 | APP_STATIC_URL | url prefix for static resources |
 | APP_STATIC_INCLUDE_CUSTOM_CSS | set to "true" to include custom.css (from APP_STATIC_URL) in static pages |
 | APP_UNTRUSTED_URL | URL at which to serve/expect plugin content. |
@@ -438,7 +439,6 @@ Grist can be configured in many ways. Here are the main environment variables it
 | GRIST_ADAPT_DOMAIN | set to "true" to support multiple base domains (careful, host header should be trustworthy) |
 | GRIST_ALLOW_AUTOMATIC_VERSION_CHECKING | Whether Grist is allowed to automatically check if a newer Grist version is available. Defaults to "true" on the default `grist` and `grist-ee` Docker images. Defaults false in `grist-oss` and everywhere else. |
 | GRIST_ALLOW_DEPRECATED_BARE_ORG_DELETE | If set, the deprecated DELETE /api/orgs/:orgId endpoint is available. |
-| GRIST_APP_ROOT | directory containing Grist sandbox and assets (specifically the sandbox and static subdirectories). |
 | GRIST_ATTACHMENTS_THRESHOLD_MB | attachment storage limit per document beyond which Grist will recommend external storage (if available). Defaults to 50MB. |
 | GRIST_BACKUP_DELAY_SECS | wait this long after a doc change before making a backup |
 | GRIST_BOOT_KEY | if set, use this key to sign in as the installation admin at `/boot`. New installs auto-generate one and print it on startup; set this only if you want a key of your own choosing. |
