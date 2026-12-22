@@ -882,12 +882,17 @@ describe("AccessRules2", function() {
     // absence check can pass spuriously and the name2/name3 reads can race.
     // Use waitToPass to avoid StaleElementReferenceError if the menu re-renders.
     await gu.waitToPass(async () => {
-      assert.include(await driver.findContentWait(".grist-floating-menu a", name2, 1000).getText(), "(Owner)");
-      assert.include(await driver.findContentWait(".grist-floating-menu a", name3, 1000).getText(), "(Editor)");
-      assert.equal(await driver.findContent(".grist-floating-menu a", name1).isPresent(), false);
+      assert.include(await driver.findContentWait(".test-sd-searchable-list-item", name2, 1000).getText(), "(Owner)");
+      assert.include(await driver.findContentWait(".test-sd-searchable-list-item", name3, 1000).getText(), "(Editor)");
+      assert.equal(await driver.findContent(".test-sd-searchable-list-item", name1).isPresent(), false);
+      // Items stay links so they can be opened in a new tab.
+      assert.match(
+        await driver.findContent(".test-sd-searchable-list-item", name3).getAttribute("href"),
+        /aclAsUser/,
+      );
     });
 
-    await driver.findContent(".grist-floating-menu a", name3).click();
+    await driver.findContent(".test-sd-searchable-list-item", name3).click();
     await gu.waitForUrl(/aclAsUser/);
     await gu.waitForDocToLoad();
 
@@ -908,7 +913,7 @@ describe("AccessRules2", function() {
     const checkAccess = async (role: string) => {
       await gu.openAccessRulesDropdown();
       await gu.waitToPass(async () => {
-        assert.include(await driver.findContent(".grist-floating-menu a", /kiwi/i).getText(), role);
+        assert.include(await driver.findContent(".test-sd-searchable-list-item", /kiwi/i).getText(), role);
       });
       await driver.sendKeys(Key.ESCAPE);
     };
@@ -926,6 +931,38 @@ describe("AccessRules2", function() {
 
     // check kiwi matches (Viewer)
     await checkAccess("(Viewer)");
+  });
+
+  it("should offer a search filter in the dots menu", async function() {
+    const mainSession = await gu.session().teamSite.user("user1").login();
+    await mainSession.loadDoc(`/doc/${docId}`);
+
+    // The dots menu always includes the search input, even with only a few users.
+    await gu.openAccessRulesDropdown();
+    await driver.findWait(".test-sd-searchable-list-item", 1000);
+    assert.equal(await driver.find(".test-sd-search").isDisplayed(), true);
+    await driver.sendKeys(Key.ESCAPE);
+
+    const extraUsers: Record<string, "viewers"> = {};
+    for (let i = 1; i <= 12; i++) {
+      extraUsers[`viewer${i}@example.com`] = "viewers";
+    }
+    extraUsers["needle@example.com"] = "viewers";
+    const api = mainSession.createHomeApi();
+    await api.updateDocPermissions(docId, { users: extraUsers });
+
+    await gu.openAccessRulesDropdown();
+    await driver.wait(() => driver.find(".test-sd-search").isDisplayed(), 2000);
+    assert.equal(await driver.find(".test-sd-search").isDisplayed(), true);
+    await driver.find(".test-sd-search input").sendKeys("needle");
+    await gu.waitToPass(async () => {
+      // The ungrouped dots menu ranks matches first rather than hiding non-matches.
+      const firstItem = driver.find(".test-sd-searchable-list-item");
+      assert.match(await firstItem.getText(), /needle@example\.com/);
+      // Filtered rows stay links so they can still be opened in a new tab.
+      assert.match(await firstItem.getAttribute("href"), /aclAsUser/);
+    });
+    await driver.sendKeys(Key.ESCAPE);
   });
 
   it("should hide dots menu for users without ACL access", async function() {

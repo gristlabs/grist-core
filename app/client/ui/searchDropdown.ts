@@ -10,7 +10,8 @@ import { theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { menuDivider } from "app/client/ui2018/menus";
 
-import { Disposable, dom, DomElementMethod, IOptionFull, makeTestId, Observable, styled } from "grainjs";
+import { Disposable, dom, DomContents, DomElementArg, DomElementMethod, IOptionFull, makeTestId,
+  Observable, styled } from "grainjs";
 import mergeWith from "lodash/mergeWith";
 import { cssMenuItem, defaultMenuOptions, IOpenController, IPopupOptions, setPopupToFunc } from "popweasel";
 
@@ -27,8 +28,11 @@ export interface IDropdownWithSearchOptions<T> {
   // the callback to trigger on selection
   action: (value: T) => void;
 
-  // list of options
-  options: () => IOption<T>[],
+  // list of options. If an Observable is given, the dropdown re-reads it when it changes.
+  options: (() => IOption<T>[]) | Observable<IOption<T>[]>;
+
+  /** Called when the dropdown menu is created (opened). */
+  onOpen?: () => void;
 
   /** Called when the dropdown menu is disposed. */
   onClose?: () => void;
@@ -53,6 +57,12 @@ export interface IDropdownWithSearchOptions<T> {
    * the trigger element.
    */
   matchTriggerElemWidth?: boolean;
+
+  /**
+   * Optional custom rendering for an option. Receives the option and the default
+   * highlighted label, so callers can wrap items in links or add extra content.
+   */
+  renderItem?: (item: IOptionFull<T>, content: DomContents) => DomElementArg;
 }
 
 export class OptionItem<T> implements ACItem, IOptionFull<T> {
@@ -100,7 +110,8 @@ class DropdownWithSearch<T> extends Disposable {
 
   constructor(private _ctl: IOpenController, private _options: IDropdownWithSearchOptions<T>) {
     super();
-    const acItems = _options.options().map(getOptionFull).map(params => new OptionItem(params));
+    this._options.onOpen?.();
+    const acItems = this._buildAcItems();
     this._acIndex = new ACIndexImpl<OptionItem<T>>(acItems, this._options.acOptions);
     this._items = Observable.create<OptionItem<T>[]>(this, acItems);
     this._highlightFunc = () => [];
@@ -111,6 +122,9 @@ class DropdownWithSearch<T> extends Disposable {
     this._update();
     // auto-focus the search input
     setTimeout(() => this._inputElem.focus(), 1);
+    if (this._options.options instanceof Observable) {
+      this.autoDispose(this._options.options.addListener(() => this._rebuildIndex()));
+    }
     this._ctl.onDispose(() => _options.onClose?.());
   }
 
@@ -162,10 +176,29 @@ class DropdownWithSearch<T> extends Disposable {
     ];
   }
 
+  private _getOptions(): IOption<T>[] {
+    const { options } = this._options;
+    return options instanceof Observable ? options.get() : options();
+  }
+
+  private _buildAcItems(): OptionItem<T>[] {
+    return this._getOptions().map(getOptionFull).map(params => new OptionItem(params));
+  }
+
+  private _rebuildIndex() {
+    const acItems = this._buildAcItems();
+    this._acIndex = new ACIndexImpl<OptionItem<T>>(acItems, this._options.acOptions);
+    this._update();
+  }
+
   private _buildItem(item: OptionItem<T>) {
-    return item instanceof TruncatedListItem ?
-      [this._buildTruncatedMsgItem(item), testId("truncated-message")] :
-      [buildHighlightedDom(item.label, this._highlightFunc, cssMatchText), testId("searchable-list-item")];
+    if (item instanceof TruncatedListItem) {
+      return [this._buildTruncatedMsgItem(item), testId("truncated-message")];
+    }
+    const content = buildHighlightedDom(item.label, this._highlightFunc, cssMatchText);
+    return this._options.renderItem ?
+      this._options.renderItem(item, content) :
+      [content, testId("searchable-list-item")];
   }
 
   private _buildTruncatedMsgItem(item: TruncatedListItem<T>) {
@@ -177,7 +210,7 @@ class DropdownWithSearch<T> extends Disposable {
   }
 
   private _update() {
-    const acResults = this._acIndex.search(this._inputElem?.value || "");
+    const acResults = this._acIndex.search(this._inputElem.value || "");
     this._highlightFunc = acResults.highlightFunc;
     let items = acResults.items;
     if (items.length < this._acIndex.totalItems) {
@@ -210,7 +243,7 @@ class DropdownWithSearch<T> extends Disposable {
 
 const cssMatchText = styled("span", `
   color: ${theme.autocompleteMatchText};
-  .${cssMenuItem.className}-sel > & {
+  .${cssMenuItem.className}-sel & {
     color: ${theme.autocompleteSelectedMatchText};
   }
 `);

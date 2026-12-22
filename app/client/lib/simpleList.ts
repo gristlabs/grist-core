@@ -82,7 +82,7 @@ export class SimpleList<T, U extends IOption<T> = IOption<T>> extends Disposable
                 role: "option",
                 class: menuItem.className + " " + cssMenuItem.className,
               },
-              dom.on("click", () => this._doAction(item.value)),
+              dom.on("click", (ev, elem) => this._onItemClick(ev, elem, item.value)),
               renderItem(i),
               dom.cls("disabled", Boolean(item.disabled)),
               dom.data("itemValue", item.value),
@@ -147,6 +147,20 @@ export class SimpleList<T, U extends IOption<T> = IOption<T>> extends Disposable
 
   private _getSelectedData() {
     return this._selected ? dom.getData(this._selected, "itemValue") : null;
+  }
+
+  private _onItemClick(ev: MouseEvent, elem: HTMLElement, value: T) {
+    // If the row contains a real link, modified clicks can open it in a new tab.
+    // Plain clicks still go through the action: closing the menu would otherwise
+    // remove the <a> before the browser follows it.
+    const link = (ev.target as Element | null)?.closest?.("a[href]");
+    if (link && elem.contains(link) && (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey)) {
+      return;
+    }
+    if (link && elem.contains(link)) {
+      ev.preventDefault();
+    }
+    this._doAction(value);
   }
 
   private _doAction(value: T | null) {

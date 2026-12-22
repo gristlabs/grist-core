@@ -1,10 +1,11 @@
 import { makeT } from "app/client/lib/localization";
 import { DocPageModel } from "app/client/models/DocPageModel";
 import { urlState } from "app/client/models/gristUrlState";
+import { dropdownWithSearch } from "app/client/ui/searchDropdown";
 import { createUserImage } from "app/client/ui/UserImage";
 import { cssMemberImage, cssMemberListItem, cssMemberPrimary,
   cssMemberSecondary, cssMemberText } from "app/client/ui/UserItem";
-import { testId, theme, vars } from "app/client/ui2018/cssVars";
+import { testId } from "app/client/ui2018/cssVars";
 import { menu, menuGroup, menuItemLink } from "app/client/ui2018/menus";
 import { PermissionDataWithExtraUsers } from "app/common/ActiveDocAPI";
 import { IGristUrlState, userOverrideParams } from "app/common/gristUrls";
@@ -14,7 +15,7 @@ import { ANONYMOUS_USER_EMAIL, EVERYONE_EMAIL } from "app/common/UserAPI";
 import { compareUsersForDisplay, getRealAccess, UserAccessData } from "app/common/UserAPI";
 import { getUserRoleText } from "app/common/UserAPI";
 
-import { Disposable, dom, Observable, styled } from "grainjs";
+import { Computed, Disposable, dom, DomContents, Observable, styled } from "grainjs";
 import noop from "lodash/noop";
 import { IMenuOptions } from "popweasel";
 
@@ -32,6 +33,10 @@ export class ACLUsersPopup extends Disposable {
   private _attributeTableUsers: UserAccessData[] = [];  // Users mentioned in attribute tables.
   private _exampleUsers: UserAccessData[] = [];         // Example users.
   private _currentUser: FullUser | null = null;
+  private _viewAsMenuOptions = Computed.create(this, use => use(this.allUsers).map(user => ({
+    label: `${user.name || user.email} (${getUserRoleText(user)})`,
+    value: user,
+  })));
 
   constructor(public pageModel: DocPageModel,
     private _fetch: () => Promise<PermissionDataWithExtraUsers | null> = () => this._fetchData()) {
@@ -102,21 +107,16 @@ export class ACLUsersPopup extends Disposable {
 
   // See 'attachPopup' for more info on the 'resetDocPage' option.
   public menu(options: IMenuOptions) {
-    return menu(() => {
-      this.load().catch(noop);
-      return [
-        { "aria-labelledby": "view-as-menu-header" },
-        cssMenuHeader("view as", {
-          id: "view-as-menu-header",
-          role: "presentation",
-        }),
-        dom.forEach(this.allUsers, user => menuItemLink(
-          `${user.name || user.email} (${getUserRoleText(user)})`,
-          testId("acl-user-access"),
-          this._viewAs(user),
-        )),
-      ];
-    }, options);
+    return dropdownWithSearch<UserAccessData>({
+      options: this._viewAsMenuOptions,
+      action: user => this._viewAsFromDropdown(user),
+      onOpen: () => { this.load().catch(noop); },
+      placeholder: t("Search users"),
+      ariaLabelInput: t("Search users"),
+      ariaLabelList: t("View as"),
+      popupOptions: options,
+      renderItem: (item, content) => this._renderViewAsMenuItem(item.value, content),
+    });
   }
 
   private async _fetchData() {
@@ -146,26 +146,49 @@ export class ACLUsersPopup extends Disposable {
     );
   }
 
+  private _renderViewAsMenuItem(user: UserAccessData, content: DomContents) {
+    // Keep each entry a real link when possible, so it can be opened in a new tab.
+    if (this._needsForkToViewAs()) {
+      return [content, testId("acl-user-access"), testId("sd-searchable-list-item")];
+    }
+    return cssViewAsMenuItemLink(
+      content,
+      urlState().setHref(userOverrideParams(user.email)),
+      testId("acl-user-access"),
+      testId("sd-searchable-list-item"),
+    );
+  }
+
   private _viewAs(user: UserAccessData, resetDocPage: boolean = false) {
     const extraState: IGristUrlState = {};
     if (resetDocPage) { extraState.docPage = undefined; }
-    if (this.pageModel?.isPrefork.get() &&
-      this.pageModel?.currentDoc.get()?.access !== "owners") {
+    if (this._needsForkToViewAs()) {
       // "View As" is restricted to document owners on the back-end. Non-owners can be
       // permitted to pretend to be owners of a pre-forked document, but if they want
       // to do "View As", that would be layering pretence over pretense. Better to just
       // go ahead and create the fork, so the user becomes a genuine owner, so the
       // back-end doesn't have to become too metaphysical (and maybe hard to review).
-      return dom.on("click", async () => {
-        const forkResult = await this.pageModel?.gristDoc.get()?.docComm.fork();
-        if (!forkResult) { throw new Error("Failed to create fork"); }
-        window.location.assign(urlState().makeUrl(userOverrideParams(user.email,
-          { ...extraState, doc: forkResult.urlId })));
-      });
+      return dom.on("click", () => this._viewAsFromDropdown(user, extraState));
     } else {
       // When forking isn't needed, we return a direct link to be maximally transparent
       // about where button will go.
       return urlState().setHref(userOverrideParams(user.email, extraState));
+    }
+  }
+
+  private _needsForkToViewAs() {
+    return Boolean(this.pageModel?.isPrefork.get() &&
+      this.pageModel?.currentDoc.get()?.access !== "owners");
+  }
+
+  private async _viewAsFromDropdown(user: UserAccessData, extraState: IGristUrlState = {}) {
+    if (this._needsForkToViewAs()) {
+      const forkResult = await this.pageModel?.gristDoc.get()?.docComm.fork();
+      if (!forkResult) { throw new Error("Failed to create fork"); }
+      window.location.assign(urlState().makeUrl(userOverrideParams(user.email,
+        { ...extraState, doc: forkResult.urlId })));
+    } else {
+      window.location.assign(urlState().makeUrl(userOverrideParams(user.email, extraState)));
     }
   }
 }
@@ -185,11 +208,13 @@ const cssRole = styled("span", `
   font-weight: normal;
 `);
 
-const cssMenuHeader = styled("div", `
-  margin: 8px 24px;
-  margin-bottom: 4px;
-  font-weight: 700;
-  text-transform: uppercase;
-  font-size: ${vars.xsmallFontSize};
-  color: ${theme.darkText};
+// Cover the menu item padding so the whole row behaves like a link.
+const cssViewAsMenuItemLink = styled("a", `
+  display: block;
+  margin: -8px -24px;
+  padding: 8px 24px;
+  color: inherit;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
 `);
