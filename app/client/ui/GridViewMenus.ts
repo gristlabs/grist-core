@@ -328,7 +328,11 @@ function buildDetectDuplicatesMenuItems(gridView: GridView, index?: number) {
             return `any([len(${col.table().tableId()}.lookupRecords(${col.colId()}` +
               `=CONTAINS(x))) > 1 for x in $${col.colId()}])`;
           } else {
-            return `$${col.colId()} != "" and $${col.colId()} is not None and ` +
+            // A blank reference is an empty record, which is falsy but is neither "" nor None.
+            const isNotBlank = isFullReferencingType(col.type()) ?
+              `bool($${col.colId()})` :
+              `$${col.colId()} != "" and $${col.colId()} is not None`;
+            return `${isNotBlank} and ` +
               `len(${col.table().tableId()}.lookupRecords(` +
               `${col.colId()}=$${col.colId()})) > 1`;
           }
