@@ -60,6 +60,9 @@ export interface ACResults<Item extends ACItem> {
 
   /** index of a good match (normally 0), or -1 if no great match */
   selectIndex: number;
+
+  /** Number of items that matched the search, before `maxResults` truncation. */
+  matchCount?: number;
 }
 
 interface Word {
@@ -79,6 +82,8 @@ export interface ACIndexOptions {
   keepOrder?: boolean;
   /** Show items with an empty `cleanText`. Defaults to false. */
   showEmptyItems?: boolean;
+  /** When searching, pad results with non-matching items. Defaults to true. */
+  showNonMatchingItems?: boolean;
 }
 
 /**
@@ -94,6 +99,7 @@ export class ACIndexImpl<Item extends ACItem> implements ACIndex<Item> {
   private _maxResults = this._options.maxResults ?? 50;
   private _keepOrder = this._options.keepOrder ?? false;
   private _showEmptyItems = this._options.showEmptyItems ?? false;
+  private _showNonMatchingItems = this._options.showNonMatchingItems ?? true;
 
   public get totalItems() {
     return this._allItems.length;
@@ -149,13 +155,17 @@ export class ACIndexImpl<Item extends ACItem> implements ACIndex<Item> {
       .slice(0, this._maxResults);
 
     const itemIndices: number[] = sortedMatches.map(([index, score]) => index);
+    const matchCount = cleanedSearchText ? myMatches.size :
+      this._allItems.filter(item => item.cleanText || this._showEmptyItems).length;
 
-    // Append enough non-matching indices to reach maxResults.
-    for (let i = 0; i < this._allItems.length && itemIndices.length < this._maxResults; i++) {
-      if (myMatches.has(i)) { continue; }
+    // Append enough non-matching indices to reach maxResults, unless explicity excluded.
+    if (!cleanedSearchText || this._showNonMatchingItems) {
+      for (let i = 0; i < this._allItems.length && itemIndices.length < this._maxResults; i++) {
+        if (myMatches.has(i)) { continue; }
 
-      if (this._allItems[i].cleanText || this._showEmptyItems) {
-        itemIndices.push(i);
+        if (this._allItems[i].cleanText || this._showEmptyItems) {
+          itemIndices.push(i);
+        }
       }
     }
 
@@ -166,7 +176,7 @@ export class ACIndexImpl<Item extends ACItem> implements ACIndex<Item> {
 
     if (!cleanedSearchText) {
       // In this case we are just returning the first few items.
-      return { items, extraItems: [], highlightFunc: highlightNone, selectIndex: -1 };
+      return { items, extraItems: [], highlightFunc: highlightNone, selectIndex: -1, matchCount };
     }
 
     const highlightFunc = highlightMatches.bind(null, searchWords);
@@ -177,7 +187,7 @@ export class ACIndexImpl<Item extends ACItem> implements ACIndex<Item> {
     if (selectIndex >= 0 && !startsWithText(items[selectIndex], cleanedSearchText, searchWords)) {
       selectIndex = -1;
     }
-    return { items, extraItems: [], highlightFunc, selectIndex };
+    return { items, extraItems: [], highlightFunc, selectIndex, matchCount };
   }
 
   /**

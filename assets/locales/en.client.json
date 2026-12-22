@@ -1742,6 +1742,7 @@
         "Search all tables": "Search all tables"
     },
     "searchDropdown": {
+        "No matching items": "No matching items",
         "Search": "Search",
         "Showing {{displayedCount}} of {{totalCount}} items. Search for more.": "Showing {{displayedCount}} of {{totalCount}} items. Search for more."
     },

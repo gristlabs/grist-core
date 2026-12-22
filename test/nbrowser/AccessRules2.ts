@@ -147,6 +147,53 @@ describe("AccessRules2", function() {
     ]);
   });
 
+  it("should filter the View as popup and restore groups when search is cleared", async function() {
+    const mainSession = await gu.session().teamSite.user("user1").login();
+    await mainSession.loadDoc(`/doc/${docId}`);
+    await startEditingAccessRules();
+    if (await driver.find(".test-rules-save").isDisplayed()) {
+      await save();
+    }
+    await driver.findContentWait("button", /View as/, 3000).click();
+    await gu.findOpenMenu();
+
+    const user2 = gu.translateUser("user2");
+    const user3 = gu.translateUser("user3");
+    const searchInput = driver.findWait(".test-sd-search input", 2000);
+    assert.equal(await searchInput.isDisplayed(), true);
+    await gu.waitToPass(async () => {
+      assert.equal(await driver.findContent(".test-acl-user-item", user2.email).isPresent(), true);
+      assert.equal(await driver.findContent(".test-acl-user-item", user3.email).isPresent(), true);
+      assert.equal(await driver.findContent(".grist-floating-menu", /Shared users/i).isPresent(), true);
+    });
+
+    await searchInput.sendKeys(user3.name);
+    await gu.waitToPass(async () => {
+      assert.equal(await driver.findContent(".test-acl-user-item", user3.email).isPresent(), true);
+      assert.equal(await driver.findContent(".test-acl-user-item", user2.email).isPresent(), false);
+      assert.equal(
+        await driver.findContent(".test-acl-user-item", user3.email)
+          .find(".test-acl-user-access").getText(),
+        "(Editor)",
+      );
+      assert.equal(await driver.findContent(".grist-floating-menu", /Shared users/i).isPresent(), false);
+      assert.equal(await driver.findContent(".grist-floating-menu", /Example Users/i).isPresent(), false);
+    });
+
+    await driver.executeScript(`
+      const input = document.querySelector(".test-sd-search input");
+      input.value = "";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    `);
+    await gu.waitToPass(async () => {
+      assert.equal(await driver.findContent(".test-acl-user-item", user2.email).isPresent(), true);
+      assert.equal(await driver.findContent(".grist-floating-menu", /Shared users/i).isPresent(), true);
+    });
+
+    await driver.sendKeys(Key.ESCAPE);
+    await mainSession.loadDoc(`/doc/${docId}`);
+  });
+
   it("should allow returning from view-as mode via View As banner", async function() {
     // Check that we can revert view-as and visit Access Rules page with the button next to the
     // page item.
@@ -873,6 +920,12 @@ describe("AccessRules2", function() {
     assert.equal(await gu.getCurrentPageName(), "Access");
 
     await gu.openAccessRulesDropdown();
+    assert.equal(await driver.findContent(".grist-floating-menu", /view as/i).isPresent(), true);
+    await gu.waitToPass(async () => {
+      const labelledBy = await driver.find(".grist-floating-menu").getAttribute("aria-labelledby");
+      assert.isOk(labelledBy);
+      assert.match(await driver.find(`#${labelledBy}`).getText(), /view as/i);
+    });
 
     const [name1, name2, name3] = ["user1", "user2", "user3"].map(u => gu.translateUser(u as any).name)
       .map(name => new RegExp(escapeRegExp(name), "i"));
@@ -912,6 +965,7 @@ describe("AccessRules2", function() {
   it("should keep dots menu in sync", async function() {
     const checkAccess = async (role: string) => {
       await gu.openAccessRulesDropdown();
+      assert.equal(await driver.findContent(".grist-floating-menu", /view as/i).isPresent(), true);
       await gu.waitToPass(async () => {
         assert.include(await driver.findContent(".test-sd-searchable-list-item", /kiwi/i).getText(), role);
       });
