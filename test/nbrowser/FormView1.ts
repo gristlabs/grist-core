@@ -1108,6 +1108,51 @@ describe("FormView1", function() {
       await removeForm();
     });
 
+    it("limits what HTML in form text can do", async function() {
+      const url = await createFormWith("Text");
+
+      // Add a paragraph of text to the top of the form.
+      const sections = await api.getDocAPI(docId).getRecords("_grist_Views_section");
+      const section = sections.filter(rec => rec.fields.parentKey === "form").pop()!;
+      const layout = JSON.parse(section.fields.layoutSpec as string);
+      layout.children.unshift({
+        id: "sample",
+        type: "Paragraph",
+        text: "<style>b { color: rgb(1, 2, 3); }</style>" +
+          '<b id="sample">Bold</b> <input> <button>Button</button> <div popover>Popover</div>',
+      });
+      await gu.sendActions([
+        ["UpdateRecord", "_grist_Views_section", section.id, { layoutSpec: JSON.stringify(layout) }],
+      ]);
+
+      await gu.onNewTab(async () => {
+        await driver.get(url);
+        await driver.findWait('button[type="submit"]', 2000);
+        const result = await driver.executeScript(() => {
+          // Form text is rendered in a shadow root. Find the element that holds ours.
+          const host = Array.from(document.querySelectorAll("form div"))
+            .find(el => el.shadowRoot?.getElementById("sample"))!;
+          const text = host.shadowRoot!;
+          return {
+            boldColor: getComputedStyle(text.querySelector("b")!).color,
+            removed: text.querySelectorAll("input, button, [popover]").length === 0,
+            hostClipPath: getComputedStyle(host).clipPath,
+            paragraphClipPath: getComputedStyle(host.parentElement!).clipPath,
+          };
+        });
+        assert.deepEqual(result, {
+          // A <style> applies, even at the very start of the text.
+          boldColor: "rgb(1, 2, 3)",
+          // Form controls and popovers are removed.
+          removed: true,
+          // The text sits in a wrapper inside the paragraph, and the paragraph is what clips it.
+          hostClipPath: "none",
+          paragraphClipPath: "inset(0px)",
+        });
+      });
+      await removeForm();
+    });
+
     it("excludes formula fields from forms", async function() {
       const formUrl = await createFormWith("Text");
 

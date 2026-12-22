@@ -507,6 +507,14 @@ const SHADOW_STYLE = `
   }
 `;
 
+// How to sanitize a form's own Markdown text. A published form looks trustworthy, and its author
+// may be hostile to the people filling it in.
+const SANITIZE_FORM_MARKDOWN = {
+  FORBID_TAGS: ["form", "input", "button", "select", "textarea"],
+  FORBID_ATTR: ["popover"],
+  FORCE_BODY: true,  // Works around a weirdness in DOMPurify, where it loses <style> at the very start of text.
+};
+
 let shadowStyle: CSSStyleSheet | null = null;
 export function bindMarkdown(textObs: BindableValue<string>) {
   if (!shadowStyle) {
@@ -515,13 +523,18 @@ export function bindMarkdown(textObs: BindableValue<string>) {
     (shadowStyle as any).replaceSync(SHADOW_STYLE);
   }
   return function(container: HTMLElement) {
-    const shadow = container.attachShadow({ mode: "open" });
+    // Attach the shadow to an inner element rather than to `container` itself. This prevents
+    // `:host` rules from untrusted content from reaching the container.
+    const host = dom("div");
+    const shadow = host.attachShadow({ mode: "open" });
     (shadow as any).adoptedStyleSheets = [shadowStyle!];
     dom.update(shadow,
-      dom.domComputed(textObs, text => sanitizeHTMLIntoDOM(marked(text || "", {
-        async: false,
-      })),
-      ));
+      dom.domComputed(textObs, text => sanitizeHTMLIntoDOM(
+        marked(text || "", { async: false }),
+        SANITIZE_FORM_MARKDOWN,
+      )),
+    );
+    dom.update(container, host);
   };
 }
 
