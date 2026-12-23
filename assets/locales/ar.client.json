@@ -300,7 +300,9 @@
         "Record Card Disabled": "بطاقة السجل معطَّلة",
         "Remove table": "إزالة الجدول",
         "Rename table": "تسمية الجدول",
-        "{{action}} Record Card": "{{action}} بطاقة السجل"
+        "{{action}} Record Card": "{{action}} بطاقة السجل",
+        "Allowed": "مسموح",
+        "Syncing": "المواكبة"
     },
     "DocHistory": {
         "Activity": "النشاط",
@@ -1167,7 +1169,12 @@
         "Hidden {{label}}": "{{label}} المخفية",
         "Show {{label}}": "إظهار {{label}}",
         "Hide {{label}} (batch mode)": "إخفاء {{label}} (وضع الدفعة)",
-        "Show {{label}} (batch mode)": "إظهار {{label}} (وضع الدفعة)"
+        "Show {{label}} (batch mode)": "إظهار {{label}} (وضع الدفعة)",
+        "Clear hidden columns filter": "محو تصفية الأعمدة المخفية",
+        "Clear visible columns filter": "محو تصفية الأعمدة الظاهرة",
+        "Filter": "تصفية",
+        "Filter hidden columns": "تصفية الأعمدة المخفية",
+        "Filter visible columns": "تصفية الأعمدة الظاهرة"
     },
     "WidgetTitle": {
         "Cancel": "إلغاء",
@@ -1345,7 +1352,9 @@
         "Rule must return True or False": "يجب أن تعطي القاعدة True أو False",
         "Conditional Style": "نمط شرطي",
         "IF...": "إذا...",
-        "Row Style": "نمط الصف"
+        "Row Style": "نمط الصف",
+        "{{tableId}} - Conditional Style": "{{tableId}} - نمط شرطي",
+        "{{tableId}}.{{actualColId}} - Conditional Style": "{{tableId}}.{{actualColId}} - نمط شرطي"
     },
     "CurrencyPicker": {
         "Invalid currency": "عملة باطلة"
@@ -3615,7 +3624,17 @@
         "{{count}} other servers have stopped reporting that they are running._other": "{{count}} خادم آخر كفّت عن التبليغ بأنها تعمل.",
         "{{count}} servers_one": "خادم واحد",
         "{{count}} servers_other": "{{count}} خادم",
-        "{{percent}}% load": "الحِمل {{percent}}٪"
+        "{{percent}}% load": "الحِمل {{percent}}٪",
+        "Deregistered {{workerId}}, releasing {{count}} documents_one": "شُطب {{workerId}}، وأُفلت مستند واحد",
+        "Deregistered {{workerId}}, releasing {{count}} documents_other": "شُطب {{workerId}}، وأُفلت {{count}} مستند",
+        "Deregister": "شطب",
+        "Deregister and release documents": "شطب وإفلات المستندات",
+        "Deregister anyway": "شطب على أي حال",
+        "Deregister anyway?": "شطب على أي حال؟",
+        "Deregister this server?": "شطب هذا الخادم؟",
+        "Options for {{workerId}}": "خيارات {{workerId}}",
+        "This frees the documents held by {{workerId}} so other servers can serve them. Do this only if you've confirmed that server is gone for good.": "هذا يُفلت المستندات التي يحملها {{workerId}} كي تخدمها خوادم أخرى. لا تفعل هذا إلا إذا تأكدت أن ذلك الخادم ذهب بلا رجعة.",
+        "{{workerId}} is still reporting that it is running. Deregister it only if you know it is gone.": "ما زال {{workerId}} يفيد بأنه يعمل. لا تشطبه إلا إذا علمت أنه ذهب."
     },
     "GristImportEntryPoints": {
         "Copy data from another document": "نسخ بيانات من مستند آخر"
