@@ -918,14 +918,18 @@ async function editRecordCard(tableId: string, wait = true) {
 
 async function disableRecordCard(tableId: string) {
   await openMenu(tableId);
-  await driver.find(".test-raw-data-menu-disable-record-card").click();
+  const item = await driver.find(".test-raw-data-menu-disable-record-card");
+  assert.equal(await item.getText(), "Disable Record Card");
+  await item.click();
   await gu.waitForMenuAction();
   await gu.waitForServer();
 }
 
 async function enableRecordCard(tableId: string) {
   await openMenu(tableId);
-  await driver.find(".test-raw-data-menu-enable-record-card").click();
+  const item = await driver.find(".test-raw-data-menu-enable-record-card");
+  assert.equal(await item.getText(), "Enable Record Card");
+  await item.click();
   await gu.waitForMenuAction();
   await gu.waitForServer();
 }
