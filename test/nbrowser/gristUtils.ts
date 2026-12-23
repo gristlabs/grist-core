@@ -188,6 +188,13 @@ namespace gristUtils {
   }
 
   /**
+ * Returns whether anonymous users may create documents, per the currently-loaded page.
+ */
+  export async function isAnonPlaygroundEnabled(): Promise<boolean> {
+    return driver.executeScript<boolean>("return Boolean(window.gristConfig.enableAnonPlayground)");
+  }
+
+  /**
  * Returns the name of the current user of gristApp in the currently-loaded page.
  */
   export async function getName(waitMs: number = 1000): Promise<string> {

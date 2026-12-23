@@ -32,7 +32,10 @@ describe("HomeIntro", function() {
     it("should show intro screen for anon", () => testIntroScreen({ anon: true, team: false }));
     it("should set correct meta tags", testMetaTags);
     it("should not show Other Sites section", testOtherSitesSection);
-    it("should allow create/import from intro screen", testCreateImport.bind(null, false));
+    it("should allow create/import from intro screen", async function() {
+      if (!await gu.isAnonPlaygroundEnabled()) { this.skip(); }
+      await testCreateImport(false);
+    });
     it("should link to examples page from the intro", testExamplesPage);
     it("should render selected Examples workspace specially", testSelectedExamplesPage);
   });

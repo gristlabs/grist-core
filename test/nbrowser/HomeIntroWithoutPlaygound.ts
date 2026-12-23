@@ -18,6 +18,8 @@ describe("HomeIntroWithoutPlayground", function() {
     it("should not allow creating new documents", async function() {
       const session = await gu.session().personalSite.anon.login();
       await session.loadDocMenu("/");
+      // Deployment servers ignore the environment set above.
+      if (await gu.isAnonPlaygroundEnabled()) { this.skip(); }
 
       // Check that the Add New button is disabled.
       assert.equal(await driver.find(".test-dm-add-new").matches("[class*=-disabled]"), true);

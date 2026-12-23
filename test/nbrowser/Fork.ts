@@ -15,10 +15,14 @@ describe("Fork", function() {
   let api: UserAPI;
   let personal: gu.Session;
   let team: gu.Session;
+  let anonPlayground: boolean;
 
   before(async function() {
     personal = gu.session().personalSite;
     team = gu.session().teamSite;
+    await personal.anon.login();
+    await personal.anon.loadDocMenu("/");
+    anonPlayground = await gu.isAnonPlaygroundEnabled();
   });
 
   async function makeDocIfAbsent() {
@@ -90,6 +94,7 @@ describe("Fork", function() {
       for (const mode of ["anonymous", "logged in"]) {
         for (const content of ["empty", "imported"]) {
           it(`can create an ${content} unsaved document when ${mode}`, async function() {
+            if (mode === "anonymous" && !anonPlayground) { this.skip(); }
             let visitedSites: string[];
             if (mode === "anonymous") {
               visitedSites = ["@Guest"];
@@ -151,6 +156,7 @@ describe("Fork", function() {
       }
 
       it("allows a document to be forked anonymously", async function() {
+        if (!anonPlayground) { this.skip(); }
         // Anon loads the document, tries to modify, and fails - no write access
         const anonSession = await team.anon.login();
         await anonSession.loadDoc(`/doc/${doc.id}`);
@@ -201,6 +207,7 @@ describe("Fork", function() {
       });
 
       it("allows a document to be forked anonymously multiple times", async function() {
+        if (!anonPlayground) { this.skip(); }
         // Anon forks the document, tries to modify, and succeeds
         const anonSession = await team.anon.login();
         await anonSession.loadDoc(`/doc/${doc.id}/m/fork`);
@@ -226,9 +233,13 @@ describe("Fork", function() {
         assert.equal(await gu.getCell({ rowNum: 1, col: 0 }).getText(), "2");
       });
 
-      it("does not allow an anonymous fork to be forked", () => testForksOfForks(false));
+      it("does not allow an anonymous fork to be forked", async function() {
+        if (!anonPlayground) { this.skip(); }
+        await testForksOfForks(false);
+      });
 
       it("shows the right page item after forking", async function() {
+        if (!anonPlayground) { this.skip(); }
         const anonSession = await team.anon.login();
         await anonSession.loadDoc(`/doc/${doc.id}/m/fork`);
         assert.match(await driver.find(".test-treeview-itemHeader.selected").getText(), /Table1/);
