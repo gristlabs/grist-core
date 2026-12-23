@@ -1,4 +1,5 @@
 import { KoArray } from "app/client/lib/koArray";
+import { makeT } from "app/client/lib/localization";
 import { DocModel, IRowModel, recordSet, refRecord, ViewSectionRec } from "app/client/models/DocModel";
 import { ColumnRec, SyncRec, ValidationRec, ViewRec } from "app/client/models/DocModel";
 import * as modelUtil from "app/client/models/modelUtil";
@@ -8,6 +9,21 @@ import { TableOptions } from "app/common/TableOptions";
 
 import * as ko from "knockout";
 import randomcolor from "randomcolor";
+
+const t = makeT("TableRec");
+
+// The identifier the data engine gives a table that was created without a name.
+const DEFAULT_TABLE_ID = /^Table(\d+)$/;
+
+/**
+ * The name to show for a table nobody has named. Such a table stores no title, and its identifier
+ * (Table1, Table2...) used to be shown in its place: now the word comes from the user's language,
+ * and the number from the identifier. Any other identifier is returned as it is.
+ */
+export function defaultTableName(tableId: string): string {
+  const match = DEFAULT_TABLE_ID.exec(tableId);
+  return match ? t("Table{{number}}", { number: match[1] }) : tableId;
+}
 
 // Represents a user-defined table.
 export interface TableRec extends IRowModel<"_grist_Tables"> {
@@ -49,6 +65,11 @@ export interface TableRec extends IRowModel<"_grist_Tables"> {
   // Like tableNameDef, but formatted to be more suitable for displaying to
   // users (e.g. including group columns for summary tables).
   formattedTableName: ko.PureComputed<string>;
+  // True when nobody has named this table: it is shown under its default name.
+  hasDefaultName: ko.PureComputed<boolean>;
+  // Takes the table's name away, so that it is shown under its default name again. The data engine
+  // gives it a default identifier, and renames the pages named after it.
+  clearName: () => Promise<void>;
   // If user can select this table in various places.
   // Note: Some hidden tables can still be visible on RawData view.
   isHidden: ko.Computed<boolean>;
@@ -157,9 +178,15 @@ export function createTableRec(this: TableRec, docModel: DocModel): void {
         return "";
       }
       const table = this.summarySourceTable() ? this.summarySource() : this;
-      return table.tableId() || "";
+      return defaultTableName(table.tableId() || "");
     }),
   );
+  this.hasDefaultName = ko.pureComputed(() =>
+    !this.tableName() && DEFAULT_TABLE_ID.test(this.tableId() || ""));
+  this.clearName = async () => {
+    await docModel.docData.sendAction(
+      ["UpdateRecord", "_grist_Views_section", this.rawViewSectionRef.peek(), { title: "" }]);
+  };
   this.formattedTableName = ko.pureComputed(() => {
     return this.summarySourceTable() ?
       `${this.tableNameDef()} ${this.groupDesc()}` :

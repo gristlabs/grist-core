@@ -396,6 +396,56 @@ class TestUserActions(test_engine.EngineTestCase):
 
   #----------------------------------------------------------------------
 
+  def test_clear_table_name(self):
+    # A table created without a name has an empty title; one created with a name can go back to
+    # that state. The page named after it must not end up with an empty name (it would be hidden).
+    self.apply_user_action(['AddEmptyTable', None])
+    self.apply_user_action(['AddEmptyTable', 'People'])
+    self.assertTableData('_grist_Tables', cols="subset", data=[
+      ['id', 'tableId'],
+      [1, 'Table1'],
+      [2, 'People'],
+    ])
+    self.assertTableData('_grist_Views', cols="subset", data=[
+      ['id', 'name'],
+      [1, 'Table1'],
+      [2, 'People'],
+    ])
+    # A name that is a valid identifier is stored as the identifier alone, with an empty title.
+    raw_section = self.engine.docmodel.tables.lookupOne(tableId='People').rawViewSectionRef
+    self.assertEqual(raw_section.title, '')
+
+    # Clear the name: the identifier becomes the next default one, and the page follows it.
+    self.apply_user_action(['UpdateRecord', '_grist_Views_section', raw_section.id, {'title': ''}])
+    self.assertTableData('_grist_Tables', cols="subset", data=[
+      ['id', 'tableId'],
+      [1, 'Table1'],
+      [2, 'Table2'],
+    ])
+    self.assertTableData('_grist_Views', cols="subset", data=[
+      ['id', 'name'],
+      [1, 'Table1'],
+      [2, 'Table2'],
+    ])
+    self.assertEqual(raw_section.title, '')
+
+    # A page with a name of its own is left alone.
+    self.apply_user_action(['UpdateRecord', '_grist_Views_section', raw_section.id, {'title': 'Pets'}])
+    self.apply_user_action(['UpdateRecord', '_grist_Views', 2, {'name': 'My page'}])
+    self.apply_user_action(['UpdateRecord', '_grist_Views_section', raw_section.id, {'title': ''}])
+    self.assertTableData('_grist_Tables', cols="subset", data=[
+      ['id', 'tableId'],
+      [1, 'Table1'],
+      [2, 'Table2'],
+    ])
+    self.assertTableData('_grist_Views', cols="subset", data=[
+      ['id', 'name'],
+      [1, 'Table1'],
+      [2, 'My page'],
+    ])
+
+  #----------------------------------------------------------------------
+
   def test_view_rename(self):
     # Add a couple of tables and views, to trigger creation of some related items.
     self.init_views_sample()

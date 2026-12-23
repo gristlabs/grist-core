@@ -185,7 +185,8 @@ function getRenamePageFn(gristDoc: GristDoc): (val: string) => Promise<void> {
   return async (val: string) => {
     const views = gristDoc.docModel.views;
     const viewId = gristDoc.activeViewId.get();
-    if (typeof viewId === "number" && val.length > 0) {
+    // The name shown may be a default name in the user's language: leaving it untouched is not a rename.
+    if (typeof viewId === "number" && val.length > 0 && val !== views.rowModels[viewId].nameDef.peek()) {
       const name = views.rowModels[viewId].name;
       await name.saveOnly(val);
     }
