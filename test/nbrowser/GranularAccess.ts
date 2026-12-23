@@ -1186,8 +1186,8 @@ describe("GranularAccess", function() {
       }],
     ]);
 
-    // Share the document with everyone as an editor.
-    await api.updateDocPermissions(doc.id, { users: { "everyone@getgrist.com": "editors" } });
+    // Share the document with the other user as an editor.
+    await api.updateDocPermissions(doc.id, { users: { [gu.translateUser("user2").email]: "editors" } });
 
     // Check length formula is working.
     const otherSession = await gu.session().teamSite.user("user2").addLogin();

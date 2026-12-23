@@ -44,6 +44,7 @@ function makeDbManager(access: Role = "owners"): HomeDBDocAuth {
     getDocAuthCached: async () => ({
       docId: DOC_ID,
       access,
+      accessIsPublic: false,
       removed: false,
       disabled: false,
       cachedDoc: { id: DOC_ID } as Document,
@@ -232,7 +233,7 @@ describe("AccessTokenCredential", function() {
       const tok = makeCredential({ path: PINNED_PATH, queryParams: [["tableId", "Table1"]], method: "GET" });
       const otherDoc: HomeDBDocAuth = {
         getDocAuthCached: async () => ({
-          docId: "other", access: "owners", removed: false, disabled: false,
+          docId: "other", access: "owners", accessIsPublic: false, removed: false, disabled: false,
           cachedDoc: { id: "other" } as Document, readOnlyReason: null,
         }),
         getAnonymousUserId: () => 1,

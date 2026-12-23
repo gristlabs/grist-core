@@ -866,6 +866,12 @@ export class UsersManager {
               403,
             );
           }
+
+          // Refuse the role of "owners" for the everyone@ and anon@ user ids.
+          if (role === roles.OWNER && (user.id === this.getEveryoneUserId() || user.id === this.getAnonymousUserId())) {
+            throw new ApiError("Invalid role for public sharing", 403);
+          }
+
           foundUserIdDelta[user.id] = role;
         } else {
           notFoundUserEmailDelta[email] = role!;

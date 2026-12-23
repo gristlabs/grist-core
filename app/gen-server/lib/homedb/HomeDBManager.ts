@@ -1145,6 +1145,7 @@ export class HomeDBManager implements HomeDBAuth {
         aliases: [],
         access: "editors",  // a share may have view/edit access,
         // need to check at granular level
+        accessIsPublic: false,  // a share's own rules say what it allows
       } as any;
 
       return doc;
@@ -1170,6 +1171,7 @@ export class HomeDBManager implements HomeDBAuth {
             this._exampleWorkspaceId, transaction)),
         aliases: [],
         access,
+        accessIsPublic: false,
       } as any;
 
       // The workspace above is only borrowed, so use anonymous features here, not the ones
@@ -1194,6 +1196,13 @@ export class HomeDBManager implements HomeDBAuth {
       qb = this._addIsSupportWorkspace(userId, qb, "orgs", "workspaces");
       qb = this._addFeatures(qb);  // add features to determine whether we've gone readonly
 
+      // Also work out the permissions the user has without sharing with the public, to tell
+      // if they rely on it. The anonymous user is the public, so has none.
+      if (userId !== this._usersManager.getAnonymousUserId()) {
+        qb = qb.addSelect(this._markIsPermitted("docs", userId, "openNoPublic", null, "own"),
+          "docs_own_permissions");
+      }
+
       // We need to check if the current user is disabled or not. In
       // order to avoid another DB round trip, we piggyback with an
       // unconditional table join here.
@@ -1212,6 +1221,13 @@ export class HomeDBManager implements HomeDBAuth {
       if (docs.length === 0) { throw new ApiError("document not found", 404); }
       if (docs.length > 1) { throw new ApiError("ambiguous document request", 400); }
       doc = docs[0];
+
+      const ownAccess = this._groupsManager.getRoleFromPermissions(doc.ownPermissions || 0);
+      doc.accessIsPublic = roles.getStrongestRole(doc.access, ownAccess) !== ownAccess;
+      // Clean up the temporary field here, since that's harder to do in _normalizeQueryResults,
+      // and nothing else needs to know about it.
+      delete doc.ownPermissions;
+
       if (!doc.workspace.org.billingAccount.product) {
         throw new ApiError("billing account has no product", 500);
       }
@@ -1237,7 +1253,11 @@ export class HomeDBManager implements HomeDBAuth {
       doc.trunkAccess = doc.access;
 
       // Update access for fork.
-      if (forkId) { this._setForkAccess(doc, { userId, forkUserId }, doc); }
+      if (forkId) {
+        this._setForkAccess(doc, { userId, forkUserId }, doc);
+        // Owning a fork comes from having made it, however the trunk is shared.
+        if (doc.access === "owners") { doc.accessIsPublic = false; }
+      }
       if (!doc.access) {
         throw new ApiError("access denied", 403);
       }
@@ -5885,12 +5905,14 @@ export function removeRole(usersWithRoles: Map<roles.NonGuestRole, User[]>) {
 export async function makeDocAuthResult(docPromise: Promise<Document>): Promise<DocAuthResult> {
   try {
     const doc = await docPromise;
+    // Every way of looking up a single document has to say if access relies on public sharing.
+    if (doc.accessIsPublic === undefined) { throw new Error("makeDocAuthResult: accessIsPublic is not set"); }
     const removed = Boolean(doc.removedAt || doc.workspace.removedAt);
     const disabled = Boolean(doc.disabledAt);
-    return { docId: doc.id, access: doc.access, removed, disabled,
+    return { docId: doc.id, access: doc.access, accessIsPublic: doc.accessIsPublic, removed, disabled,
       readOnlyReason: doc.readOnlyReason ?? null, cachedDoc: doc };
   } catch (error) {
-    return { docId: null, access: null, removed: null, disabled: null,
+    return { docId: null, access: null, accessIsPublic: null, removed: null, disabled: null,
       readOnlyReason: null, error };
   }
 }

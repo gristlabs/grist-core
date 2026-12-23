@@ -2,6 +2,7 @@ import { DocumentUsage } from "app/common/DocUsage";
 import { Role } from "app/common/roles";
 import { DocReadOnlyReason } from "app/common/UserAPI";
 import { Document } from "app/gen-server/entity/Document";
+import { DocAuthResult } from "app/gen-server/lib/homedb/Interfaces";
 import { RequestWithLogin } from "app/server/lib/Authorizer";
 import { AuthSession } from "app/server/lib/AuthSession";
 import { OptDocSession } from "app/server/lib/DocSession";
@@ -97,8 +98,15 @@ export function getDocSessionAccess(docSession: OptDocSession): Role {
  * work have no such authentication, so their edits are never refused.
  */
 export function getDocSessionReadOnlyReason(docSession: OptDocSession): DocReadOnlyReason | null {
-  if (docSession.authorizer) { return docSession.authorizer.getCachedAuth().readOnlyReason; }
-  return docSession.req?.docAuth?.readOnlyReason ?? null;
+  return getDocSessionAuth(docSession)?.readOnlyReason ?? null;
+}
+
+/**
+ * The cached authentication of the session, if it has any. A session over a websocket gets
+ * a new one whenever the old one has expired and the client makes a call.
+ */
+export function getDocSessionAuth(docSession: OptDocSession): DocAuthResult | undefined {
+  return docSession.authorizer ? docSession.authorizer.getCachedAuth() : docSession.req?.docAuth;
 }
 
 export function getDocSessionShare(docSession: OptDocSession): string | null {
@@ -115,13 +123,7 @@ export function getDocSessionUsage(docSession: OptDocSession): DocumentUsage | n
 }
 
 function _getCachedDoc(docSession: OptDocSession): Document | null {
-  if (docSession.authorizer) {
-    return docSession.authorizer.getCachedAuth().cachedDoc || null;
-  }
-  if (docSession.req) {
-    return docSession.req.docAuth?.cachedDoc || null;
-  }
-  return null;
+  return getDocSessionAuth(docSession)?.cachedDoc || null;
 }
 
 export function getDocSessionAccessOrNull(docSession: OptDocSession): Role | null {

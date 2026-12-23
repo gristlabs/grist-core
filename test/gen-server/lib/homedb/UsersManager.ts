@@ -1036,7 +1036,7 @@ describe("UsersManager", function() {
         await db.updateOrgPermissions({ userId: support.id },
           "deleteuser-org", {
             users: {
-              "everyone@getgrist.com": "owners",
+              "everyone@getgrist.com": "editors",
             },
           });
         // Get the default workspace.
@@ -1320,7 +1320,7 @@ describe("UsersManager", function() {
         await db.updateOrgPermissions({ userId: support.id },
           "deleteuser-org-multi", {
             users: {
-              "everyone@getgrist.com": "owners",
+              "everyone@getgrist.com": "editors",
             },
           });
         // Get the default workspace.

@@ -108,6 +108,7 @@ export interface DocAuthKey {
 export interface DocAuthResult {
   docId: string | null;         // The unique identifier of the document. Null on error.
   access: roles.Role | null;    // The access level for the requesting user. Null on error.
+  accessIsPublic: boolean | null;  // Set if the user relies on public sharing for this access level. Null on error.
   removed: boolean | null;      // Set if the doc is soft-deleted. Users may still have access
   // to removed documents for some purposes. Null on error.
   disabled: boolean | null;     // Removes most user read access and all

@@ -85,6 +85,8 @@ export interface OpenLocalDocResult {
 export interface UserOverride {
   user: FullUser | null;
   access: Role | null;
+  // Set if the user relies on public sharing for the access above.
+  accessIsPublic: boolean;
 }
 
 export interface DocListAPI {

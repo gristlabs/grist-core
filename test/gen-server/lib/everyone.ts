@@ -1,4 +1,4 @@
-import { Workspace } from "app/common/UserAPI";
+import { PermissionDelta, Workspace } from "app/common/UserAPI";
 import { TestServer } from "test/gen-server/apiUtils";
 import * as testUtils from "test/server/testUtils";
 
@@ -184,5 +184,36 @@ describe("everyone", function() {
     await assert.isFulfilled(altApi2.getDoc(docId2));
     assert.sameMembers((await altApi2.getWorkspace(wsId)).docs.map(doc => doc.name),
       ["an example", "another example"]);
+  });
+
+  it("refuses to make the public an owner", async function() {
+    const chimpyApi = await home.createHomeApi("Chimpy", "nasa", true);
+    const wsId = await chimpyApi.newWorkspace({ name: "NoPublicOwners" }, "current");
+    const docId = await chimpyApi.newDoc({ name: "an example" }, wsId);
+    // The support user may share a site with everyone, so can try every combination.
+    await chimpyApi.updateOrgPermissions("current", { users: { "support@getgrist.com": "owners" } });
+    const supportApi = await home.createHomeApi("Support", "nasa", true);
+
+    for (const email of ["everyone@getgrist.com", "anon@getgrist.com"]) {
+      for (const api of [chimpyApi, supportApi]) {
+        const delta: PermissionDelta = { users: { [email]: "owners" } };
+        await assert.isRejected(api.updateDocPermissions(docId, delta), /Invalid role for public sharing/);
+        await assert.isRejected(api.updateWorkspacePermissions(wsId, delta), /Invalid role for public sharing/);
+        await assert.isRejected(api.updateOrgPermissions("current", delta),
+          /Invalid role for public sharing|cannot share with everyone at top level/);
+      }
+      // Nothing was shared.
+      const access = await chimpyApi.getDocAccess(docId);
+      assert.notInclude(access.users.map(user => user.email), email);
+
+      // Lesser roles are still fine, and so is taking them away.
+      await chimpyApi.updateDocPermissions(docId, { users: { [email]: "editors" } });
+      await chimpyApi.updateDocPermissions(docId, { users: { [email]: null } });
+    }
+
+    // A named user can still be made an owner.
+    await chimpyApi.updateDocPermissions(docId, { users: { "kiwi@getgrist.com": "owners" } });
+    const kiwiApi = await home.createHomeApi("Kiwi", "nasa", true, false);
+    assert.equal((await kiwiApi.getDoc(docId)).access, "owners");
   });
 });

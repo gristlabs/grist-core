@@ -41,6 +41,10 @@ export class Document extends Resource {
   // fetching user has on the doc, i.e. 'owners', 'editors', 'viewers'
   public access: Role | null;
 
+  // Property set when the fetching user relies on sharing with the public (everyone@ or
+  // anon@) for the access above: in their own right they would have less or none.
+  public accessIsPublic?: boolean;
+
   // Property that may be returned when the doc is fetched to indicate the share it
   // is being accessed with. The identifier used is the linkId, which is the share
   // identifier that is the same between the home database and the document.
@@ -58,6 +62,11 @@ export class Document extends Resource {
   // a column when creating documents.
   @Column({ name: "permissions", type: "text", select: false, insert: false, update: false })
   public permissions?: any;
+
+  // a computed column with the permissions the fetching user has without any help from
+  // sharing with the public. Only computed when looking up a single document.
+  @Column({ name: "own_permissions", type: "text", select: false, insert: false, update: false })
+  public ownPermissions?: any;
 
   @Column({ name: "url_id", type: "text", nullable: true })
   public urlId: string | null;

@@ -4556,6 +4556,214 @@ describe("GranularAccess", function() {
       /structure access rules/);
   });
 
+  describe("public access", function() {
+    // Neither is a collaborator: they only get in when the document is shared publicly.
+    let visitor: UserAPI;
+    let anon: UserAPI;
+
+    // Changes to structure that an editor may normally make.
+    const structureChanges: UserAction[][] = [
+      [["AddTable", "Other", [{ id: "A" }]]],
+      [["AddEmptyTable", null]],
+      [["RemoveTable", "Data"]],
+      [["RenameTable", "Data", "Data2"]],
+      [["AddColumn", "Data", "C", {}]],
+      [["AddColumn", "Data", "C", { isFormula: true, formula: "1 + 1" }]],
+      [["ModifyColumn", "Data", "A", { isFormula: true, formula: "1 + 1" }]],
+      [["RenameColumn", "Data", "A", "A2"]],
+      [["RemoveColumn", "Data", "A"]],
+      [["UpdateRecord", "_grist_Tables_column", 2, { formula: "1 + 1" }]],
+      // This is how a custom widget gets added.
+      [["UpdateRecord", "_grist_Views_section", 1, {
+        parentKey: "custom", options: JSON.stringify({ customView: { url: "https://example.com", access: "full" } }),
+      }]],
+      [["AddRecord", "_grist_Views", null, { name: "Page" }]],
+      [["RemoveRecord", "_grist_Pages", 1]],
+      [["UpdateRecord", "_grist_DocInfo", 1, { timezone: "Europe/Paris" }]],
+      [["AddRecord", "_grist_Triggers", null, { tableRef: 1, eventTypes: ["L", "add"] }]],
+      [["AddRecord", "Data", null, { A: 1 }], ["AddColumn", "Data", "C", {}]],
+      [["DuplicateTable", "Data", "Data2", false]],
+    ];
+
+    before(async function() {
+      visitor = await home.createHomeApi("visitor", "testy", false, false);
+      anon = await home.createHomeApi("anonymous", "testy", false, false);
+    });
+
+    beforeEach(async function() {
+      await freshDoc();
+      await owner.applyUserActions(docId, [
+        ["AddTable", "Data", [{ id: "A" }, { id: "Files", type: "Attachments" }]],
+        ["AddRecord", "Data", null, { A: "a" }],
+      ]);
+      await owner.updateDocPermissions(docId, { users: { "everyone@getgrist.com": "editors" } });
+    });
+
+    async function assertNoStructureChanges(api: UserAPI) {
+      const before = await owner.getDocAPI(docId).getRecords("_grist_Tables_column");
+      for (const actions of structureChanges) {
+        await assert.isRejected(api.applyUserActions(docId, actions), /Blocked by .*structure access rules/,
+          JSON.stringify(actions));
+      }
+      await assert.isRejected(api.applyUserActions(docId, [
+        ["AddRecord", "_grist_ACLResources", -1, { tableId: "Data", colIds: "*" }],
+        ["AddRecord", "_grist_ACLRules", null, { resource: -1, aclFormula: "True", permissionsText: "all" }],
+      ]), /Only owners can modify access rules/);
+      assert.deepEqual(await owner.getDocAPI(docId).getRecords("_grist_Tables_column"), before);
+      assert.deepEqual(await owner.getDocAPI(docId).getRows("Data"),
+        { id: [1], manualSort: [1], A: ["a"], Files: [null] });
+    }
+
+    it("lets public editors change data", async function() {
+      for (const api of [visitor, anon]) {
+        const [rowId] = await api.getDocAPI(docId).addRows("Data", { A: ["b"] });
+        await api.getDocAPI(docId).updateRows("Data", { id: [rowId], A: ["c"] });
+        assert.deepEqual((await api.getDocAPI(docId).getRows("Data")).A, ["a", "c"]);
+
+        // Attachments are data too.
+        const attId = await api.getDocAPI(docId).uploadAttachment("content", "1.txt");
+        await api.getDocAPI(docId).updateRows("Data", { id: [rowId], Files: [[GristObjCode.List, attId]] });
+        assert.equal(await getAttachment(api, docId, attId), "content");
+        await api.getDocAPI(docId).updateRows("Data", { id: [rowId], Files: [null] });
+
+        await api.getDocAPI(docId).removeRows("Data", [rowId]);
+        assert.deepEqual((await api.getDocAPI(docId).getRows("Data")).A, ["a"]);
+      }
+    });
+
+    it("denies public editors changes to structure", async function() {
+      await assertNoStructureChanges(visitor);
+      await assertNoStructureChanges(anon);
+    });
+
+    it("denies public editors changes to structure when sharing is with anon", async function() {
+      await owner.updateDocPermissions(docId, {
+        users: { "everyone@getgrist.com": null, "anon@getgrist.com": "editors" },
+      });
+      await anon.getDocAPI(docId).addRows("Data", { A: [2] });
+      await anon.getDocAPI(docId).removeRows("Data", [2]);
+      await assertNoStructureChanges(anon);
+    });
+
+    it("denies public editors changes to structure even if rules grant them", async function() {
+      await owner.applyUserActions(docId, [
+        ["AddRecord", "_grist_ACLResources", -1, { tableId: "*", colIds: "*" }],
+        ["AddRecord", "_grist_ACLRules", null, { resource: -1, aclFormula: "True", permissionsText: "all" }],
+      ]);
+      await assertNoStructureChanges(visitor);
+      await assertNoStructureChanges(anon);
+    });
+
+    it("denies public editors changes to structure over a websocket", async function() {
+      const cliAnon = await openClient(home.server, "anon@getgrist.com", "testy");
+      try {
+        await cliAnon.openDocOnConnect(docId);
+        const ok = await cliAnon.send("applyUserActions", 0, [["AddRecord", "Data", null, { A: 2 }]]);
+        assert.isUndefined(ok.errorCode);
+        const denied = await cliAnon.send("applyUserActions", 0, [["AddColumn", "Data", "C", {}]]);
+        assert.equal(denied.errorCode, "ACL_DENY");
+        assert.match(denied.error!, /structure access rules/);
+      } finally {
+        await cliAnon.close();
+      }
+    });
+
+    it("denies changes to structure to a viewer who can edit only because anyone can", async function() {
+      await owner.updateDocPermissions(docId, { users: { "visitor@getgrist.com": "viewers" } });
+      await visitor.getDocAPI(docId).addRows("Data", { A: [2] });
+      await visitor.getDocAPI(docId).removeRows("Data", [2]);
+      await assertNoStructureChanges(visitor);
+    });
+
+    it("leaves collaborators free to change structure", async function() {
+      // An editor by inheritance from the workspace.
+      await editor.applyUserActions(docId, [["AddColumn", "Data", "C", {}]]);
+      // An editor of the document itself.
+      await owner.updateDocPermissions(docId, { users: { "visitor@getgrist.com": "editors" } });
+      await visitor.applyUserActions(docId, [["AddColumn", "Data", "D", {}]]);
+      await owner.applyUserActions(docId, [["AddColumn", "Data", "E", {}]]);
+      assert.includeMembers(Object.keys(await owner.getDocAPI(docId).getRows("Data")), ["C", "D", "E"]);
+    });
+
+    it("stops changes to structure once an open client is no longer a collaborator", async function() {
+      await owner.updateDocPermissions(docId, { users: { "visitor@getgrist.com": "editors" } });
+      const cliVisitor = await openClient(home.server, "visitor@getgrist.com", "testy");
+      try {
+        await cliVisitor.openDocOnConnect(docId);
+        const ok = await cliVisitor.send("applyUserActions", 0, [["AddColumn", "Data", "C", {}]]);
+        assert.isUndefined(ok.errorCode);
+
+        await owner.updateDocPermissions(docId, { users: { "visitor@getgrist.com": null } });
+        home.dbManager.flushDocAuthCache();
+        const denied = await cliVisitor.send("applyUserActions", 0, [["AddColumn", "Data", "D", {}]]);
+        assert.equal(denied.errorCode, "ACL_DENY");
+        assert.match(denied.error!, /structure access rules/);
+      } finally {
+        await cliVisitor.close();
+      }
+    });
+
+    it("works out an open client's permissions once per authentication", async function() {
+      const inputs = sandbox.spy(await getGranularAccess(), "inputs");
+      const countForVisitor = () => inputs.getCalls()
+        .filter(call => call.args[0].client?.authSession.displayEmail === "visitor@getgrist.com").length;
+      const cliVisitor = await openClient(home.server, "visitor@getgrist.com", "testy");
+      try {
+        await cliVisitor.openDocOnConnect(docId);
+        // Start from an authentication that cannot expire in the middle of the calls below.
+        home.dbManager.flushDocAuthCache();
+        inputs.resetHistory();
+        for (const A of ["b", "c"]) {
+          const added = await cliVisitor.send("applyUserActions", 0, [["AddRecord", "Data", null, { A }]]);
+          assert.isUndefined(added.errorCode);
+        }
+        assert.lengthOf((await cliVisitor.send("fetchTable", 0, "Data")).data.tableData[2], 3);
+        await cliVisitor.send("fetchTable", 0, "Data");
+        assert.equal(countForVisitor(), 1);   // All the calls above after the first one were cached.
+
+        home.dbManager.flushDocAuthCache();
+        await cliVisitor.send("fetchTable", 0, "Data");
+        await cliVisitor.send("fetchTable", 0, "Data");
+        await cliVisitor.send("fetchTable", 0, "Data");
+        assert.equal(countForVisitor(), 2);   // Only one new call after the forced flush.
+      } finally {
+        await cliVisitor.close();
+      }
+    });
+
+    it("leaves a public user free to change structure in their own fork", async function() {
+      const fork = await visitor.getDocAPI(docId).fork();
+      await visitor.applyUserActions(fork.urlId, [["AddColumn", "Data", "C", {}]]);
+      assert.include(Object.keys(await visitor.getDocAPI(fork.urlId).getRows("Data")), "C");
+    });
+
+    it("denies changes to structure to an owner viewing as a public user", async function() {
+      await visitor.getDocAPI(docId).getRows("Data");   // Makes sure this user exists.
+      const cli = await openClient(home.server, "chimpy@getgrist.com", "testy");
+      await cli.readMessage();    // clientConnect
+      async function canChange(aclAsUser: string) {
+        await cli.send("openDoc", docId, { linkParameters: { aclAsUser } });
+        const data = await cli.send("applyUserActions", 0, [["AddRecord", "Data", null, { A: "b" }]]);
+        const structure = await cli.send("applyUserActions", 0, [["AddColumn", "Data", "C", {}]]);
+        await cli.send("closeDoc", 0);
+        return { data: data.error, structure: structure.error };
+      }
+      try {
+        // An unknown user gets whatever access the public does.
+        for (const email of ["anon@getgrist.com", "visitor@getgrist.com", "unknown@example.com"]) {
+          const result = await canChange(email);
+          assert.isUndefined(result.data, email);
+          assert.match(result.structure!, /structure access rules/, email);
+        }
+        for (const email of ["charon@getgrist.com", "editor1@example.com"]) {
+          assert.deepEqual(await canChange(email), { data: undefined, structure: undefined }, email);
+        }
+      } finally {
+        await cli.close();
+      }
+    });
+  });
+
   it("stops applying a share's rules once the share is gone", async function() {
     await freshDoc();
     await owner.applyUserActions(docId, [

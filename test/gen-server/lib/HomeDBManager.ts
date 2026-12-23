@@ -1,7 +1,7 @@
 import { FREE_PLAN, STUB_PLAN, TEAM_PLAN } from "app/common/Features";
-import { SHARE_KEY_PREFIX } from "app/common/gristUrls";
+import { buildUrlId, SHARE_KEY_PREFIX } from "app/common/gristUrls";
 import { UserProfile } from "app/common/LoginSessionAPI";
-import { NEW_DOCUMENT_CODE } from "app/common/UserAPI";
+import { NEW_DOCUMENT_CODE, UserAPI } from "app/common/UserAPI";
 import { Document } from "app/gen-server/entity/Document";
 import { getAnonymousFeatures, Product } from "app/gen-server/entity/Product";
 import { Share } from "app/gen-server/entity/Share";
@@ -380,6 +380,105 @@ describe("HomeDBManager", function() {
     assert.equal(cached.docId, urlId);
     assert.isUndefined(cached.error);
     assert.equal(cached.access, unfiltered.access);
+  });
+
+  describe("accessIsPublic", function() {
+    let docId: string;
+    let wsId: number;
+    let owner: UserAPI;
+    let orgId: number;
+
+    // Says how the given user stands with the document, as cached for authorization.
+    async function getAuth(email: string, urlId: string = docId) {
+      home.flushDocAuthCache();
+      const userId = (await home.getExistingUserByLogin(email))!.id;
+      const { access, accessIsPublic, error } = await home.getDocAuthCached({ urlId, userId, org: "publicorg" });
+      if (error) { throw error; }
+      return { access, accessIsPublic };
+    }
+
+    before(async function() {
+      const api = await server.createHomeApi("chimpy", "docs", true);
+      orgId = await api.newOrg({ name: "publicorg", domain: "publicorg" });
+      owner = await server.createHomeApi("chimpy", "publicorg", true);
+      wsId = await owner.newWorkspace({ name: "ws" }, "current");
+      docId = await owner.newDoc({ name: "doc" }, wsId);
+    });
+
+    after(async function() {
+      const userId = (await home.getExistingUserByLogin("chimpy@getgrist.com"))!.id;
+      await home.deleteOrg({ userId }, orgId);
+    });
+
+    beforeEach(async function() {
+      await owner.updateWorkspacePermissions(wsId, { users: { "kiwi@getgrist.com": null } });
+      await owner.updateDocPermissions(docId, {
+        users: {
+          "everyone@getgrist.com": null, "anon@getgrist.com": null,
+          "kiwi@getgrist.com": null, "charon@getgrist.com": null,
+        },
+      });
+    });
+
+    it("is unset for users who are given their access by name", async function() {
+      await owner.updateDocPermissions(docId, { users: { "kiwi@getgrist.com": "editors" } });
+      assert.deepEqual(await getAuth("chimpy@getgrist.com"), { access: "owners", accessIsPublic: false });
+      assert.deepEqual(await getAuth("kiwi@getgrist.com"), { access: "editors", accessIsPublic: false });
+
+      // Still unset when public sharing offers the same or less.
+      await owner.updateDocPermissions(docId, { users: { "everyone@getgrist.com": "viewers" } });
+      assert.deepEqual(await getAuth("kiwi@getgrist.com"), { access: "editors", accessIsPublic: false });
+      await owner.updateDocPermissions(docId, { users: { "everyone@getgrist.com": "editors" } });
+      assert.deepEqual(await getAuth("chimpy@getgrist.com"), { access: "owners", accessIsPublic: false });
+      assert.deepEqual(await getAuth("kiwi@getgrist.com"), { access: "editors", accessIsPublic: false });
+    });
+
+    it("is unset for users who inherit their access", async function() {
+      await owner.updateWorkspacePermissions(wsId, { users: { "kiwi@getgrist.com": "editors" } });
+      await owner.updateDocPermissions(docId, { users: { "everyone@getgrist.com": "editors" } });
+      assert.deepEqual(await getAuth("kiwi@getgrist.com"), { access: "editors", accessIsPublic: false });
+    });
+
+    it("is set for users who rely on sharing with everyone", async function() {
+      await owner.updateDocPermissions(docId, { users: { "everyone@getgrist.com": "editors" } });
+      assert.deepEqual(await getAuth("kiwi@getgrist.com"), { access: "editors", accessIsPublic: true });
+      assert.deepEqual(await getAuth("anon@getgrist.com"), { access: "editors", accessIsPublic: true });
+    });
+
+    it("is set for users whose own access is less than what everyone gets", async function() {
+      await owner.updateDocPermissions(docId, {
+        users: { "everyone@getgrist.com": "editors", "kiwi@getgrist.com": "viewers" },
+      });
+      assert.deepEqual(await getAuth("kiwi@getgrist.com"), { access: "editors", accessIsPublic: true });
+    });
+
+    it("is set for anonymous users who rely on sharing with anon", async function() {
+      await owner.updateDocPermissions(docId, { users: { "anon@getgrist.com": "editors" } });
+      assert.deepEqual(await getAuth("anon@getgrist.com"), { access: "editors", accessIsPublic: true });
+      // anon@ is for listing; it doesn't give access to other logged in users on its own.
+      await assert.isRejected(getAuth("kiwi@getgrist.com"), /access denied/);
+    });
+
+    it("is unset for the owner of a fork", async function() {
+      await owner.updateDocPermissions(docId, { users: { "everyone@getgrist.com": "editors" } });
+      const kiwiId = (await home.getExistingUserByLogin("kiwi@getgrist.com"))!.id;
+      const forkUrlId = buildUrlId({ trunkId: docId, forkId: "fork1", forkUserId: kiwiId });
+
+      assert.deepEqual(await getAuth("kiwi@getgrist.com", forkUrlId), { access: "owners", accessIsPublic: false });
+      // Others see the fork as they would see the trunk, at most as viewers.
+      assert.deepEqual(await getAuth("chimpy@getgrist.com", forkUrlId), { access: "viewers", accessIsPublic: false });
+      assert.deepEqual(await getAuth("charon@getgrist.com", forkUrlId), { access: "viewers", accessIsPublic: true });
+      assert.deepEqual(await getAuth("anon@getgrist.com", forkUrlId), { access: "viewers", accessIsPublic: true });
+
+      // Without public access, forks don't acquire any.
+      await owner.updateDocPermissions(docId, {
+        users: { "everyone@getgrist.com": null, "kiwi@getgrist.com": "viewers" },
+      });
+      assert.deepEqual(await getAuth("kiwi@getgrist.com", forkUrlId), { access: "owners", accessIsPublic: false });
+      assert.deepEqual(await getAuth("chimpy@getgrist.com", forkUrlId), { access: "viewers", accessIsPublic: false });
+      await assert.isRejected(getAuth("charon@getgrist.com", forkUrlId), /access denied/);
+      await assert.isRejected(getAuth("anon@getgrist.com", forkUrlId), /access denied/);
+    });
   });
 
   it("reads proper features for a doc", async function() {

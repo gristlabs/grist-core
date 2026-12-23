@@ -260,6 +260,8 @@ export interface Document extends DocumentProperties {
   id: string;
   workspace: Workspace;
   access: roles.Role;
+  // Set for single-doc fetches if the access above relies on public sharing.
+  accessIsPublic?: boolean;
   trunkAccess?: roles.Role | null;
   forks?: Fork[];
   // Why edits are refused, whatever the access above allows.

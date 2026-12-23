@@ -747,7 +747,7 @@ export async function getOrSetDocAuth(
       // since permits are the server's own requests. Site deletion deletes documents this way.
       if (mreq.specialPermit && mreq.userId === dbManager.getAnonymousUserId() &&
         mreq.specialPermit.docId === mreq.docAuth.docId) {
-        mreq.docAuth = { ...mreq.docAuth, access: "owners", readOnlyReason: null };
+        mreq.docAuth = { ...mreq.docAuth, access: "owners", accessIsPublic: false, readOnlyReason: null };
       }
     }
   }

@@ -1564,7 +1564,7 @@ function addWebhooksTests(getCtx: () => TestContext) {
       const docId = await userApi.newDoc({ name: "CorsTestDoc" }, wid);
       await userApi.updateDocPermissions(docId, {
         users: {
-          "everyone@getgrist.com": "owners",
+          "everyone@getgrist.com": "editors",
         },
       });
 

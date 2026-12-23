@@ -58,6 +58,7 @@ export class DocAuthorizerImpl implements DocAuthorizer {
     options: { writes?: boolean } = {}): Promise<void> {
     if (!await this._options.authSession.isStillValid()) {
       this._docAuth = { docId: null, access: null, removed: null, disabled: null, readOnlyReason: null,
+        accessIsPublic: false,
         error: new ApiError("signed out", 401) };
       // Throw directly, since the assertAccess() helper turns a 401 into a 403.
       throw new ErrorWithCode("AUTH_NO_VIEW", "No view access", { status: 401, accessMode: this.openMode });
@@ -80,6 +81,7 @@ export class DummyAuthorizer implements DocAuthorizer {
   public getCachedAuth(): DocAuthResult {
     return {
       access: this.role,
+      accessIsPublic: false,
       docId: this.docId,
       removed: false,
       disabled: false,

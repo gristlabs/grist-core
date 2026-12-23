@@ -1,4 +1,4 @@
-import { ALL_PERMISSION_PROPS } from "app/common/ACLPermissions";
+import { ALL_PERMISSION_PROPS, PermissionSet } from "app/common/ACLPermissions";
 import { ACLRuleCollection, SPECIAL_RULES_TABLE_ID } from "app/common/ACLRuleCollection";
 import { getShareForms } from "app/common/ACLRulesReader";
 import { ActionGroup } from "app/common/ActionGroup";
@@ -43,6 +43,7 @@ import { SingleCell } from "app/common/TableData";
 import { User } from "app/common/User";
 import { FullUser, UserAccessData } from "app/common/UserAPI";
 import { HomeDBManager } from "app/gen-server/lib/homedb/HomeDBManager";
+import { DocAuthResult } from "app/gen-server/lib/homedb/Interfaces";
 import { GristObjCode } from "app/plugin/GristData";
 import { appSettings } from "app/server/lib/AppSettings";
 import { getConfiguredStandardAttachmentStore } from "app/server/lib/AttachmentStoreProvider";
@@ -58,7 +59,12 @@ import { IPermissionInfo, mergeMemoSets, MixedPermissionSetWithContext,
 import { TablePermissionSetWithContext } from "app/server/lib/PermissionInfo";
 import { integerParam } from "app/server/lib/requestUtils";
 import { getRelatedRows } from "app/server/lib/RowAccess";
-import { getDocSessionAccess, getDocSessionReadOnlyReason, getDocSessionShare } from "app/server/lib/sessionUtils";
+import {
+  getDocSessionAccess,
+  getDocSessionAuth,
+  getDocSessionReadOnlyReason,
+  getDocSessionShare,
+} from "app/server/lib/sessionUtils";
 import { quoteIdent } from "app/server/lib/SQLiteDB";
 
 import cloneDeep from "lodash/cloneDeep";
@@ -498,7 +504,7 @@ export class GranularAccess implements GranularAccessForBundle {
     return {
       user: await this.getUser(docSession),
       docId: this._docId,
-      mask: docSession.credential?.permissionMask(),
+      mask: this._getPermissionMask(docSession),
     };
   }
 
@@ -649,7 +655,7 @@ export class GranularAccess implements GranularAccessForBundle {
     if (currentUser.ShareRef) {
       this._assertShareAddActionsUseFormColumns(currentUser.ShareRef, docActions, isDirect);
     }
-    if (this._ruler.haveRules() || docSession.credential?.permissionMask()) {
+    if (this._ruler.haveRules() || this._getPermissionMask(docSession)) {
       await Promise.all(
         docActions.map((action, actionIdx) => {
           if (isDirect[actionIdx]) {
@@ -1679,9 +1685,26 @@ export class GranularAccess implements GranularAccessForBundle {
     if (!userIsOwner) {
       throw new ErrorWithCode("ACL_DENY", "Only owners can modify access rules");
     }
-    if (docSession.credential?.permissionMask()?.schemaEdit === "deny") {
+    if (this._getPermissionMask(docSession)?.schemaEdit === "deny") {
       throw new ErrorWithCode("ACL_DENY", "Access rules cannot be changed with this credential");
     }
+  }
+
+  /**
+   * The most that this session may be allowed, whatever the rules say; undefined if there is
+   * no limit. A credential may set limits, and so does public sharing.
+   */
+  private _getPermissionMask(docSession: OptDocSession): PermissionSet | undefined {
+    const mask = docSession.credential?.permissionMask();
+    const override = this._getUserAttributes(docSession).override;
+    if (getDocSessionAuth(docSession)?.accessIsPublic || override?.accessIsPublic) {
+      // Public sharing is intended for data; a user who relies on it gets no structure permission.
+      // These restrictions apply on top of access role.
+      return mask ? { ...mask, schemaEdit: "deny" } :
+        // For requests without a permission mask, add one that only limits schemaEdit.
+        { read: "allow", create: "allow", update: "allow", delete: "allow", schemaEdit: "deny" };
+    }
+    return mask;
   }
 
   /**
@@ -2253,6 +2276,7 @@ export class GranularAccess implements GranularAccessForBundle {
     if (dbUser && dbAccess?.access) {
       return {
         access: dbAccess.access,
+        accessIsPublic: Boolean(dbAccess.accessIsPublic),
         user: this._homeDbManager?.makeFullUser(dbUser) || null,
       };
     } else if (linkParameters.aclAsUser) {
@@ -2263,9 +2287,10 @@ export class GranularAccess implements GranularAccessForBundle {
       const dummyUser = otherUsers.find(user => normalizeEmail(user?.email || "") === email);
       if (!dummyUser) {
         // Make sure the user is in the table or examples, otherwise we return no access.
-        return { access: null, user: null };
+        return { access: null, accessIsPublic: false, user: null };
       } else {
         let access = dummyUser.access || null;
+        let accessIsPublic = false;
         if (!access) {
           // In case the dummy user has no access to the document, check if the document
           // is shared publicly, and there is a default access for anonymous users.
@@ -2274,9 +2299,11 @@ export class GranularAccess implements GranularAccessForBundle {
             userId: this._homeDbManager.getAnonymousUserId(),
           });
           access = docAuth?.access || null;
+          accessIsPublic = Boolean(docAuth?.accessIsPublic);
         }
         return {
           access,
+          accessIsPublic,
           user: {
             id: -1,
             email: dummyUser.email!,
@@ -2285,7 +2312,7 @@ export class GranularAccess implements GranularAccessForBundle {
         };
       }
     } else {
-      return { access: null, user: null };
+      return { access: null, accessIsPublic: false, user: null };
     }
   }
 
@@ -2995,17 +3022,26 @@ export class Ruler {
   // The collection of all rules, with helpful accessors.
   public ruleCollection = new ACLRuleCollection();
 
-  // Cache of PermissionInfo associated with the given docSession. It's a WeakMap, so should allow
-  // both to be garbage-collected once docSession is no longer in use.
-  private _permissionInfoMap = new WeakMap<OptDocSession, Promise<PermissionInfo>>();
+  // Cache of PermissionInfo associated with the given docSession, along with the authentication
+  // of the session that it was worked out for. It's a WeakMap, so should allow both to be
+  // garbage-collected once docSession is no longer in use.
+  private _permissionInfoMap = new WeakMap<OptDocSession, CachedPermissionInfo>();
 
   public constructor(private _owner: RulerOwner) {}
 
   public async getAccess(docSession: OptDocSession): Promise<PermissionInfo> {
     // TODO The intent of caching is to avoid duplicating rule evaluations while processing a
     // single request. Caching based on docSession is riskier since those persist across requests.
-    return getSetMapValue(this._permissionInfoMap as Map<OptDocSession, Promise<PermissionInfo>>, docSession,
-      async () => new PermissionInfo(this.ruleCollection, await this._owner.inputs(docSession)));
+    // The inputs include the user's role and how they come by it, so start over when the
+    // session has a new authentication: sharing may have changed.
+    const auth = getDocSessionAuth(docSession);
+    let cached = this._permissionInfoMap.get(docSession);
+    if (!cached || cached.auth !== auth) {
+      const getPermInfo = async () => new PermissionInfo(this.ruleCollection, await this._owner.inputs(docSession));
+      cached = { auth, permInfo: getPermInfo() };
+      this._permissionInfoMap.set(docSession, cached);
+    }
+    return cached.permInfo;
   }
 
   public flushAccess(docSession: OptDocSession) {
@@ -3033,6 +3069,11 @@ export class Ruler {
   public haveRules() {
     return this.ruleCollection.haveRules();
   }
+}
+
+interface CachedPermissionInfo {
+  auth: DocAuthResult | undefined;
+  permInfo: Promise<PermissionInfo>;
 }
 
 export interface RulerOwner {
