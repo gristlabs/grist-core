@@ -23,10 +23,12 @@ describe("FormView2", function() {
   gu.withClipboardTextArea();
 
   describe("general", function() {
+    let docId: string;
+
     before(async function() {
       session = await gu.session().login();
       api = session.createHomeApi();
-      await session.tempNewDoc(cleanup);
+      docId = await session.tempNewDoc(cleanup);
       await gu.addNewPage("Form", "Table1");
     });
 
@@ -48,6 +50,15 @@ describe("FormView2", function() {
 
       // Check that the fields are back.
       assert.deepEqual(await labels(), ["C", "A", "B"]);
+    });
+
+    it("saves a form layout when a widget is changed to a form", async function() {
+      await gu.addNewPage("Table", "Table1");
+      await gu.changeWidget("Form");
+      assert.deepEqual(await labels(), ["A", "B", "C"]);
+      const { records } = await api.getDocAPI(docId).sql(
+        "select layoutSpec from _grist_Views_section where parentKey = 'form' order by id desc limit 1");
+      assert.equal(JSON.parse(records[0].fields.layoutSpec as string).type, "Layout");
     });
   });
 

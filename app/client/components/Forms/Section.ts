@@ -1,5 +1,4 @@
 import { allCommands } from "app/client/components/commands";
-import { FormLayoutNode } from "app/client/components/FormRenderer";
 import { buildEditor } from "app/client/components/Forms/Editor";
 import { FieldModel } from "app/client/components/Forms/Field";
 import { FormView } from "app/client/components/Forms/FormView";
@@ -10,6 +9,7 @@ import * as style from "app/client/components/Forms/styles";
 import { makeTestId } from "app/client/lib/domUtils";
 import { makeT } from "app/client/lib/localization";
 import * as menus from "app/client/ui2018/menus";
+import { FormLayoutNode } from "app/common/Forms";
 
 import { dom, styled } from "grainjs";
 import { v4 as uuidv4 } from "uuid";

@@ -8,6 +8,7 @@ import { isXSmallScreenObs, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { confirmModal } from "app/client/ui2018/modals";
 import { toggleSwitch } from "app/client/ui2018/toggleSwitch";
+import { FormLayoutNode } from "app/common/Forms";
 import { isAffirmative, isNumber } from "app/common/gutil";
 import { CellValue } from "app/plugin/GristData";
 
@@ -31,40 +32,6 @@ const t = makeT("FormRenderer");
 const G = getBrowserGlobals("window");
 
 /**
- * A node in a recursive, tree-like hierarchy comprising the layout of a form.
- */
-export interface FormLayoutNode {
-  /** Unique ID of the node. Used by FormView. */
-  id: string;
-  type: FormLayoutNodeType;
-  children?: FormLayoutNode[];
-  // Used by Layout.
-  submitText?: string;
-  successURL?: string;
-  successText?: string;
-  anotherResponse?: boolean;
-  // Used by Field.
-  formRequired?: boolean;
-  leaf?: number;
-  // Used by Label and Paragraph.
-  text?: string;
-  // Used by Paragraph.
-  alignment?: string;
-}
-
-export type FormLayoutNodeType =
-  | "Paragraph" |
-  "Section" |
-  "Columns" |
-  "Submit" |
-  "Placeholder" |
-  "Layout" |
-  "Field" |
-  "Label" |
-  "Separator" |
-  "Header";
-
-/**
  * Context used by FormRenderer to build each node.
  */
 export interface FormRendererContext {
@@ -76,30 +43,6 @@ export interface FormRendererContext {
   disabled: Observable<boolean>;
   /** Error to show above the Submit node. */
   error: Observable<string | null>;
-}
-
-/**
- * Returns a copy of `layoutSpec` with any leaf nodes that don't exist
- * in `fieldIds` removed. Optionally if the fieldIds is a map of old to new
- * field ids, the leaf nodes will be updated to the new field ids.
- */
-export function cleanFormLayoutSpec(
-  layoutSpec: FormLayoutNode,
-  fieldIds: Set<number> | Record<number, number>,
-): FormLayoutNode | null {
-  if (layoutSpec.leaf) {
-    if (fieldIds instanceof Set) {
-      return fieldIds.has(layoutSpec.leaf) ? { ...layoutSpec } : null;
-    }
-    return fieldIds[layoutSpec.leaf] ? { ...layoutSpec, leaf: fieldIds[layoutSpec.leaf] } : null;
-  }
-
-  return {
-    ...layoutSpec,
-    children: layoutSpec.children
-      ?.map(child => cleanFormLayoutSpec(child, fieldIds))
-      .filter((child): child is FormLayoutNode => child !== null),
-  };
 }
 
 /**

@@ -1435,7 +1435,7 @@ namespace gristUtils {
     await driver.findWait(".test-wselect-container", 100);
   }
 
-  export type WidgetType = "Table" | "Card" | "Card List" | "Chart" | "Custom";
+  export type WidgetType = "Table" | "Card" | "Card List" | "Chart" | "Custom" | "Form";
 
   export async function changeWidget(type: WidgetType) {
     await openWidgetPanel();

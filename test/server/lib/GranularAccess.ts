@@ -1882,7 +1882,7 @@ describe("GranularAccess", function() {
         options: '{"publish": true}',
       }],
       ["UpdateRecord", "_grist_Views_section", 1,
-        { shareOptions: '{"publish": true, "form": true}' }],
+        { parentKey: "form", shareOptions: '{"publish": true, "form": true}' }],
       ["UpdateRecord", "_grist_Pages", 1, { shareRef: 1 }],
     ]);
 
@@ -4607,7 +4607,7 @@ describe("GranularAccess", function() {
       // Form-share a section.
       await owner.applyUserActions(docId, [
         ["UpdateRecord", "_grist_Views_section", 1,
-          { shareOptions: '{"publish": true, "form": true}' }],
+          { parentKey: "form", shareOptions: '{"publish": true, "form": true}' }],
         ["UpdateRecord", "_grist_Pages", 1, { shareRef: 1 }],
         ["AddRecord", "Table1", null, { A: 1, B: 1, C: 1 }],
       ]);
@@ -4698,7 +4698,7 @@ describe("GranularAccess", function() {
       await owner.applyUserActions(docId, [
         // Turn on sharing on Friends widget on Friends page.
         ["UpdateRecord", "_grist_Views_section", 7,
-          { shareOptions: '{"publish": true, "form": true}' }],
+          { parentKey: "form", shareOptions: '{"publish": true, "form": true}' }],
         ["UpdateRecord", "_grist_Pages", 2, { shareRef: 1 }],
         // Add some access rules too - there was a bug where references were
         // null if a multi-column table rule was present.
@@ -4766,6 +4766,95 @@ describe("GranularAccess", function() {
       await removeShares(docId, owner);
     });
 
+    // Shares the form of Table1 with a layout built from the field ids of A, B and C, and gives C
+    // a trigger formula.
+    async function shareForm(makeLayout: (fieldIds: number[]) => object | string) {
+      await freshDoc();
+      await owner.applyUserActions(docId, [
+        ["AddRecord", "_grist_Shares", null, { linkId: "x", options: '{"publish": true}' }],
+      ]);
+      const fieldIds = (await owner.getDocAPI(docId).sql(
+        "select f.id from _grist_Views_section_field f" +
+        " join _grist_Tables_column c on c.id = f.colRef where f.parentId = 1 order by c.colId",
+      )).records.map(r => r.fields.id as number);
+      const layout = makeLayout(fieldIds);
+      await owner.applyUserActions(docId, [
+        ["UpdateRecord", "_grist_Views_section", 1, {
+          parentKey: "form",
+          shareOptions: '{"publish": true, "form": true}',
+          layoutSpec: typeof layout === "string" ? layout : JSON.stringify(layout),
+        }],
+        ["UpdateRecord", "_grist_Pages", 1, { shareRef: 1 }],
+        ["ModifyColumn", "Table1", "C", { isFormula: false, formula: '"auto"', type: "Text" }],
+      ]);
+      const ham = await home.createHomeApi("ham", "docs", true);
+      return { hamShare: ham.getDocAPI(await getShareKeyForUrl("x")) };
+    }
+
+    function layoutOf(...children: object[]) {
+      return { type: "Layout", children };
+    }
+
+    it("only let form users set fields on the form", async function() {
+      const { hamShare } = await shareForm(([a, b]) =>
+        layoutOf({ type: "Field", leaf: a }, { type: "Field", leaf: b }));
+      await hamShare.addRows("Table1", { A: [1] });
+      await assert.isRejected(hamShare.addRows("Table1", { A: [2], C: ["sneaky"] }), /no form of Table1/);
+      assert.deepEqual((await owner.getDocAPI(docId).getRows("Table1")).C, ["auto"]);
+      await removeShares(docId, owner);
+    });
+
+    it("do not let form users combine the fields of two forms", async function() {
+      const { hamShare } = await shareForm(([a]) => layoutOf({ type: "Field", leaf: a }));
+      const { sectionRef } = (await owner.applyUserActions(docId, [
+        ["CreateViewSection", 1, 1, "form", null, null],
+      ])).retValues[0];
+      const fieldC2 = (await owner.getDocAPI(docId).sql(
+        "select f.id from _grist_Views_section_field f" +
+        ` join _grist_Tables_column c on c.id = f.colRef where f.parentId = ${sectionRef} and c.colId = 'C'`,
+      )).records[0].fields.id;
+      await owner.applyUserActions(docId, [
+        ["UpdateRecord", "_grist_Views_section", sectionRef, {
+          shareOptions: '{"publish": true, "form": true}',
+          layoutSpec: JSON.stringify(layoutOf({ type: "Field", leaf: fieldC2 })),
+        }],
+      ]);
+      await hamShare.addRows("Table1", { A: [1] });
+      await hamShare.addRows("Table1", { C: ["alone"] });
+      await assert.isRejected(hamShare.addRows("Table1", { A: [2], C: ["sneaky"] }), /no form of Table1/);
+      await removeShares(docId, owner);
+    });
+
+    it("ignore malformed parts of a form layout", async function() {
+      const { hamShare } = await shareForm(([a, , c]) => layoutOf(
+        { type: "Field", leaf: a, children: [{ type: "Field", leaf: c }, null] },
+        { type: "Label", leaf: c },
+        { type: "Paragraph", children: [{ type: "Field", leaf: c }] },
+      ));
+      await hamShare.addRows("Table1", { A: [1] });
+      await assert.isRejected(hamShare.addRows("Table1", { A: [2], C: ["sneaky"] }), /no form of Table1/);
+      await removeShares(docId, owner);
+    });
+
+    it("treat a form layout that does not parse as having no fields", async function() {
+      const { hamShare } = await shareForm(() => '{"type"');
+      await assert.isRejected(hamShare.addRows("Table1", { A: [1] }), /no form of Table1/);
+      await removeShares(docId, owner);
+    });
+
+    it("treat a form with no layout as having all its fields", async function() {
+      const { hamShare } = await shareForm(() => "");
+      await hamShare.addRows("Table1", { A: [1], B: [2], C: ["shown"] });
+      await removeShares(docId, owner);
+    });
+
+    it("do not let form users submit once the form is another widget", async function() {
+      const { hamShare } = await shareForm(() => "");
+      await owner.applyUserActions(docId, [["UpdateRecord", "_grist_Views_section", 1, { parentKey: "detail" }]]);
+      await assert.isRejected(hamShare.addRows("Table1", { A: [1] }), /Blocked by/);
+      await removeShares(docId, owner);
+    });
+
     it("do not let form users rename attachments", async function() {
       await freshDoc("FilmsWithImages.grist");
       await owner.applyUserActions(docId, [
@@ -4776,7 +4865,7 @@ describe("GranularAccess", function() {
       ]);
       await owner.applyUserActions(docId, [
         ["UpdateRecord", "_grist_Views_section", 7,
-          { shareOptions: '{"publish": true, "form": true}' }],
+          { parentKey: "form", shareOptions: '{"publish": true, "form": true}' }],
         ["UpdateRecord", "_grist_Pages", 2, { shareRef: 1 }],
       ]);
       const ham = await home.createHomeApi("ham", "docs", true);
@@ -4801,7 +4890,7 @@ describe("GranularAccess", function() {
       ]);
       await owner.applyUserActions(docId, [
         ["UpdateRecord", "_grist_Views_section", 7,
-          { shareOptions: '{"publish": true, "form": true}' }],
+          { parentKey: "form", shareOptions: '{"publish": true, "form": true}' }],
         ["UpdateRecord", "_grist_Pages", 2, { shareRef: 1 }],
       ]);
       const ham = await home.createHomeApi("ham", "docs", true);
@@ -4878,10 +4967,10 @@ describe("GranularAccess", function() {
         ["UpdateRecord", "_grist_Pages", 7, { shareRef: 1 }],
         // Turn on form-sharing on "FILM" section
         ["UpdateRecord", "_grist_Views_section", 19,
-          { shareOptions: '{"publish": true, "form": true}' }],
+          { parentKey: "form", shareOptions: '{"publish": true, "form": true}' }],
         // Turn on form-sharing on "CUSTOMER" section
         ["UpdateRecord", "_grist_Views_section", 20,
-          { shareOptions: '{"publish": true, "form": true}' }],
+          { parentKey: "form", shareOptions: '{"publish": true, "form": true}' }],
       ]);
 
       const ham = await home.createHomeApi("kiwi", "docs", true);
@@ -4992,7 +5081,7 @@ describe("GranularAccess", function() {
       ]);
       await owner.applyUserActions(docId, [
         ["UpdateRecord", "_grist_Views_section", 1,
-          { shareOptions: '{"publish": true, "form": true}' },
+          { parentKey: "form", shareOptions: '{"publish": true, "form": true}' },
         ],
         ["UpdateRecord", "_grist_Pages", 1, { shareRef: 1 }],
         ["AddRecord", "Table1", null, { A: 1, B: 1 }],

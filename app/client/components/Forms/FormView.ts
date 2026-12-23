@@ -1,6 +1,5 @@
 import BaseView from "app/client/components/BaseView";
 import * as commands from "app/client/components/commands";
-import { cleanFormLayoutSpec, FormLayoutNode, FormLayoutNodeType } from "app/client/components/FormRenderer";
 import * as components from "app/client/components/Forms/elements";
 import { NewBox } from "app/client/components/Forms/Menu";
 import { BoxModel, LayoutModel, parseBox, Place } from "app/client/components/Forms/Model";
@@ -16,14 +15,19 @@ import { ShareRec } from "app/client/models/entities/ShareRec";
 import { InsertColOptions } from "app/client/models/entities/ViewSectionRec";
 import { reportError } from "app/client/models/errors";
 import { docUrl, urlState } from "app/client/models/gristUrlState";
-import { jsonObservable, SaveableObjObservable } from "app/client/models/modelUtil";
 import { hoverTooltip, showTransientTooltip } from "app/client/ui/tooltips";
 import { cssButton } from "app/client/ui2018/buttons";
 import { icon } from "app/client/ui2018/icons";
 import { loadingSpinner } from "app/client/ui2018/loaders";
 import { menuCssClass } from "app/client/ui2018/menus";
 import { confirmModal } from "app/client/ui2018/modals";
-import { INITIAL_FIELDS_COUNT } from "app/common/Forms";
+import {
+  FormLayoutNode,
+  FormLayoutNodeType,
+  getFormLayout,
+  INITIAL_FIELDS_COUNT,
+  parseFormLayoutSpec,
+} from "app/common/Forms";
 import { isOwner } from "app/common/roles";
 import { getGristConfig } from "app/common/urlUtils";
 
@@ -46,7 +50,6 @@ export class FormView extends BaseView {
   protected bundle: (clb: () => Promise<void>) => Promise<void>;
 
   private _formFields: Computed<ViewFieldRec[]>;
-  private _layoutSpec: SaveableObjObservable<FormLayoutNode>;
   private _layout: Computed<FormLayoutNode>;
   private _root: BoxModel;
   private _savedLayout: any;
@@ -134,25 +137,9 @@ export class FormView extends BaseView {
       });
     });
 
-    this._layoutSpec = jsonObservable(this.viewSection.layoutSpec, (layoutSpec: FormLayoutNode | null) => {
-      // Sometimes the layout spec is not a form layout, but a layout from another type of widget
-      // This used to cause the document to crash (see: https://github.com/gristlabs/grist-core/issues/1677)
-      if (layoutSpec?.type === "Layout") {
-        // This is already a form layout. Let's keep it.
-        return layoutSpec;
-      } else {
-        // Overwrite old layout with a clean form layout
-        return buildDefaultFormLayout(this._formFields.get());
-      }
-    });
-
     this._layout = Computed.create(this, (use) => {
-      const fields = use(this._formFields);
-      const layoutSpec = use(this._layoutSpec);
-      const patchedLayout = cleanFormLayoutSpec(layoutSpec, new Set(fields.map(f => f.id())));
-      if (!patchedLayout) { throw new Error("Invalid form layout spec"); }
-
-      return patchedLayout;
+      const fieldIds = use(this._formFields).map(f => f.id());
+      return getFormLayout(parseFormLayoutSpec(use(this.viewSection.layoutSpec)), fieldIds);
     });
 
     this._root = this.autoDispose(new LayoutModel(this._layout.get(), null, async (clb?: () => Promise<void>) => {
@@ -498,7 +485,7 @@ export class FormView extends BaseView {
       // If nothing has changed, don't bother.
       if (isEqual(newVersion, this._savedLayout)) { return; }
       this._savedLayout = newVersion;
-      await this._layoutSpec.setAndSave(newVersion);
+      await this.viewSection.layoutSpecObj.setAndSave(newVersion);
     } finally {
       this._saving = false;
     }
@@ -951,8 +938,8 @@ with access to the form. If you want to make changes in draft, unpublish the for
         }],
       ]);
 
-      const fields = this.viewSection.viewFields().all().slice(0, 9);
-      await this._layoutSpec.setAndSave(buildDefaultFormLayout(fields));
+      const fields = this.viewSection.viewFields().all().slice(0, INITIAL_FIELDS_COUNT);
+      await this.viewSection.layoutSpecObj.setAndSave(buildDefaultFormLayout(fields.map(f => f.id())));
     });
   }
 }
@@ -960,14 +947,8 @@ with access to the form. If you want to make changes in draft, unpublish the for
 /**
  * Generates a default form layout based on the fields in the view section.
  */
-export function buildDefaultFormLayout(fields: ViewFieldRec[]): FormLayoutNode {
-  const boxes: FormLayoutNode[] = fields.map((f) => {
-    return {
-      id: uuidv4(),
-      type: "Field",
-      leaf: f.id(),
-    };
-  });
+export function buildDefaultFormLayout(fieldIds: number[]): FormLayoutNode {
+  const boxes: FormLayoutNode[] = fieldIds.map(leaf => ({ id: uuidv4(), type: "Field", leaf }));
   const section = components.Section(...boxes);
   return {
     id: uuidv4(),

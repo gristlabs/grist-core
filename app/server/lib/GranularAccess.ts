@@ -1,5 +1,6 @@
 import { ALL_PERMISSION_PROPS } from "app/common/ACLPermissions";
 import { ACLRuleCollection, SPECIAL_RULES_TABLE_ID } from "app/common/ACLRuleCollection";
+import { getShareForms } from "app/common/ACLRulesReader";
 import { ActionGroup } from "app/common/ActionGroup";
 import { createEmptyActionSummary } from "app/common/ActionSummary";
 import { ApplyUAExtendedOptions, ServerQuery } from "app/common/ActiveDocAPI";
@@ -644,6 +645,9 @@ export class GranularAccess implements GranularAccessForBundle {
     // user-defined access rules.
     if (!canEdit(await this.getNominalAccess(docSession))) {
       throw new ErrorWithCode("ACL_DENY", "Only owners or editors can modify documents");
+    }
+    if (currentUser.ShareRef) {
+      this._assertShareAddActionsUseFormColumns(currentUser.ShareRef, docActions, isDirect);
     }
     if (this._ruler.haveRules() || docSession.credential?.permissionMask()) {
       await Promise.all(
@@ -1569,6 +1573,32 @@ export class GranularAccess implements GranularAccessForBundle {
       accessChecks.fatal.update.throwIfDenied(this._focusUpdateMemos(a, tableAccess, permInfo, tableId));
       accessChecks.fatal.create.throwIfDenied(tableAccess);
     });
+  }
+
+  /**
+   * Share rules allow creation in whole tables, and deny updates and removals. Limit each direct
+   * creation to the columns of a single one of the share's forms. Formula results are not direct,
+   * so are unaffected.
+   */
+  private _assertShareAddActionsUseFormColumns(shareRef: number, docActions: DocAction[], isDirect: boolean[]) {
+    const tables = this._docData.getMetaTable("_grist_Tables");
+    const forms = getShareForms(this._docData, shareRef).map(({ section, columns }) => ({
+      tableId: tables.getValue(section.tableRef, "tableId"),
+      colIds: new Set(columns.map(col => col.colId)),
+    }));
+    for (const [actionIdx, action] of docActions.entries()) {
+      if (!isDirect[actionIdx] || !isDataAction(action) || !isSomeAddRecordAction(action)) { continue; }
+      const tableId = getTableId(action);
+      const tableForms = forms.filter(form => form.tableId === tableId);
+      // Share rules already deny all access to user tables with no form in the share.
+      if (!tableForms.length) { continue; }
+      const colIds = (getColIdsFromDocAction(action) || []).filter(colId => colId !== "manualSort");
+      if (!tableForms.some(form => colIds.every(colId => form.colIds.has(colId)))) {
+        throw new ErrorWithCode("ACL_DENY",
+          `Blocked by access rules: no form of ${tableId} has fields ${colIds.join(", ")}`,
+          { status: 403 });
+      }
+    }
   }
 
   /**

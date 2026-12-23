@@ -1,4 +1,4 @@
-import { FormLayoutNode, selectPlaceholder, sortChoicesInPlace } from "app/client/components/FormRenderer";
+import { selectPlaceholder, sortChoicesInPlace } from "app/client/components/FormRenderer";
 import { buildEditor } from "app/client/components/Forms/Editor";
 import { FormView } from "app/client/components/Forms/FormView";
 import { BoxModel, ignoreClick } from "app/client/components/Forms/Model";
@@ -21,6 +21,7 @@ import { autoGrow } from "app/client/ui/forms";
 import { cssCheckboxSquare, cssLabel, squareCheckbox } from "app/client/ui2018/checkbox";
 import { cssRadioInput } from "app/client/ui2018/radio";
 import { toggleSwitch } from "app/client/ui2018/toggleSwitch";
+import { FormLayoutNode } from "app/common/Forms";
 import { isBlankValue } from "app/common/gristTypes";
 import { Constructor, not } from "app/common/gutil";
 

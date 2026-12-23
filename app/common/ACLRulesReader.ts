@@ -1,12 +1,15 @@
 import { DocData } from "app/common/DocData";
+import { getFormSectionLayout } from "app/common/Forms";
 import { extractInfoFromColType } from "app/common/gristTypes";
 import { getSetMapValue } from "app/common/gutil";
 import { SchemaTypes } from "app/common/schema";
 import { ShareOptions } from "app/common/ShareOptions";
 import { MetaRowRecord, MetaTableData } from "app/common/TableData";
+import { WidgetType } from "app/common/widgetTypes";
 
 import isEqual from "lodash/isEqual";
 import sortBy from "lodash/sortBy";
+import uniqBy from "lodash/uniqBy";
 
 /**
  * For special shares, we need to refer to resources that may not
@@ -114,8 +117,35 @@ export interface ACLRulesReaderOptions {
 
 interface ShareContext {
   shareRef: number;
-  sections: MetaRowRecord<"_grist_Views_section">[];
   columns: MetaRowRecord<"_grist_Tables_column">[];
+}
+
+/**
+ * Lists a share's published forms, each with the columns its form layout shows.
+ */
+export function getShareForms(docData: DocData, shareRef: number) {
+  // Let's go looking for sections related to the share.
+  // It was decided that the relationship between sections and
+  // shares is via pages. Every section on a given page can belong
+  // to at most one share.
+  // Ignore sections which are not forms, or do not have `publish` set
+  // to `true` in `shareOptions`.
+  const pages = docData.getMetaTable("_grist_Pages").filterRecords({
+    shareRef,
+  });
+  const parentViews = new Set(pages.map(page => page.viewRef));
+  const sections = docData.getMetaTable("_grist_Views_section").getRecords().filter(
+    (section) => {
+      if (!parentViews.has(section.parentId) || section.parentKey !== WidgetType.Form) { return false; }
+      const options = JSON.parse(section.shareOptions || "{}");
+      return Boolean(options.publish) && Boolean(options.form);
+    },
+  );
+  const columns = docData.getMetaTable("_grist_Tables_column");
+  return sections.map(section => ({
+    section,
+    columns: getFormSectionLayout(docData, section.id).fields.map(field => columns.getRecord(field.colRef)!),
+  }));
 }
 
 /**
@@ -211,49 +241,19 @@ export class ACLRulesReader {
       return;
     }
 
-    // Let's go looking for sections related to the share.
-    // It was decided that the relationship between sections and
-    // shares is via pages. Every section on a given page can belong
-    // to at most one share.
-    // Ignore sections which do not have `publish` set to `true` in
-    // `shareOptions`.
-    const pages = this.docData.getMetaTable("_grist_Pages").filterRecords({
-      shareRef: share.id,
-    });
-    const parentViews = new Set(pages.map(page => page.viewRef));
-    const sections = this.docData.getMetaTable("_grist_Views_section").getRecords().filter(
-      (section) => {
-        if (!parentViews.has(section.parentId)) { return false; }
-        const options = JSON.parse(section.shareOptions || "{}");
-        return Boolean(options.publish) && Boolean(options.form);
-      },
-    );
-
-    const sectionIds = new Set(sections.map(section => section.id));
-    const fields = this.docData.getMetaTable("_grist_Views_section_field").getRecords().filter(
-      (field) => {
-        return sectionIds.has(field.parentId);
-      },
-    );
-    const columnIds = new Set(fields.map(field => field.colRef));
-    const columns = this.docData.getMetaTable("_grist_Tables_column").getRecords().filter(
-      (column) => {
-        return columnIds.has(column.id);
-      },
-    );
-
-    const tableRefs = new Set(sections.map(section => section.tableRef));
+    const forms = getShareForms(this.docData, share.id);
+    const columns = uniqBy(forms.flatMap(form => form.columns), "id");
+    const tableRefs = new Set(forms.map(form => form.section.tableRef));
     const tables = this.docData.getMetaTable("_grist_Tables").getRecords().filter(
       table => tableRefs.has(table.id),
     );
 
     // For tables associated with forms, allow creation of records,
-    // and reading of referenced columns.
-    // TODO: tighten access control on creation since it may be broader
-    // than users expect - hidden columns could be written.
+    // and reading of referenced columns. Which columns a creation may
+    // set is checked separately, against each form's columns.
     for (const table of tables) {
       this._shareTableForForm(table, {
-        shareRef: share.id, sections, columns,
+        shareRef: share.id, columns,
       });
     }
   }

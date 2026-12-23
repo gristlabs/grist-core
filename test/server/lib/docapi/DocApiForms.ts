@@ -132,6 +132,27 @@ function addFormsTests(getCtx: () => TestContext) {
       assert.isString(resp.data.formTitle);
     });
 
+    it("serves only the fields in the form's layout", async function() {
+      const { serverUrl, userApi, chimpy } = getCtx();
+      const wid = (await userApi.getOrgWorkspaces("current")).find(w => w.name === "Private")!.id;
+      const docId = await userApi.newDoc({ name: "FormsLayout" }, wid);
+      const docUrl = `${serverUrl}/api/docs/${docId}`;
+      const sectionId = await getPrimarySectionId(docUrl, chimpy, "Table1");
+      await makeForm(docUrl, chimpy, sectionId);
+      const fieldA = (await axios.post(`${docUrl}/sql`, {
+        sql: "select f.id from _grist_Views_section_field f join _grist_Tables_column c on c.id = f.colRef" +
+          " where f.parentId = ? and c.colId = 'A'",
+        args: [sectionId],
+      }, chimpy)).data.records[0].fields.id;
+      const layout = { type: "Layout", children: [{ type: "Field", leaf: fieldA }] };
+      await axios.post(`${docUrl}/apply`, [
+        ["UpdateRecord", "_grist_Views_section", sectionId, { layoutSpec: JSON.stringify(layout) }],
+      ], chimpy);
+
+      const resp = await axios.get(`${docUrl}/forms/${sectionId}`, chimpy);
+      assert.deepEqual(Object.values(resp.data.formFieldsById).map((f: any) => f.colId), ["A"]);
+    });
+
     it("returns 404 for non-form sections", async function() {
       const { serverUrl, userApi, chimpy } = getCtx();
       const wid = (await userApi.getOrgWorkspaces("current")).find(w => w.name === "Private")!.id;

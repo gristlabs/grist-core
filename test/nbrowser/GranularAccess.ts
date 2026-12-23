@@ -1845,7 +1845,7 @@ describe("GranularAccess", function() {
       // Share a section.
       await api.applyUserActions(doc.id, [
         ["UpdateRecord", "_grist_Views_section", 1,
-          { shareOptions: '{"publish": true, "form": true}' }],
+          { parentKey: "form", shareOptions: '{"publish": true, "form": true}' }],
         ["UpdateRecord", "_grist_Pages", 1, { shareRef: 1 }],
       ]);
 
@@ -1861,7 +1861,7 @@ describe("GranularAccess", function() {
       // Share another page, check that it shows up.
       await api.applyUserActions(doc.id, [
         ["UpdateRecord", "_grist_Views_section", 4,
-          { shareOptions: '{"publish": true, "form": true}' }],
+          { parentKey: "form", shareOptions: '{"publish": true, "form": true}' }],
         ["UpdateRecord", "_grist_Pages", 2, { shareRef: 1 }],
       ]);
       await gu.waitToPass(async () => {

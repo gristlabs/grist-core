@@ -1,6 +1,6 @@
-import { FormLayoutNode, FormLayoutNodeType } from "app/client/components/FormRenderer";
 import * as elements from "app/client/components/Forms/elements";
 import { FormView } from "app/client/components/Forms/FormView";
+import { FormLayoutNode, FormLayoutNodeType } from "app/common/Forms";
 import { MaybePromise } from "app/plugin/gutil";
 
 import {

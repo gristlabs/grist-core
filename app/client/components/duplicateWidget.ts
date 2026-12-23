@@ -1,4 +1,3 @@
-import { cleanFormLayoutSpec } from "app/client/components/FormRenderer";
 import { GristDoc } from "app/client/components/GristDoc";
 import { purgeBoxSpec } from "app/client/components/Layout";
 import { makeT } from "app/client/lib/localization";
@@ -11,6 +10,7 @@ import { IOption, select } from "app/client/ui2018/menus";
 import { saveModal } from "app/client/ui2018/modals";
 import { BoxSpec } from "app/common/BoxSpec";
 import { BulkColValues, getColValues, RowRecord, UserAction } from "app/common/DocActions";
+import { cleanFormLayoutSpec } from "app/common/Forms";
 import { arrayRepeat } from "app/common/gutil";
 import { schema } from "app/common/schema";
 

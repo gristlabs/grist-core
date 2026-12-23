@@ -12,7 +12,7 @@ import {
 import { DocData } from "app/common/DocData";
 import { DocState, DocStateComparison, DocStates } from "app/common/DocState";
 import { ErrorWithCode } from "app/common/ErrorWithCode";
-import { INITIAL_FIELDS_COUNT } from "app/common/Forms";
+import { getFormSectionLayout } from "app/common/Forms";
 import {
   extractTypeFromColType,
   getReferencedTableId,
@@ -1455,37 +1455,9 @@ export class DocWorkerApi {
           tableRef: section.tableRef,
         });
 
-        const Views_section_field = metaTable("_grist_Views_section_field");
         const Tables_column = metaTable("_grist_Tables_column");
-        const fields = Views_section_field
-          .filterRecords({ parentId: sectionId })
-          .filter((f) => {
-            const col = Tables_column.getRecord(f.colRef);
-            // Formulas are currently unsupported.
-            return col && !(col.isFormula && col.formula);
-          });
-
-        let { layoutSpec: formLayoutSpec } = section;
-        if (!formLayoutSpec) {
-          formLayoutSpec = JSON.stringify({
-            type: "Layout",
-            children: [
-              { type: "Label" },
-              { type: "Label" },
-              {
-                type: "Section",
-                children: [
-                  { type: "Label" },
-                  { type: "Label" },
-                  ...fields.slice(0, INITIAL_FIELDS_COUNT).map(f => ({
-                    type: "Field",
-                    leaf: f.id,
-                  })),
-                ],
-              },
-            ],
-          });
-        }
+        const { layout, fields } = getFormSectionLayout({ getMetaTable: metaTable }, sectionId);
+        const formLayoutSpec = JSON.stringify(layout);
 
         // Cache the table reads based on tableId. We are caching only the promise, not the result.
         const table = _.memoize((tableId: string) =>

@@ -78,6 +78,7 @@ import { DisposableWithEvents } from "app/common/DisposableWithEvents";
 import { isSchemaAction, UserAction } from "app/common/DocActions";
 import { OpenLocalDocResult } from "app/common/DocListAPI";
 import { DocState, DocStateComparison } from "app/common/DocState";
+import { isFormLayout, parseFormLayoutSpec } from "app/common/Forms";
 import { isList, isListType, isRefListType } from "app/common/gristTypes";
 import {
   CompareEmphasis,
@@ -1103,6 +1104,9 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
               { parentKey: newVal.type, options: JSON.stringify(options) }]);
           } else {
             await section.parentKey.saveOnly(newVal.type);
+          }
+          if (newVal.type === WidgetType.Form && !isFormLayout(parseFormLayoutSpec(section.layoutSpec.peek()))) {
+            await this._setDefaultFormLayoutSpec(section.getRowId());
           }
         }
 
@@ -2147,8 +2151,8 @@ Please check webhooks settings, remove invalid webhooks, and clean the queue."))
 
   private async _setDefaultFormLayoutSpec(viewSectionId: number) {
     const viewSection = this.docModel.viewSections.getRowModel(viewSectionId);
-    const viewFields = viewSection.viewFields.peek().peek();
-    await viewSection.layoutSpecObj.setAndSave(buildDefaultFormLayout(viewFields));
+    const fieldIds = viewSection.viewFields.peek().peek().map(f => f.id.peek());
+    await viewSection.layoutSpecObj.setAndSave(buildDefaultFormLayout(fieldIds));
   }
 
   private _handleTriggerQueueOverflowMessage() {

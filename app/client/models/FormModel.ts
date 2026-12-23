@@ -1,10 +1,10 @@
-import { cleanFormLayoutSpec, FormLayoutNode } from "app/client/components/FormRenderer";
 import { TypedFormData, typedFormDataToJson } from "app/client/lib/formUtils";
 import { makeT } from "app/client/lib/localization";
 import { getHomeUrl } from "app/client/models/AppModel";
 import { urlState } from "app/client/models/gristUrlState";
 import { Form, FormAPI, FormAPIImpl } from "app/client/ui/FormAPI";
 import { ApiError } from "app/common/ApiError";
+import { cleanFormLayoutSpec, FormLayoutNode } from "app/common/Forms";
 import { safeJsonParse } from "app/common/gutil";
 
 import { bundleChanges, Computed, Disposable, Observable } from "grainjs";

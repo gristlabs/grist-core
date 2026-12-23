@@ -194,7 +194,7 @@ function addMiscTests(getCtx: () => TestContext) {
         options: '{"publish": true}',
       }],
       ["UpdateRecord", "_grist_Views_section", 1,
-        { shareOptions: '{"publish": true, "form": true}' }],
+        { parentKey: "form", shareOptions: '{"publish": true, "form": true}' }],
       ["UpdateRecord", "_grist_Pages", 1, { shareRef: 1 }],
     ];
     let resp: AxiosResponse;
@@ -250,7 +250,7 @@ function addMiscTests(getCtx: () => TestContext) {
         options: '{"publish": true}',
       }],
       ["UpdateRecord", "_grist_Views_section", 1,
-        { shareOptions: '{"publish": true, "form": true}' }],
+        { parentKey: "form", shareOptions: '{"publish": true, "form": true}' }],
       ["UpdateRecord", "_grist_Pages", 1, { shareRef: 1 }],
     ], chimpy);
     assert.equal(resp.status, 200);

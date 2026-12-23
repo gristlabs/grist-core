@@ -1,9 +1,9 @@
-import { FormLayoutNode } from "app/client/components/FormRenderer";
 import { buildEditor } from "app/client/components/Forms/Editor";
 import { BoxModel } from "app/client/components/Forms/Model";
 import * as css from "app/client/components/Forms/styles";
 import { textarea } from "app/client/ui/inputs";
 import { theme } from "app/client/ui2018/cssVars";
+import { FormLayoutNode } from "app/common/Forms";
 import { not } from "app/common/gutil";
 
 import { Computed, dom, Observable, styled } from "grainjs";

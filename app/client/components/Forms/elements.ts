@@ -1,7 +1,7 @@
-import { FormLayoutNode, FormLayoutNodeType } from "app/client/components/FormRenderer";
 import { Columns, Placeholder } from "app/client/components/Forms/Columns";
 import { Paragraph } from "app/client/components/Forms/Paragraph";
 import { Section } from "app/client/components/Forms/Section";
+import { FormLayoutNode, FormLayoutNodeType } from "app/common/Forms";
 
 import { v4 as uuidv4 } from "uuid";
 /**
