@@ -18,6 +18,7 @@ interface GristResponse {
   reqId: number;
   error?: string;
   errorCode?: string;
+  status?: number;
   data?: any;
 }
 
@@ -41,7 +42,7 @@ export class GristClient {
   constructor(public ws: GristClientSocket) {
     ws.onmessage = (data: string) => {
       const msg = pick(JSON.parse(data),
-        ["reqId", "error", "errorCode", "data", "type", "docFD"]);
+        ["reqId", "error", "errorCode", "status", "data", "type", "docFD"]);
       if (this._ignorePresenceUpdates && msg.type === "docUserPresenceUpdate") {
         return;
       }
@@ -200,6 +201,11 @@ export async function openClient(server: FlexServer, email: string, org: string,
   } else {
     headers[emailHeader] = email;
   }
+  return openClientWithHeaders(server, org, headers);
+}
+
+export async function openClientWithHeaders(server: FlexServer, org: string,
+  headers: Record<string, string>): Promise<GristClient> {
   const ws = new GristClientSocket("ws://localhost:" + server.getOwnPort() + `/o/${org}`, {
     headers,
   });

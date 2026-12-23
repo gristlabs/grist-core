@@ -14,6 +14,7 @@ import { HomeDBManager } from "app/gen-server/lib/homedb/HomeDBManager";
 import { SessionUserObj } from "app/server/lib/BrowserSession";
 import * as docUtils from "app/server/lib/docUtils";
 import { FlexServer, FlexServerOptions } from "app/server/lib/FlexServer";
+import { cookieName } from "app/server/lib/gristSessions";
 import { MergedServer, ServerType } from "app/server/MergedServer";
 import { createInitialDb, removeConnection, setUpDB } from "test/gen-server/seed";
 import { setPlan, waitForAllNotifications } from "test/gen-server/testUtils";
@@ -21,8 +22,13 @@ import { fixturesRoot } from "test/server/testUtils";
 
 import * as path from "path";
 
-import axios from "axios";
+import axios, { AxiosResponse } from "axios";
 import fetch from "node-fetch";
+
+// Returns the session cookie that `resp` set, as "name=value".
+export function sessionCookie(resp: AxiosResponse): string {
+  return resp.headers["set-cookie"]!.map(c => c.split(";")[0]).find(c => c.startsWith(`${cookieName}=`))!;
+}
 
 export class TestServer {
   public serverUrl: string;

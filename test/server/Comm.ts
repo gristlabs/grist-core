@@ -77,7 +77,7 @@ describe("Comm", function() {
     });
     // Random string to use for the test session secret.
     const sessionSecret = "xkwriagasaqystubgkkbwhqtyyncwqjemyncnmetjpkiwtfzvllejpfneldmoyri";
-    sessions = new Sessions(sessionSecret, sessionStore);
+    sessions = new Sessions(sessionSecret, sessionStore, async () => null);
   });
 
   function startComm(methods: { [name: string]: ClientMethod }) {

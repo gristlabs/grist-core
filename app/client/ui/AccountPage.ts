@@ -2,6 +2,7 @@ import { detectCurrentLang, makeT } from "app/client/lib/localization";
 import { inlineMarkdown, markdown } from "app/client/lib/markdown";
 import { checkName } from "app/client/lib/nameUtils";
 import { AppModel, reportError } from "app/client/models/AppModel";
+import { reportSuccess } from "app/client/models/errors";
 import { urlState } from "app/client/models/gristUrlState";
 import { buildAccountLeftPanel, getAccountSettingsName, getPageName } from "app/client/ui/AccountLeftPanel";
 import { areOAuthAppsAvailable } from "app/client/ui/AccountLeftPanel";
@@ -21,9 +22,11 @@ import { ThemeConfig } from "app/client/ui/ThemeConfig";
 import { createTopBarHome } from "app/client/ui/TopBar";
 import { transientInput } from "app/client/ui/transientInput";
 import { fullBreadcrumbs } from "app/client/ui2018/breadcrumbs";
+import { basicButton } from "app/client/ui2018/buttons";
 import { labeledSquareCheckbox } from "app/client/ui2018/checkbox";
 import { cssLink, cssNestedLinks } from "app/client/ui2018/links";
 import { select } from "app/client/ui2018/menus";
+import { confirmModal } from "app/client/ui2018/modals";
 import { commonUrls, getPageTitleSuffix, isFeatureEnabled } from "app/common/gristUrls";
 import { getGristConfig } from "app/common/urlUtils";
 import { AccountInfo } from "app/common/UserAPI";
@@ -163,6 +166,15 @@ export class AccountPage extends Disposable {
 designed to ensure that you're the only person who can access your account, even if someone knows your password."),
           ),
           dom.create(MFAConfig, user),
+        ),
+        css.subHeader(t("Sessions")),
+        cssSessionsRow(
+          css.description(t("Sign out of this Grist installation on all your other browsers and devices.")),
+          basicButton(t("Sign out everywhere else"),
+            dom.on("click", () => this._confirmResetSessions()),
+            cssNoShrink.cls(""),
+          ),
+          testId("reset-sessions"),
         ),
       ]),
       SectionCard(t("Theme"), [
@@ -310,6 +322,16 @@ OAuth apps are available with the [full version of Grist]({{fullGrist}}).`,
     return buildChangePasswordDialog();
   }
 
+  private _confirmResetSessions() {
+    confirmModal(t("Sign out everywhere else?"), t("Sign out"), async () => {
+      await this._appModel.api.resetSessions();
+      reportSuccess(t("Signed out everywhere else"));
+    }, {
+      explanation: t("You will stay signed in here. Any other browser signed in to this account \
+will be signed out of all its accounts."),
+    });
+  }
+
   /**
   * Builds dom to show warning messages to the user.
   */
@@ -345,4 +367,15 @@ const cssFirstUpper = styled("div", `
   & > div::first-letter {
     text-transform: capitalize;
   }
+`);
+
+const cssSessionsRow = styled("div", `
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin: 8px 0;
+`);
+
+const cssNoShrink = styled("div", `
+  flex-shrink: 0;
 `);

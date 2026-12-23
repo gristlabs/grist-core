@@ -1203,7 +1203,6 @@ export class FlexServer implements GristServer {
     if (this.usage)  { await this.usage.close(); }
     if (this._hosts) { this._hosts.close(); }
     this._emitNotifier.removeAllListeners();
-    this._dbManager?.clearCaches();
     this._installAdmin?.clearCaches();
     // Terminate any remaining socket clients, as http.Server won't close them during .close().
     await this._comm?.close();
@@ -1215,6 +1214,8 @@ export class FlexServer implements GristServer {
       this._docNotificationManager.shutdown();
     }
     await this._shutdown();
+    // Do this after _shutdown, since closing documents may check access for their remaining clients.
+    this._dbManager?.clearCaches();
     if (this._accessTokens) { await this._accessTokens.close(); }
     // Do this after _shutdown, since DocWorkerMap is used during shutdown.
     if (this._docWorkerMap) { await this._docWorkerMap.close(); }
@@ -1237,9 +1238,10 @@ export class FlexServer implements GristServer {
     this.addOrg();
 
     // Create the sessionStore and related objects.
-    const { sessions, sessionMiddleware, sessionStore } =
+    const { sessions, sessionMiddleware, sessionResetMiddleware, sessionStore } =
       initGristSessions(getUnpackedAppRoot(this.instanceRoot), this);
     this.app.use(sessionMiddleware);
+    this.app.use(sessionResetMiddleware);
     this.app.use(signInStatusMiddleware);
 
     // Create an endpoint for making cookies during testing.

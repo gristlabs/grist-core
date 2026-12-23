@@ -57,6 +57,7 @@ import * as http from "http";
 import net from "net";
 
 import { i18n } from "i18next";
+import cloneDeep from "lodash/cloneDeep";
 
 export interface CommOptions {
   sessions: Sessions;                   // A collection of all sessions for this instance of Grist
@@ -213,6 +214,7 @@ export class Comm extends EventEmitter {
       authSession = AuthSession.unauthenticated();
     } else {
       let scopedSession: ScopedSession | undefined;
+      let checkValid: (() => Promise<boolean>) | undefined;
       const identity = await resolveIdentity(req, dbManager, {
         gristServer: this._options.gristServer,
         permitStore: this._options.permitStore,
@@ -225,7 +227,11 @@ export class Comm extends EventEmitter {
           // to resolveIdentity and checked there, so we don't call
           // _getSessionProfile here (which would check it a second time).
           const profile = await scopedSession.getSessionProfile();
-          return { profile };
+          if (!profile) { return { profile }; }
+          // Copy the users, to keep the reset stamps they have now.
+          const users = cloneDeep(await scopedSession.getSessionUsers());
+          checkValid = () => this.sessions.areUsersCurrent(users);
+          return { profile: await checkValid() ? profile : null };
         },
       });
 
@@ -236,7 +242,8 @@ export class Comm extends EventEmitter {
       const org = (req as RequestWithOrg).org || "";
       const fullUser = dbManager.makeFullUser(identity.user);
       const altSessionId = scopedSession?.getAltSessionId();
-      authSession = AuthSession.fromUser(fullUser, org, altSessionId, identity.credential, identity.hasApiKey);
+      authSession = AuthSession.fromUser(fullUser, org, altSessionId, identity.credential, identity.hasApiKey,
+        checkValid);
     }
 
     // Associate an ID with each websocket, reusing the supplied one if it's valid and for the same user.

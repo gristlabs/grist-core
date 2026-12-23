@@ -51,6 +51,7 @@ describe("HomeDBCaches", function() {
     sandboxAll.stub(CachesDeps, "DocAccessCacheTTL").value(1000);
     sandboxAll.stub(CachesDeps, "DocPrefsCacheTTL").value(1000);
     sandboxAll.stub(CachesDeps, "OrgBillableMemberCountCacheTTL").value(1000);
+    sandboxAll.stub(CachesDeps, "SessionResetCacheTTL").value(1000);
 
     const pubSubManager = createPubSubManager(process.env.TEST_REDIS_URL);
     cleanup.addAfterAll(() => pubSubManager.close());
@@ -366,6 +367,27 @@ describe("HomeDBCaches", function() {
     await delay(CachesDeps.OrgBillableMemberCountCacheTTL);
     assert.equal(await caches.getOrgBillableMemberCount(entities.org.id), 2);
     assert.equal(rawCallSpy.callCount, 2);
+  });
+
+  it("should cache session reset times and invalidate them on all servers", async function() {
+    const rawCallSpy = sandbox.spy(HomeDBManager.prototype, "getExistingUserByLogin");
+    // Caches with their own connection to Redis, as another server would have.
+    const otherPubSubManager = createPubSubManager(process.env.TEST_REDIS_URL);
+    cleanup.addAfterEach(() => otherPubSubManager.close());
+    const otherCaches = new HomeDBCaches(homeDb, otherPubSubManager);
+    cleanup.addAfterEach(() => otherCaches.clear());
+
+    for (let i = 0; i < 2; i++) {
+      assert.equal(await homeDb.getUserSessionResetAt("Alice@example.com"), null);
+      assert.equal(await otherCaches.getSessionResetAt("alice@example.com"), null);
+    }
+    assert.equal(rawCallSpy.callCount, 2);
+
+    const resetAt = await homeDb.resetUserSessions(entities.users.Alice.id);
+    assert.equal(await homeDb.getUserSessionResetAt("alice@example.com"), resetAt.getTime());
+    // Noticed well before expiration.
+    await waitForIt(async () =>
+      assert.equal(await otherCaches.getSessionResetAt("alice@example.com"), resetAt.getTime()), 250, 10);
   });
 
   it("should invalidate across servers", async function() {

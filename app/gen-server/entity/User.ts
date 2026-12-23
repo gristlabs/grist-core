@@ -42,6 +42,10 @@ export class User extends BaseEntity {
   @Column({ name: "disabled_reason", type: String, nullable: true })
   public disabledReason: string | null;
 
+  // Sessions whose stamp doesn't match this value are signed out.
+  @Column({ name: "session_reset_at", type: nativeValues.dateTimeType, nullable: true })
+  public sessionResetAt: Date | null;
+
   @OneToOne(type => Organization, organization => organization.owner)
   public personalOrg: Organization;
 

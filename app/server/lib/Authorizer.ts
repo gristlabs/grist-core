@@ -10,11 +10,13 @@ import { HomeDBManager } from "app/gen-server/lib/homedb/HomeDBManager";
 import { DocAuthResult, HomeDBAuth } from "app/gen-server/lib/homedb/Interfaces";
 import { assertAccessTokenMatchesReqRoute } from "app/server/lib/AccessTokenCredential";
 import { createAccessTokenCredential } from "app/server/lib/accessTokenFactory";
+import { appSettings } from "app/server/lib/AppSettings";
 import { AuthCredential } from "app/server/lib/AuthCredential";
 import { AuthSession } from "app/server/lib/AuthSession";
 import {
   forceSessionChange, generateAltSessionID, getSessionProfiles,
   getSessionUser, getSignInStatus, linkOrgWithEmail, SessionObj, SessionUserObj, SignInStatus,
+  stampSessionUser,
 } from "app/server/lib/BrowserSession";
 import { expressWrap } from "app/server/lib/expressWrap";
 import { RequestWithOrg } from "app/server/lib/extractOrg";
@@ -28,10 +30,12 @@ import { getProxyLogMeta, REQUEST_ID_HEADER } from "app/server/lib/proxyLogMeta"
 import {
   allowHost,
   buildXForwardedForHeader,
+  clearSessionCacheIfNeeded,
   getOriginUrl,
   optStringParam,
   toCommaSeparatedString,
 } from "app/server/lib/requestUtils";
+import { fromCallback } from "app/server/lib/serverUtils";
 
 import { IncomingMessage } from "http";
 
@@ -386,6 +390,29 @@ export async function resolveIdentity(
 
   // Anonymous fallback.
   return { user: dbManager.getAnonymousUser(), hasApiKey: false, explicitAuth: false };
+}
+
+/**
+ * Sign a user out of all their sessions. If `req` is made by that user from a session, that
+ * session is kept, under a new id.
+ */
+export async function resetUserSessions(dbManager: HomeDBManager, userId: number, req?: Request) {
+  if (appSettings.section("login").flag("skipSession").readBool({ envVar: "GRIST_IGNORE_SESSION" })) {
+    throw new ApiError("This Grist installation does not use sessions, so there are none to sign out.", 400);
+  }
+  const resetAt = await dbManager.resetUserSessions(userId);
+  const mreq = req as RequestWithLogin | undefined;
+  if (mreq?.session && !mreq.isApiKeyAuth && mreq.userId === userId && mreq.fullUser &&
+    stampSessionUser(mreq.session, mreq.fullUser.email, resetAt)) {
+    // Move the session to a new id, so that a stolen copy of its cookie stops working.
+    const oldSessionID = mreq.sessionID;
+    const { cookie, ...data } = mreq.session;
+    await fromCallback(cb => (mreq.session as any).regenerate(cb));
+    Object.assign(mreq.session, data);
+    (mreq.session as any).cookie.maxAge = cookie?.originalMaxAge;
+    await fromCallback(cb => (mreq.session as any).save(cb));
+    clearSessionCacheIfNeeded(mreq, { sessionID: oldSessionID });
+  }
 }
 
 /**

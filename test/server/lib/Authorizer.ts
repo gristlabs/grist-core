@@ -1,15 +1,18 @@
 import { parseUrlId } from "app/common/gristUrls";
+import { User } from "app/gen-server/entity/User";
 import { HomeDBManager } from "app/gen-server/lib/homedb/HomeDBManager";
 import { DocManager } from "app/server/lib/DocManager";
+import { expressWrap } from "app/server/lib/expressWrap";
 import { FlexServer } from "app/server/lib/FlexServer";
-import { TestSession } from "test/gen-server/apiUtils";
+import { setUserInSession } from "app/server/lib/GristServer";
+import { sessionCookie, TestSession } from "test/gen-server/apiUtils";
 import { createInitialDb, removeConnection, setUpDB } from "test/gen-server/seed";
 import { configForUser, getGristConfig } from "test/gen-server/testUtils";
 import { createDocTools } from "test/server/docTools";
-import { openClient } from "test/server/gristClient";
+import { openClient, openClientWithHeaders } from "test/server/gristClient";
 import * as testUtils from "test/server/testUtils";
 
-import axios from "axios";
+import axios, { AxiosResponse } from "axios";
 import { assert } from "chai";
 import { toPairs } from "lodash";
 import { v4 as uuidv4 } from "uuid";
@@ -42,6 +45,12 @@ async function activateServer(home: FlexServer, docManager: DocManager) {
   await home.addTelemetry();
   home.addAssistant();
   await home.addDoc();
+  // Signs in the way login systems do.
+  home.app.get("/test/sign-in", expressWrap(async (req, res) => {
+    const email = String(req.query.email);
+    await setUserInSession(req, home, { email, name: email });
+    res.sendStatus(200);
+  }));
   home.addExtraHomeEndpoints();
   home.addExtraDocEndpoints();
   home.addApiErrorHandlers();
@@ -433,6 +442,145 @@ describe("Authorizer", function() {
     });
   }
 
+  describe("session reset", function() {
+    const docId = "sampledocid_6";
+    let chimpyId: number;
+    let homeUrl: string;
+
+    async function whoAmI(auth: { headers: Record<string, string> }, org = "pr") {
+      const resp = await axios.get(`${homeUrl}/o/${org}/api/session/access/active`, auth);
+      return resp.data.user.email;
+    }
+
+    before(async function() {
+      // Go back to the main server's manager, since an earlier test switches to that of its own server.
+      dbManager = server.getHomeDBManager();
+      docTools.getDocManager().testSetHomeDbManager(dbManager);
+      chimpyId = await dbManager.testGetId("Chimpy") as number;
+      homeUrl = server.getOwnUrl();
+    });
+
+    afterEach(async function() {
+      await dbManager.connection.query("UPDATE users SET session_reset_at = NULL");
+      dbManager.clearCaches();
+    });
+
+    it("signs out other sessions but keeps the current one", async function() {
+      const here = await getChimpyCookie();
+      const elsewhere = await getChimpyCookie();
+      const resp = await axios.post(`${homeUrl}/o/pr/api/profile/reset-sessions`, null, here);
+      assert.equal(resp.status, 200);
+
+      // The current session continues under a new cookie, so a stolen copy of the old one fails.
+      const hereNow = withCookieFrom(resp, here);
+      assert.equal(await whoAmI(hereNow), "chimpy@getgrist.com");
+      assert.equal(await whoAmI(here), "anon@getgrist.com");
+      assert.equal(await whoAmI(elsewhere), "anon@getgrist.com");
+    });
+
+    it("signs out everyone in a session that the user is part of", async function() {
+      const shared = new TestSession(server);
+      await shared.getCookieLogin("pr", { email: "chimpy@getgrist.com", name: "Chimpy" });
+      const asCharon = await shared.getCookieLogin("nasa", { email: "charon@getgrist.com", name: "Charon" });
+      const charonAlone = await new TestSession(server).getCookieLogin("nasa",
+        { email: "charon@getgrist.com", name: "Charon" });
+
+      await dbManager.resetUserSessions(chimpyId);
+      // Try a websocket first, since a request would end the session for it.
+      const cli = await openClientWithHeaders(server, "nasa", { Cookie: asCharon.headers.Cookie });
+      assert.equal((await cli.readMessage()).type, "clientConnect");
+      const openDoc = await cli.send("openDoc", "sampledocid_2");
+      assert.equal(openDoc.errorCode, "AUTH_NO_VIEW");
+      assert.equal(openDoc.status, 401);
+      await cli.close();
+
+      const resp = await axios.get(`${homeUrl}/o/nasa/api/session/access/all`, asCharon);
+      assert.deepEqual(resp.data.users.map((u: any) => u.email), ["anon@getgrist.com"]);
+      assert.equal(await whoAmI(charonAlone, "nasa"), "charon@getgrist.com");
+    });
+
+    it("keeps a copied cookie signed out if signing in is the first request after a reset", async function() {
+      const copy = await getChimpyCookie();
+      await dbManager.resetUserSessions(chimpyId);
+      const resp = await axios.get(`${homeUrl}/test/sign-in`, { ...copy, params: { email: "chimpy@getgrist.com" } });
+      assert.equal(await whoAmI(withCookieFrom(resp, copy)), "chimpy@getgrist.com");
+      assert.equal(await whoAmI(copy), "anon@getgrist.com");
+    });
+
+    it("fails if sessions are not in use", async function() {
+      process.env.GRIST_IGNORE_SESSION = "true";
+      const resp = await axios.post(`${homeUrl}/o/pr/api/profile/reset-sessions`, null, chimpy);
+      assert.equal(resp.status, 400);
+      assert.match(resp.data.error, /does not use sessions/);
+    });
+
+    it("does not affect API keys", async function() {
+      await dbManager.resetUserSessions(chimpyId);
+      assert.equal((await axios.get(`${homeUrl}/o/pr/api/docs/${docId}`, chimpy)).status, 200);
+    });
+
+    it("cuts off open websockets", async function() {
+      // Chimpy can edit this one, so can make a change for the websocket to hear about.
+      const plutoId = "sampledocid_2";
+      const cli = await openClient(server, "chimpy@getgrist.com", "nasa");
+      cli.ignoreTrivialActions();
+      assert.equal((await cli.readMessage()).type, "clientConnect");
+      assert.equal((await cli.send("openDoc", plutoId)).error, undefined);
+      assert.equal((await cli.send("fetchTable", 0, "Table1")).error, undefined);
+
+      await dbManager.resetUserSessions(chimpyId);
+      // A change made elsewhere arrives as a shutdown rather than as data.
+      const resp = await axios.post(`${homeUrl}/o/nasa/api/docs/${plutoId}/apply`,
+        [["UpdateRecord", "Table1", 1, { A: "after reset" }]], chimpy);
+      assert.equal(resp.status, 200);
+      assert.equal((await cli.readMessage()).type, "docShutdown");
+      assert.match((await cli.send("fetchTable", 0, "Table1")).error!, /No view access/);
+      await cli.close();
+    });
+
+    it("lets the current browser reconnect its websockets with its new cookie", async function() {
+      const here = await getChimpyCookie();
+      const cli = await openClientWithHeaders(server, "pr", { Cookie: here.headers.Cookie });
+      cli.ignoreTrivialActions();
+      assert.equal((await cli.readMessage()).type, "clientConnect");
+      assert.equal((await cli.send("openDoc", docId)).error, undefined);
+
+      const resp = await axios.post(`${homeUrl}/o/pr/api/profile/reset-sessions`, null, here);
+      assert.equal(resp.status, 200);
+      assert.match((await cli.send("fetchTable", 0, "Table1")).error!, /No view access/);
+      await cli.close();
+
+      const cli2 = await openClientWithHeaders(server, "pr", { Cookie: withCookieFrom(resp, here).headers.Cookie });
+      cli2.ignoreTrivialActions();
+      assert.equal((await cli2.readMessage()).type, "clientConnect");
+      assert.equal((await cli2.send("openDoc", docId)).error, undefined);
+      assert.equal((await cli2.send("fetchTable", 0, "Table1")).error, undefined);
+      await cli2.close();
+    });
+
+    it("accepts a sign-in made after a reset that this server has not noticed", async function() {
+      // Cache Chimpy's reset time, then change it without invalidating the cache.
+      assert.equal(await whoAmI(await getChimpyCookie()), "chimpy@getgrist.com");
+      await dbManager.connection.manager.update(User, chimpyId, { sessionResetAt: new Date() });
+      assert.equal(await whoAmI(await getChimpyCookie()), "chimpy@getgrist.com");
+    });
+
+    it("lets an install admin reset another user", async function() {
+      process.env.GRIST_DEFAULT_EMAIL = "chimpy@getgrist.com";
+      const charonSession = await new TestSession(server).getCookieLogin("nasa",
+        { email: "charon@getgrist.com", name: "Charon" });
+      const charonId = await dbManager.testGetId("Charon") as number;
+      const resp = await axios.post(`${homeUrl}/api/users/${charonId}/reset-sessions`, null, chimpy);
+      assert.equal(resp.status, 200);
+      assert.equal(await whoAmI(charonSession, "nasa"), "anon@getgrist.com");
+    });
+
+    it("lets only install admins reset another user", async function() {
+      const resp = await axios.post(`${homeUrl}/api/users/${chimpyId}/reset-sessions`, null, charon);
+      assert.equal(resp.status, 403);
+    });
+  });
+
   it("can set user via GRIST_PROXY_AUTH_HEADER", async function() {
     // GRIST_PROXY_AUTH_HEADER now only affects requests directly when GRIST_IGNORE_SESSION is
     // also set. (These variables are reset by our beforeEach/afterEach hooks.)
@@ -479,6 +627,11 @@ describe("Authorizer", function() {
 
 function withoutTimestamp(txt: string): string {
   return txt.replace(/"timestampMs":[ 0-9]+/, '"timestampMs": NNNN');
+}
+
+// Returns `auth` with its session cookie replaced by the one `resp` set.
+function withCookieFrom(resp: AxiosResponse, auth: { headers: Record<string, string> }) {
+  return { ...auth, headers: { ...auth.headers, Cookie: sessionCookie(resp) } };
 }
 
 async function getChimpyCookie() {

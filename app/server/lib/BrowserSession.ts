@@ -44,6 +44,13 @@ export interface SessionUserObj {
   // State for SAML-mediated logins.
   samlNameId?: string;
   samlSessionIndex?: string;
+
+  /**
+   * The user's session_reset_at (ms since epoch) when they signed in, or when they last reset their
+   * sessions from this one. If it stops matching, the whole session ends. Missing counts as null, so
+   * any reset ends the session.
+   */
+  sessionResetAt?: number | null;
 }
 
 // Session state maintained for a particular browser. It is identified by a cookie. There may be
@@ -174,6 +181,20 @@ export function linkOrgWithEmail(session: SessionObj, email: string, org: string
   throw new Error("Failed to link org with email");
 }
 
+// Looks up a user's session_reset_at, in ms since epoch, or null if never reset. Cached unless `fresh`.
+export type SessionResetLookup = (email: string, options?: { fresh?: boolean }) => Promise<number | null>;
+
+/**
+ * Stamps the entry for the given email, if any, with a new reset time. Does not save the session.
+ */
+export function stampSessionUser(session: SessionObj, email: string, resetAt: Date): boolean {
+  email = normalizeEmail(email);
+  const sessionUser = session.users?.find(u => u?.profile && normalizeEmail(u.profile.email) === email);
+  if (!sessionUser) { return false; }
+  sessionUser.sessionResetAt = resetAt.getTime();
+  return true;
+}
+
 /**
  *
  * This is a view of the session object, for a single organization (the "scope").
@@ -196,7 +217,8 @@ export class ScopedSession {
   constructor(private _sessionId: string,
     private _sessionStore: SessionStore,
     private _org: string,
-    private _userSelector: string) {
+    private _userSelector: string,
+    private _lookupSessionReset: SessionResetLookup) {
     // Assume we need to skip cache in a hosted environment. GRIST_HOST is always set there.
     // TODO: find a cleaner way to configure this flag.
     this._live = Boolean(process.env.GRIST_HOST || process.env.GRIST_HOSTED);
@@ -264,7 +286,13 @@ export class ScopedSession {
     const session = await this._getSession(req);
     const user = await this.getScopedSession(session);
     const oldUser = JSON.parse(JSON.stringify(user));            // Old version to compare against.
-    const newUser = await op(JSON.parse(JSON.stringify(user)));  // Modify a scratch version.
+    const scratch = JSON.parse(JSON.stringify(user));            // Modify a scratch version.
+    const priorProfile = scratch.profile;
+    const newUser = await op(scratch);
+    // Every login flow records its user by writing a new profile, so stamp the entry then.
+    if (newUser.profile && newUser.profile !== priorProfile) {
+      newUser.sessionResetAt = await this._lookupSessionReset(newUser.profile.email, { fresh: true });
+    }
     if (Object.keys(newUser).length === 0) {
       await this.clearScopedSession(req, session);
     } else {

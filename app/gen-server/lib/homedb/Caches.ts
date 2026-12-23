@@ -5,20 +5,24 @@ import { QueryResult } from "app/gen-server/lib/homedb/Interfaces";
 import { PubSubCache } from "app/server/lib/PubSubCache";
 import { IPubSubManager } from "app/server/lib/PubSubManager";
 
+import { createHash } from "crypto";
+
 // Defaults for how long we'll cache the results of these calls for. If invalidations were
 // perfect, we could cache indefinitely, but if we've missed cases, or if the DB is changed
 // outside of the normal app code, this is how long values may remain stale.
 const DocAccessCacheTTL = 5 * 60_000;
 const DocPrefsCacheTTL = 5 * 60_000;
 const OrgBillableMemberCountCacheTTL = 5 * 60_000;
+const SessionResetCacheTTL = 60_000;
 
 // A hook for tests to override the default values.
-export const Deps = { DocAccessCacheTTL, DocPrefsCacheTTL, OrgBillableMemberCountCacheTTL };
+export const Deps = { DocAccessCacheTTL, DocPrefsCacheTTL, OrgBillableMemberCountCacheTTL, SessionResetCacheTTL };
 
 export class HomeDBCaches {
   private _docAccessCache: PubSubCache<string, QueryResult<PermissionData>>;
   private _docPrefsCache: PubSubCache<string, Map<number | null, DocPrefs>>;
   private _orgBillableMemberCountCache: PubSubCache<number, number>;
+  private _sessionResetCache: PubSubCache<string, number | null>;
 
   constructor(
     private readonly _homeDb: HomeDBManager,
@@ -48,17 +52,29 @@ export class HomeDBCaches {
       getChannel: orgId => `orgBillableMemberCountCache:${orgId}`,
       ttlMs: Deps.OrgBillableMemberCountCacheTTL,
     });
+
+    // Keyed by normalized email, since browser sessions identify users by email.
+    this._sessionResetCache = new PubSubCache<string, number | null>({
+      pubSubManager,
+      fetch: email => this._homeDb.getUserSessionResetAt(email, { fresh: true }),
+      // Hash emails to keep them out of Redis channel names.
+      getChannel: email => `sessionResetCache:${createHash("sha256").update(email).digest("hex")}`,
+      ttlMs: Deps.SessionResetCacheTTL,
+    });
   }
 
   public getDocAccess(docId: string) { return this._docAccessCache.getValue(docId); }
   public getDocPrefs(docId: string) { return this._docPrefsCache.getValue(docId); }
   public getOrgBillableMemberCount(orgId: number) { return this._orgBillableMemberCountCache.getValue(orgId); }
+  public getSessionResetAt(email: string) { return this._sessionResetCache.getValue(email); }
 
   public invalidateDocAccess(docIds: string[]) { return this._docAccessCache.invalidateKeys(docIds); }
   public invalidateDocPrefs(docIds: string[]) { return this._docPrefsCache.invalidateKeys(docIds); }
   public invalidateOrgBillableMemberCount(orgIds: number[]) {
     return this._orgBillableMemberCountCache.invalidateKeys(orgIds);
   }
+
+  public invalidateSessionResetAt(emails: string[]) { return this._sessionResetCache.invalidateKeys(emails); }
 
   // Helper to add an invalidation callback to a list of callbacks. We normally use these to queue
   // invalidations to run after a transaction is committed (to ensure that any refetches they
@@ -80,6 +96,7 @@ export class HomeDBCaches {
     this._docAccessCache.clear();
     this._docPrefsCache.clear();
     this._orgBillableMemberCountCache.clear();
+    this._sessionResetCache.clear();
   }
 
   private _getDocAccess(docId: string): Promise<QueryResult<PermissionData>> {

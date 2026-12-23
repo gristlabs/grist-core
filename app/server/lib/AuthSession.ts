@@ -37,8 +37,9 @@ export abstract class AuthSession {
     altSessionId?: string,
     credential?: AuthCredential,
     isApiKeyAuth: boolean = false,
+    checkValid?: () => Promise<boolean>,
   ): AuthSession {
-    return new AuthSessionForUser(fullUser, org, altSessionId, credential, isApiKeyAuth);
+    return new AuthSessionForUser(fullUser, org, altSessionId, credential, isApiKeyAuth, checkValid);
   }
 
   public static unauthenticated(): AuthSession { return new UnauthenticatedAuthSession(); }
@@ -83,6 +84,12 @@ export abstract class AuthSession {
     return meta;
   }
 
+  /**
+   * Whether the browser session is still signed in. Matters for websockets, which outlive the check
+   * made when they connect.
+   */
+  public async isStillValid(): Promise<boolean> { return true; }
+
   private _calcAgeInDays() {
     const firstLoginAt = this.fullUser?.firstLoginAt;
     return firstLoginAt ? Math.floor(moment.duration(moment().diff(firstLoginAt)).asDays()) : undefined;
@@ -117,6 +124,7 @@ class AuthSessionForUser extends AuthSession {
     private _altSessionId?: string,
     private _credential?: AuthCredential,
     private _isApiKeyAuth: boolean = false,
+    private _checkValid?: () => Promise<boolean>,
   ) {
     super();
   }
@@ -128,6 +136,7 @@ class AuthSessionForUser extends AuthSession {
   public get fullUser() { return this._fullUser; }
   public get credential() { return this._credential; }
   public get isApiKeyAuth() { return this._isApiKeyAuth; }
+  public async isStillValid() { return this._checkValid ? await this._checkValid() : true; }
 }
 
 function apiFail(errMessage: string, errStatus: number): never {

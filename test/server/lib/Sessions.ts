@@ -23,7 +23,7 @@ describe("Sessions", function() {
       db: path.basename(sessionDB.name),
       table: "sessions",
     });
-    sessions = new Sessions("not-a-real-secret", store);
+    sessions = new Sessions("not-a-real-secret", store, async () => null);
   });
 
   // The SQLite store reads `cookie.maxAge` when writing, so sessions need one.

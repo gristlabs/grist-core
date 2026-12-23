@@ -1,5 +1,7 @@
 import { parseSubdomain } from "app/common/gristUrls";
 import { isNumber } from "app/common/gutil";
+import { RequestWithLogin } from "app/server/lib/Authorizer";
+import { expressWrap } from "app/server/lib/expressWrap";
 import { RequestWithOrg } from "app/server/lib/extractOrg";
 import { GristServer } from "app/server/lib/GristServer";
 import log from "app/server/lib/log";
@@ -165,9 +167,27 @@ export function initGristSessions(instanceRoot: string, server: GristServer) {
     store: sessionStore,
   });
 
-  const sessions = new Sessions(sessionSecret, sessionStore);
+  const sessions = new Sessions(sessionSecret, sessionStore,
+    (email, options) => server.getHomeDBManager().getUserSessionResetAt(email, options));
 
-  return { sessions, sessionSecret, sessionStore, sessionMiddleware };
+  // Ends the session if any of its users had their sessions reset. The request goes on with an empty
+  // session under a new id, so that signing in again doesn't sign in copies of the old cookie.
+  const sessionResetMiddleware = expressWrap(async (req, _res, next) => {
+    const mreq = req as RequestWithLogin;
+    const users = mreq.session?.users;
+    if (users?.length && !await sessions.areUsersCurrent(users)) {
+      const { sessionID } = mreq;
+      log.rawInfo("Ending session after a session reset", { altSessionId: mreq.session.altSessionId });
+      await fromCallback(cb => (mreq.session as any).regenerate(cb));
+      // Leave users set but empty, as logging out does, so that the user is sent to log in, not sign up.
+      mreq.session.users = [];
+      mreq.session.orgToUser = {};
+      sessions.clearCacheIfNeeded({ sessionID });
+    }
+    next();
+  });
+
+  return { sessions, sessionSecret, sessionStore, sessionMiddleware, sessionResetMiddleware };
 }
 
 export function getCookieDomain(req: express.Request) {

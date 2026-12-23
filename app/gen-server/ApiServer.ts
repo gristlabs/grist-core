@@ -22,7 +22,8 @@ import { DocumentAccessChanges, OrgAccessChanges, PreviousAndCurrent,
 import { Permissions } from "app/gen-server/lib/Permissions";
 import { appSettings } from "app/server/lib/AppSettings";
 import { addAssistantConfigToDoc, getAssistantOrgConfig } from "app/server/lib/Assistant";
-import { getAuthorizedUserId, getUserId, getUserProfiles, RequestWithLogin } from "app/server/lib/Authorizer";
+import { getAuthorizedUserId, getUserId, getUserProfiles, RequestWithLogin,
+  resetUserSessions } from "app/server/lib/Authorizer";
 import { getSessionUser, linkOrgWithEmail } from "app/server/lib/BrowserSession";
 import { expressWrap } from "app/server/lib/expressWrap";
 import { RequestWithOrg } from "app/server/lib/extractOrg";
@@ -540,6 +541,22 @@ export class ApiServer {
         isConsultant,
       });
       res.sendStatus(200);
+    }));
+
+    // POST /api/profile/reset-sessions
+    // Sign the user out of all sessions except the one making this request.
+    this._app.post("/api/profile/reset-sessions", expressWrap(async (req, res) => {
+      const userId = getAuthorizedUserId(req);
+      await resetUserSessions(this._dbManager, userId, req);
+      await sendOkReply(req, res);
+    }));
+
+    // POST /api/users/:userId/reset-sessions
+    // Sign the given user out of all sessions. An admin who resets themselves keeps the current one.
+    this._app.post("/api/users/:userId/reset-sessions", requireInstallAdmin, expressWrap(async (req, res) => {
+      const targetUserId = integerParam(req.params.userId, "userId");
+      await resetUserSessions(this._dbManager, targetUserId, req);
+      await sendOkReply(req, res);
     }));
 
     this._app.post("/api/users/:userId/disable", requireInstallAdmin, expressWrap(async (req, res) => {

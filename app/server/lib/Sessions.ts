@@ -1,4 +1,4 @@
-import { ScopedSession } from "app/server/lib/BrowserSession";
+import { ScopedSession, SessionResetLookup, SessionUserObj } from "app/server/lib/BrowserSession";
 import { RequestWithOrg } from "app/server/lib/extractOrg";
 import { cookieName, SessionStore } from "app/server/lib/gristSessions";
 
@@ -29,7 +29,8 @@ import { Request } from "express";
 export class Sessions {
   private _sessions = new Map<string, ScopedSession>();
 
-  constructor(private _sessionSecret: string, private _sessionStore: SessionStore) {
+  constructor(private _sessionSecret: string, private _sessionStore: SessionStore,
+    private _lookupSessionReset: SessionResetLookup) {
   }
 
   /**
@@ -53,10 +54,26 @@ export class Sessions {
     org = org || "";
     const key = this._getSessionOrgKey(sid, org, userSelector);
     if (!this._sessions.has(key)) {
-      const scopedSession = new ScopedSession(sid, this._sessionStore, org, userSelector);
+      const scopedSession = new ScopedSession(sid, this._sessionStore, org, userSelector,
+        this._lookupSessionReset);
       this._sessions.set(key, scopedSession);
     }
     return this._sessions.get(key)!;
+  }
+
+  /**
+   * Whether a session with the given users is still good. It isn't if any of them had their sessions
+   * reset since signing in to it.
+   */
+  public async areUsersCurrent(users: SessionUserObj[]): Promise<boolean> {
+    const checks = await Promise.all(users.map(async (user) => {
+      if (!user?.profile) { return true; }
+      const { profile: { email }, sessionResetAt: stamp = null } = user;
+      // Recheck a mismatch uncached, since the user may have signed in after a reset not yet seen here.
+      return await this._lookupSessionReset(email) === stamp ||
+        await this._lookupSessionReset(email, { fresh: true }) === stamp;
+    }));
+    return checks.every(Boolean);
   }
 
   /**
@@ -84,15 +101,18 @@ export class Sessions {
   }
 
   /**
-   * Get the session id from the grist cookie.  Returns null if no cookie found.
+   * Get the session id from the request. Returns null if not found.
    */
   public getSessionIdFromRequest(req: Request | IncomingMessage): string | null {
+    // Prefer the id set by express-session. It differs from the cookie's if that session has ended.
+    const expressSessionId = (req as any).sessionID;
+    if (expressSessionId) { return expressSessionId; }
     if (req.headers.cookie) {
       const cookies = cookie.parse(req.headers.cookie);
       const sessionId = this.getSessionIdFromCookie(cookies[cookieName]);
       if (sessionId) { return sessionId; }
     }
-    return (req as any).sessionID || null;  // sessionID set by express-session
+    return null;
   }
 
   /**

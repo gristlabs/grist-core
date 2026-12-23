@@ -520,6 +520,24 @@ export class HomeDBManager implements HomeDBAuth {
     return { previous, current };
   }
 
+  /**
+   * @see UsersManager.prototype.resetUserSessions
+   */
+  public async resetUserSessions(userId: number): Promise<Date> {
+    const resetAt = await this._usersManager.resetUserSessions(userId);
+    const user = await this.getUser(userId);
+    await this.caches?.invalidateSessionResetAt(user?.logins.map(login => login.email) ?? []);
+    return resetAt;
+  }
+
+  /**
+   * When the user's sessions were last reset, in ms since epoch, or null if never. Cached unless `fresh`.
+   */
+  public async getUserSessionResetAt(email: string, options: { fresh?: boolean } = {}): Promise<number | null> {
+    if (this.caches && !options.fresh) { return this.caches.getSessionResetAt(normalizeEmail(email)); }
+    return (await this.getExistingUserByLogin(email))?.sessionResetAt?.getTime() ?? null;
+  }
+
   public async updateUserOptions(userId: number, props: Partial<UserOptions>) {
     return this._usersManager.updateUserOptions(userId, props);
   }

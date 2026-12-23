@@ -523,6 +523,8 @@ export interface UserAPI {
   // A blank or omitted reason clears the reason previously recorded, if any.
   disableUser(userId: number, reason?: string): Promise<void>;
   enableUser(userId: number): Promise<void>;
+  // Signs the user out of all sessions except the one making the request.
+  resetSessions(): Promise<void>;
   updateIsConsultant(userId: number, isConsultant: boolean): Promise<void>;
   getWorker(key: string): Promise<string>;
   getWorkerFull(key: string): Promise<PublicDocWorkerUrlInfo>;
@@ -1093,6 +1095,10 @@ export class UserAPIImpl extends BaseAPI implements UserAPI {
     await this.request(`${this._url}/api/users/${userId}/enable`, {
       method: "POST",
     });
+  }
+
+  public async resetSessions(): Promise<void> {
+    await this.request(`${this._url}/api/profile/reset-sessions`, { method: "POST" });
   }
 
   public async getWorker(key: string): Promise<string> {

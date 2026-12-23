@@ -31,7 +31,7 @@ describe("Boot", function() {
         db: path.basename(sessionDB.name),
         table: "sessions",
       });
-      sessions = new Sessions("not-a-real-secret", store);
+      sessions = new Sessions("not-a-real-secret", store, async () => null);
       server = { getSessions: () => sessions } as unknown as GristServer;
     });
 

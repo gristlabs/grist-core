@@ -339,6 +339,16 @@ export class UsersManager {
     });
   }
 
+  /**
+   * Sign the user out of all existing sessions. Returns the new session reset time.
+   */
+  public async resetUserSessions(userId: number): Promise<Date> {
+    const sessionResetAt = new Date();
+    const result = await this._connection.manager.update(User, userId, { sessionResetAt });
+    if (result.affected === 0) { throw new ApiError("unable to find user", 400); }
+    return sessionResetAt;
+  }
+
   // TODO: rather use the updateUser() method, if that makes sense?
   public async updateUserOptions(userId: number, props: Partial<UserOptions>) {
     await this._runInTransaction(undefined, async (manager) => {

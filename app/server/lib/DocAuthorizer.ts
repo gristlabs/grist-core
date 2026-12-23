@@ -1,4 +1,6 @@
+import { ApiError } from "app/common/ApiError";
 import { OpenDocMode } from "app/common/DocListAPI";
+import { ErrorWithCode } from "app/common/ErrorWithCode";
 // import {Document} from 'app/gen-server/entity/Document';
 import { Role } from "app/common/roles";
 import { DocAuthKey, DocAuthResult, HomeDBDocAuth } from "app/gen-server/lib/homedb/Interfaces";
@@ -54,6 +56,12 @@ export class DocAuthorizerImpl implements DocAuthorizer {
 
   public async assertAccess(role: "viewers" | "editors" | "owners",
     options: { writes?: boolean } = {}): Promise<void> {
+    if (!await this._options.authSession.isStillValid()) {
+      this._docAuth = { docId: null, access: null, removed: null, disabled: null, readOnlyReason: null,
+        error: new ApiError("signed out", 401) };
+      // Throw directly, since the assertAccess() helper turns a 401 into a 403.
+      throw new ErrorWithCode("AUTH_NO_VIEW", "No view access", { status: 401, accessMode: this.openMode });
+    }
     const docAuth = await this._options.dbManager.getDocAuthCached(this._key);
     this._docAuth = docAuth;
     assertAccess(role, docAuth, { openMode: this.openMode, writes: options.writes });
