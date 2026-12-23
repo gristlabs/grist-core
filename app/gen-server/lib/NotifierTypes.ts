@@ -109,8 +109,9 @@ export interface SendGridConfig {
   };
   template: { [templateName in TemplateName]?: string },
   list: {
+    marketing?: string;
     singleUserOnboarding?: string;
-    appSumoSignUps?: string;
+    singleUserOnboardingEU?: string;
     trial?: string;
     selfHosted?: string;
   },
@@ -123,6 +124,12 @@ export interface SendGridConfig {
     userRef?: string;
   },
 }
+
+// What a new account signed up for: the US or EU region of our service, or "other" for another
+// installation that uses "Sign in with Grist". It only has effect at the time of sign up, to
+// decide which sendgrid list(s) to add the user to, and doesn't affect existing accounts.
+export const SignUpDestination = StringUnion("us", "eu", "other");
+export type SignUpDestination = typeof SignUpDestination.type;
 
 export const TwoFactorEvents = StringUnion(
   "twoFactorMethodAdded",

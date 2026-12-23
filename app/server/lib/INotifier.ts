@@ -32,7 +32,9 @@ import { User } from "app/gen-server/entity/User";
 import { Workspace } from "app/gen-server/entity/Workspace";
 import { UserChange, UserIdDelta } from "app/gen-server/lib/homedb/HomeDBManager";
 import { SendGridConfig, SendGridMailWithTemplateId, TwoFactorEvent } from "app/gen-server/lib/NotifierTypes";
-import { DocNotificationEvent, DocNotificationTemplateBase } from "app/gen-server/lib/NotifierTypes";
+import {
+  DocNotificationEvent, DocNotificationTemplateBase, SignUpDestination,
+} from "app/gen-server/lib/NotifierTypes";
 import log from "app/server/lib/log";
 
 import { EventEmitter } from "events";
@@ -51,6 +53,8 @@ interface INotifierMethods {
   addBillingManager(hostUserId: number, addUserId: number, orgs: Organization[]): Promise<void>;
   firstLogin(user: FullUser): Promise<void>;
   firstOAuthLogin(user: FullUser): Promise<void>;
+  // Called at the first sign-in of a new account that ticked the marketing email checkbox.
+  signUpWithOptIn(user: FullUser, destination: SignUpDestination): Promise<void>;
   teamCreator(userId: number): Promise<void>;
   userChange(change: UserChange): Promise<void>;
   trialPeriodEndingSoon(account: BillingAccount, subscription: { trial_end: number | null }): Promise<void>;
@@ -109,6 +113,7 @@ export class EmitNotifier extends EventEmitter implements INotifier {
   public addBillingManager = this._wrapEvent("addBillingManager");
   public firstLogin = this._wrapEvent("firstLogin");
   public firstOAuthLogin = this._wrapEvent("firstOAuthLogin");
+  public signUpWithOptIn = this._wrapEvent("signUpWithOptIn");
   public teamCreator = this._wrapEvent("teamCreator");
   public userChange = this._wrapEvent("userChange");
   public trialPeriodEndingSoon = this._wrapEvent("trialPeriodEndingSoon");
