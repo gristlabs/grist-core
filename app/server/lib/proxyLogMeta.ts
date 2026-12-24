@@ -23,7 +23,7 @@ export const REQUEST_ID_HEADER = appSettings.section("log").flag("requestIdHeade
  * Returns the client's address as the proxies we trust report it, if we were told of any proxies.
  */
 export function getTrustedClientIp(req: IncomingMessage): string | undefined {
-  return trustProxyValue ? proxyaddr(req, trustProxy) : undefined;
+  return trustProxyValue ? getClientIp(req) : undefined;
 }
 
 /**
@@ -34,6 +34,19 @@ export function getProxyLogMeta(req: IncomingMessage): log.ILogMeta {
   const meta: log.ILogMeta = {};
   const requestId = REQUEST_ID_HEADER && req.headers[REQUEST_ID_HEADER];
   if (requestId) { meta.requestId = requestId; }
-  if (shouldLogClientIp) { meta.clientIp = proxyaddr(req, trustProxy); }
+  if (shouldLogClientIp) { meta.clientIp = getClientIp(req); }
   return meta;
+}
+
+function getClientIp(req: IncomingMessage): string | undefined {
+  // A request can lose its socket: proxyHttpRequest() streams requests to doc workers, and a
+  // failure may cause Node to null req.socket. proxyaddr() would throw for such a request.
+  if (!req.socket) { return undefined; }
+  try {
+    return proxyaddr(req, trustProxy);
+  } catch (e) {
+    // Not expected, but this runs while logging requests, where an error could crash the server.
+    log.warn("proxyLogMeta: failed to get client address: %s", e);
+    return undefined;
+  }
 }
