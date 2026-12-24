@@ -251,6 +251,23 @@ describe("CalendarView", function() {
     assert.match(await getCalendarTitle(), /-/);
   });
 
+  it("opens on today and does not jump to the cursor row when unlinked", async function() {
+    // Regression test for grist-core#2661 / grist-widget#198: CalendarLegacy.grist has an unlinked
+    // calendar whose rows sit in January 2024. Opening it must stay on today rather than jumping to
+    // row 1's 2024 date.
+    await session.tempDoc(cleanup, "CalendarLegacy.grist");
+    await waitForCalendar();
+
+    const openedDate = new Date(await getCalendarDate());
+    const now = new Date();
+    assert.equal(openedDate.getFullYear(), now.getFullYear());
+    assert.equal(openedDate.getMonth(), now.getMonth());
+
+    // Return to the suite's shared docId so later tests operate on the same document.
+    await session.loadDoc(`/doc/${docId}`);
+    await waitForCalendar();
+  });
+
   it("selects the calendar event for the linked grid row", async function() {
     // Create two events today (visible in the default week view).
     await gu.sendActions([
