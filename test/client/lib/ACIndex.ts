@@ -56,6 +56,14 @@ describe("ACIndex", function() {
     assert.deepEqual(acResult.selectIndex, -1);
   });
 
+  it("should omit non-matching items when showNonMatchingItems is false", function() {
+    const acIndex = new ACIndexImpl(colors, { showNonMatchingItems: false, keepOrder: true });
+    const acResult = acIndex.search("red");
+    assert.deepEqual(acResult.items.map(item => item.cleanText),
+      ["dark red", "reddish", "red", "radical deep green", "bright red"]);
+    assert.equal(acResult.matchCount, 5);
+  });
+
   it("should ignore items with empty text", function() {
     const acIndex = new ACIndexImpl(messy);
     let acResult = acIndex.search("");

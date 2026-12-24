@@ -352,7 +352,7 @@ describe("UserManager2", function() {
 
     // start view-as mode
     await gu.openAccessRulesDropdown();
-    await gu.waitToPass(() => gu.findOpenMenuItem("a", /Viewer/).click());
+    await gu.waitToPass(() => gu.findOpenMenuItem(".test-sd-searchable-list-item", /Viewer/).click());
     await gu.waitForUrl(/aclAsUser/);
     await gu.waitForDocToLoad();
 
