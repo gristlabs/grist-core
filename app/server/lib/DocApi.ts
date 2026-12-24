@@ -581,6 +581,16 @@ export class DocWorkerApi {
     this._app.post("/api/docs/:docId/tables/:tableId/data", canEdit,
       withDoc(async (activeDoc, req, res) => {
         const colValues = req.body as BulkColValues;
+        const linkId = getDocSessionShare(docSessionFromRequest(req));
+        if (linkId) {
+          if (!activeDoc.docData) { throw new ApiError("DocData not available", 500); }
+          this._assertFormDataSubmissionLengths({
+            docData: activeDoc.docData,
+            linkId,
+            tableId: req.params.tableId,
+            colValues,
+          });
+        }
         const count = colValues[Object.keys(colValues)[0]].length;
         const op = await getTableOperations(req, activeDoc);
         const ids = await op.addRecords(count, colValues);
@@ -611,6 +621,19 @@ export class DocWorkerApi {
           }
         }
         validateCore(RecordsPost, req, body);
+        // A form's "Maximum characters" is part of the form, which is stored in the document,
+        // not of the text field's DOM attributes. Check submissions that arrive through a
+        // form's share against it (see #2807).
+        const linkId = getDocSessionShare(docSessionFromRequest(req));
+        if (linkId) {
+          if (!activeDoc.docData) { throw new ApiError("DocData not available", 500); }
+          this._assertFormSubmissionLengths({
+            docData: activeDoc.docData,
+            linkId,
+            tableId: req.params.tableId,
+            records: body.records,
+          });
+        }
         const ops = await getTableOperations(req, activeDoc);
         const records = await ops.create(body.records);
         if (req.query.utm_source === "grist-forms") {
@@ -1668,6 +1691,149 @@ export class DocWorkerApi {
     if (Boolean(table.summarySourceTable) || Boolean(table.locked)) {
       throw new ApiError("Form not published", 404, { code: "FormNotPublished" });
     }
+  }
+
+  /**
+   * Throws if a record submitted through a form share has a text value longer than the
+   * "Maximum characters" set on the matching form field (its `formTextMaximumLength` option).
+   *
+   * The form page keeps respondents from typing past the limit with the `maxlength` attribute of
+   * the text field, which anyone can change in the browser's devtools, or skip altogether by
+   * posting to the form's endpoint (see #2807). The limit belongs to the form, which is stored in
+   * the document, so the endpoint the form page posts to is where it can be held.
+   *
+   * Only requests that arrive through a share are checked. A form option describes a form, not
+   * the table: the document API is not the form's endpoint, and other ways of writing to the
+   * table are not subject to it. Callers are responsible for making that distinction.
+   */
+  private _assertFormSubmissionLengths(params: {
+    docData: DocData,
+    linkId: string,
+    tableId: string,
+    records: Types.RecordsPost["records"],
+  }) {
+    const limits = this._getFormTextMaximumLengths(params);
+    if (limits.size === 0) { return; }
+
+    for (const record of params.records) {
+      for (const [colId, value] of Object.entries(record.fields ?? {})) {
+        this._assertValueFitsFormLimit(value, limits.get(colId));
+      }
+    }
+  }
+
+  /**
+   * Throws if a value submitted through a form share has a text value longer than the matching
+   * form field allows. Used by the column-oriented variant of the record creation endpoint.
+   */
+  private _assertFormDataSubmissionLengths(params: {
+    docData: DocData,
+    linkId: string,
+    tableId: string,
+    colValues: BulkColValues,
+  }) {
+    const limits = this._getFormTextMaximumLengths(params);
+    if (limits.size === 0) { return; }
+
+    for (const [colId, values] of Object.entries(params.colValues)) {
+      const limit = limits.get(colId);
+      if (!limit) { continue; }
+      for (const value of values) {
+        this._assertValueFitsFormLimit(value, limit);
+      }
+    }
+  }
+
+  private _assertValueFitsFormLimit(value: unknown, limit?: { maximum: number, question: string }) {
+    if (!limit) { return; }
+    // Text arrives as a string; a number would be stored as its text, so measure that too.
+    const text = typeof value === "string" ? value :
+      typeof value === "number" ? String(value) : null;
+    if (text === null || text.length <= limit.maximum) { return; }
+
+    const message = `Too many characters for "${limit.question}": ` +
+      `this form allows at most ${limit.maximum}, but ${text.length} were submitted.`;
+    throw new ApiError(message, 400, {
+      code: "FormValueTooLong",
+      userError: message,
+      formValueTooLong: {
+        question: limit.question,
+        maximum: limit.maximum,
+        length: text.length,
+      },
+    });
+  }
+
+  /**
+   * Read the text length limits of the forms a share serves for a table, keyed by column id.
+   *
+   * Finds the share, the pages published through it, the form sections on those pages, and the
+   * fields of those sections, then keeps the "Maximum characters" of each field. This mirrors
+   * how ACLRulesReader grants a share access to its forms.
+   *
+   * A page can hold several forms over the same table, and a submission doesn't say which one it
+   * came from, so for a column with more than one limit the most permissive one is kept: refusing
+   * a value that one of the forms allows would be wrong, while a value no form allows is still
+   * refused.
+   */
+  private _getFormTextMaximumLengths(params: {
+    docData: DocData,
+    linkId: string,
+    tableId: string,
+  }): Map<string, { maximum: number, question: string }> {
+    const { docData, linkId, tableId } = params;
+    const limits = new Map<string, { maximum: number, question: string }>();
+
+    // Use unfiltered metadata throughout: ACLs must not be able to hide a limit from the check.
+    const shareIds = new Set(docData.getMetaTable("_grist_Shares").getRecords()
+      .filter(share => share.linkId === linkId)
+      .map(share => share.id));
+    if (shareIds.size === 0) { return limits; }
+
+    const viewIds = new Set(docData.getMetaTable("_grist_Pages").getRecords()
+      .filter(page => shareIds.has(page.shareRef))
+      .map(page => page.viewRef));
+    if (viewIds.size === 0) { return limits; }
+
+    const tables = docData.getMetaTable("_grist_Tables").getRecords();
+    const table = tables.find(t => t.tableId === tableId) ??
+      (/^\d+$/.test(tableId) ? tables.find(t => t.id === Number(tableId)) : undefined);
+    if (!table) { return limits; }
+
+    const sectionIds = new Set(docData.getMetaTable("_grist_Views_section").getRecords()
+      .filter((section) => {
+        const shareOptions = safeJsonParse(section.shareOptions, {});
+        return viewIds.has(section.parentId) &&
+          section.tableRef === table.id &&
+          Boolean(shareOptions.publish) &&
+          Boolean(shareOptions.form);
+      })
+      .map(section => section.id));
+    if (sectionIds.size === 0) { return limits; }
+
+    const columns = new Map(docData.getMetaTable("_grist_Tables_column").getRecords()
+      .map(column => [column.id, column] as const));
+
+    for (const field of docData.getMetaTable("_grist_Views_section_field").getRecords()) {
+      if (!sectionIds.has(field.parentId)) { continue; }
+      const column = columns.get(field.colRef);
+      if (!column) { continue; }
+
+      // Merge column and field widget options the same way the form endpoint does.
+      const options = {
+        ...safeJsonParse(column.widgetOptions, {}),
+        ...safeJsonParse(field.widgetOptions, {}),
+      };
+      const maximum = Math.floor(Number(options.formTextMaximumLength) || 0);
+      if (maximum <= 0) { continue; }
+
+      const colId = column.colId;
+      const existing = limits.get(colId);
+      if (existing && existing.maximum >= maximum) { continue; }
+      limits.set(colId, { maximum, question: options.question || column.label || colId });
+    }
+
+    return limits;
   }
 
   private async _copyDocToWorkspace(req: Request, options: {
