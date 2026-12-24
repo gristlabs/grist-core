@@ -11,13 +11,13 @@ import * as ko from "knockout";
 import range from "lodash/range";
 
 /**
- * Adds a column to the given sort spec, replacing its previous occurrence if
- * it's already in the sort spec.
+ * Adds a column to the sort spec. For an existing column, change only its
+ * direction, keeping its position and sort options.
  */
 export function addToSort(sortSpecObs: ko.Observable<Sort.SortSpec>, colRef: number, direction: -1 | 1) {
   const spec = sortSpecObs.peek();
   const index = Sort.findColIndex(spec, colRef);
-  const withDirection = Sort.setColDirection(colRef, direction);
+  const withDirection = Sort.setColDirection(index !== -1 ? spec[index] : colRef, direction);
   if (index !== -1) {
     spec.splice(index, 1, withDirection);
   } else {
