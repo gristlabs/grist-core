@@ -88,11 +88,14 @@ function buildDomFromTable(
 
   const options: PageOptions = {
     onRename: async (newName: string) => {
-      if (newName.length) {
+      // The name shown may be a default name in the user's language: leaving it untouched is not a rename.
+      if (newName.length && newName !== viewRec.nameDef.peek()) {
         await pageName.saveOnly(newName);
       }
     },
-    onRemove: () => removeView(activeDoc, viewId, pageName.peek()),
+    onClearName: () => viewRec.clearName(),
+    canClearName: fromKo(viewRec.hasOwnName),
+    onRemove: () => removeView(activeDoc, viewId, viewRec.nameDef.peek()),
     onDuplicate: () => buildDuplicatePageDialog(activeDoc, pageId),
     // Can't remove last visible page
     isRemoveDisabled: () => docModel.visibleDocPages.peek().length <= 1,
@@ -105,7 +108,7 @@ function buildDomFromTable(
     href: urlState().setLinkUrl({ docPage: viewId }),
   };
 
-  return buildPageDom(fromKo(pageName), options);
+  return buildPageDom(fromKo(viewRec.nameDef), options);
 }
 
 function removeView(activeDoc: GristDoc, viewId: number, pageName: string) {
