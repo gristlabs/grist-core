@@ -219,9 +219,10 @@ function convertToExcel(stream: Stream | undefined, testDates: boolean, options:
   const centerAlignment: Partial<Alignment> = {
     horizontal: "center",
   };
+  const usedNames = new Set<string>();
   function exportTable(table: ExportData) {
     const { columns, rowIds, access, tableName } = table;
-    const ws = wb.addWorksheet(sanitizeWorksheetName(tableName));
+    const ws = wb.addWorksheet(getWorksheetName(tableName, usedNames));
     // Build excel formatters.
     const formatters = columns.map(col => createExcelFormatter(col.formatter.type, col.formatter.widgetOpts));
     // Generate headers for all columns with correct styles for whole column.
@@ -277,6 +278,30 @@ export function sanitizeWorksheetName(tableName: string): string {
     // Trim spaces and single quotes from the ends
     .replace(/^['\s]+/, "")
     .replace(/['\s]+$/, "");
+}
+
+// Excel reports a file as corrupt if it has longer worksheet names.
+const MAX_WORKSHEET_NAME_LENGTH = 31;
+
+/**
+ * Returns a worksheet name that fits Excel's length limit and differs (ignoring case, as Excel
+ * does) from the lower-cased ones in usedNames, and adds it there.
+ */
+export function getWorksheetName(tableName: string, usedNames: Set<string>): string {
+  const fullName = sanitizeWorksheetName(tableName);
+  if (!fullName) { return fullName; }     // ExcelJS picks a default name in this case.
+
+  // Avoid cutting a surrogate pair (e.g. an emoji) in half, and clean up the new end of the name.
+  const truncate = (length: number) =>
+    sanitizeWorksheetName(fullName.slice(0, length).replace(/[\uD800-\uDBFF]$/, ""));
+
+  let name = truncate(MAX_WORKSHEET_NAME_LENGTH);
+  for (let i = 2; usedNames.has(name.toLowerCase()); i++) {
+    const suffix = ` ${i}`;
+    name = truncate(MAX_WORKSHEET_NAME_LENGTH - suffix.length) + suffix;
+  }
+  usedNames.add(name.toLowerCase());
+  return name;
 }
 
 // This method exists only to make Piscina happier. With it,
