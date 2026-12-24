@@ -229,7 +229,7 @@ export class DataTables extends Disposable {
                 await this._disableRecordCard(table);
               }
             },
-            t("{{action}} Record Card", { action: isDisabled ? "Enable" : "Disable" }),
+            isDisabled ? t("Enable Record Card") : t("Disable Record Card"),
             ariaDisabled(isReadonly),
             testId(`menu-${isDisabled ? "enable" : "disable"}-record-card`),
           );
