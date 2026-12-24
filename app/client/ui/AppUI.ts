@@ -10,6 +10,7 @@ import {
   loadBillingPage,
   loadBootPage,
 } from "app/client/lib/imports";
+import { makeT } from "app/client/lib/localization";
 import { createSessionObs, isBoolean, isNumber, SessionObs } from "app/client/lib/sessionObs";
 import { AppModel, TopAppModel } from "app/client/models/AppModel";
 import { DocPageModelImpl } from "app/client/models/DocPageModel";
@@ -32,7 +33,6 @@ import { getPageTitleSuffix } from "app/common/gristUrls";
 import { getGristConfig } from "app/common/urlUtils";
 
 import { Computed, dom, IDisposable, IDisposableOwner, Observable, replaceContent, subscribe } from "grainjs";
-import { makeT } from "../lib/localization";
 
 const t = makeT("AppUI");
 
