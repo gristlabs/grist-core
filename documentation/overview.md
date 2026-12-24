@@ -162,9 +162,9 @@ Much of the application is on the browser side. The code for that all lives in [
     For obscure reasons, client-side components are largely shuffled between these three directories. There isn’t a clear rule where to put things, but most new components are placed into `app/client/ui`.
     * [`app/client/components/`**`GristDoc.ts`**](../app/client/components/GristDoc.ts)
         The hub for everything related to an open document, similar to ActiveDoc on the server side. It contains the objects for communicating with the server, objects containing the in-memory data, it knows the currently active page, cursor, etc.
-    * [`app/client/components/`**`GridView.js`**](../app/client/components/GridView.js)
+    * [`app/client/components/`**`GridView.ts`**](../app/client/components/GridView.ts)
         The component for the most powerful “page widget” we have: the mighty grid. It’s one of the oldest pieces of code in Grist. And biggest. In code, we often refer to “page widgets” (like grid) as “view sections”, and sometimes also as just “views” (hence “GridView”).
-    * [`app/client/components/`**`BaseView.js`**](../app/client/components/BaseView.js)
+    * [`app/client/components/`**`BaseView.ts`**](../app/client/components/BaseView.ts)
         Base component for all page widgets: GridView, DetailView (used for Cards and Card Lists), ChartView, and CustomView. It’s takes care of setting up various data-related features, such as column filtering and link-filtering, and has some other state and methods shared by different types of page widgets.
     * [`app/client/components/`**`Comm.ts`**](../app/client/components/Comm.ts) and [`app/client/components/`**`DocComm.ts`**](../app/client/components/DocComm.ts)
         Implement communication with the NodeJS Doc Worker via websocket; specifically they implements an RPC-like interface, so that client-side code can call methods such as `applyUserActions`.
