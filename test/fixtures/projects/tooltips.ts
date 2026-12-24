@@ -1,4 +1,5 @@
-import { descriptionInfoTooltip, hoverTooltip, tooltipCloseButton, withInfoTooltip } from "app/client/ui/tooltips";
+import { descriptionInfoTooltip, tooltipCloseButton, withInfoTooltip } from "app/client/ui/infoTooltips";
+import { hoverTooltip  } from "app/client/ui/tooltips";
 import { testId } from "app/client/ui2018/cssVars";
 import { initGristStyles } from "test/fixtures/projects/helpers/gristStyles";
 import { withLocale } from "test/fixtures/projects/helpers/withLocale";

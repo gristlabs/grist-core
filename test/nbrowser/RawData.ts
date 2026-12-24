@@ -60,7 +60,7 @@ describe("RawData", function() {
 
   it("shows table preview", async function() {
     // Open modal with grid
-    await driver.findContent(".test-raw-data-table-title", "Country").click();
+    await gu.findVisibleContent(".test-raw-data-table-title", "Country").click();
     await gu.waitForServer();
     // Test that overlay is showed.
     assert.isTrue(await driver.findWait(".test-raw-data-overlay", 100).isDisplayed());
@@ -73,13 +73,13 @@ describe("RawData", function() {
     assert.isFalse(await driver.find(".test-raw-data-overlay").isPresent());
 
     // Test we can close by pressing escape.
-    await driver.findContent(".test-raw-data-table-title", "Country").click();
+    await gu.findVisibleContent(".test-raw-data-table-title", "Country").click();
     assert.isTrue(await driver.find(".test-raw-data-overlay").isDisplayed());
     await driver.sendKeys(Key.ESCAPE);
     assert.isFalse(await driver.find(".test-raw-data-overlay").isPresent());
 
     // Test we can't close by pressing escape when there is a selection,
-    await driver.findContent(".test-raw-data-table-title", "Country").click();
+    await gu.findVisibleContent(".test-raw-data-table-title", "Country").click();
     assert.isTrue(await driver.find(".test-raw-data-overlay").isDisplayed());
     await driver.find(".gridview_data_corner_overlay").doClick();
     await driver.sendKeys(Key.ESCAPE);
@@ -89,7 +89,7 @@ describe("RawData", function() {
     assert.isFalse(await driver.find(".test-raw-data-overlay").isPresent());
 
     // Test we can close by clicking on overlay.
-    await driver.findContent(".test-raw-data-table-title", "Country").click();
+    await gu.findVisibleContent(".test-raw-data-table-title", "Country").click();
     assert.isTrue(await driver.find(".test-raw-data-overlay").isDisplayed());
     await driver.find(".test-raw-data-close-button").mouseMove();
     await driver.mouseMoveBy({ y: 100 }); // move 100px below (not negative value)
@@ -99,7 +99,7 @@ describe("RawData", function() {
 
   it("hides or disables inapplicable menu items on raw view sections", async function() {
     await openRawData();
-    await driver.findContent(".test-raw-data-table-title", "Country").click();
+    await gu.findVisibleContent(".test-raw-data-table-title", "Country").click();
     await gu.waitForServer();
     await gu.openSectionMenu("viewLayout");
     await gu.findOpenMenu();
@@ -115,14 +115,14 @@ describe("RawData", function() {
 
   it("should rename table from modal window", async function() {
     // Open Country table.
-    await driver.findContent(".test-raw-data-table-title", "Country").click();
+    await gu.findVisibleContent(".test-raw-data-table-title", "Country").click();
     await gu.waitForServer();
     // Rename section to Empire
     await gu.renameActiveTable("Empire");
     // Close and test that it was renamed
     await gu.closeRawTable();
     const tables = await getRawTableIds();
-    const titles = await driver.findAll(".test-raw-data-table-title", e => e.getText());
+    const titles = await driver.findAll(".test-raw-data-table-title", e => gu.getVisibleText(e));
     tables.sort();
     titles.sort();
     // Title should also be renamed for now. In follow-up diff those
@@ -136,7 +136,7 @@ describe("RawData", function() {
     await gu.renameRawTable("Empire", undefined, "My raw data table description.");
 
     // Check that a description icon tooltip is shown next to the title.
-    await driver.findContent(".test-raw-data-table-title", "Empire")
+    await gu.findVisibleContent(".test-raw-data-table-title", "Empire")
       .findWait(".test-widget-info-tooltip", 100)
       .click();
     await gu.waitToPass(async () => {
@@ -148,7 +148,7 @@ describe("RawData", function() {
     );
 
     // Open Empire table and check that the tooltip is shown there as well.
-    await driver.findContent(".test-raw-data-table-title", "Empire").click();
+    await gu.findVisibleContent(".test-raw-data-table-title", "Empire").click();
     await gu.waitForServer();
     await driver.find(".test-viewsection-title .test-widget-info-tooltip").click();
     await gu.waitToPass(async () => {
@@ -170,7 +170,7 @@ describe("RawData", function() {
     await clickConfirm();
     await gu.waitForServer();
     const tables = await getRawTableIds();
-    const titles = await driver.findAll(".test-raw-data-table-title", e => e.getText());
+    const titles = await driver.findAll(".test-raw-data-table-title", e => gu.getVisibleText(e));
     tables.sort();
     titles.sort();
     // Title should also be renamed for now. In a follow-up diff those
@@ -200,7 +200,7 @@ describe("RawData", function() {
 
     await driver.sendKeys(Key.ESCAPE);
     const tables = await getRawTableIds();
-    const titles = await driver.findAll(".test-raw-data-table-title", e => e.getText());
+    const titles = await driver.findAll(".test-raw-data-table-title", e => gu.getVisibleText(e));
     tables.sort();
     titles.sort();
     assert.deepEqual(titles, ["Empire", "Empire Copy", "CountryLanguage", "Table1"].sort());
@@ -208,7 +208,7 @@ describe("RawData", function() {
   });
 
   it("should restore position when browser is refreshed", async function() {
-    await driver.findContent(".test-raw-data-table-title", "Empire").click();
+    await gu.findVisibleContent(".test-raw-data-table-title", "Empire").click();
     await gu.waitForServer();
     await gu.getCell(3, 2).click();
     await driver.navigate().refresh();
@@ -220,7 +220,7 @@ describe("RawData", function() {
   });
 
   it("should restore last edit position when browser is refreshed", async function() {
-    await driver.findContent(".test-raw-data-table-title", "Empire").click();
+    await gu.findVisibleContent(".test-raw-data-table-title", "Empire").click();
     await gu.waitForServer();
     await gu.getCell(2, 9).click();
     await gu.waitAppFocus();
@@ -237,7 +237,7 @@ describe("RawData", function() {
   });
 
   it("should copy anchor link and restore", async function() {
-    await driver.findContent(".test-raw-data-table-title", "Empire").click();
+    await gu.findVisibleContent(".test-raw-data-table-title", "Empire").click();
     await gu.waitForServer();
     await (await gu.openRowMenu(10)).findContent("li", /Copy anchor link/).click();
     await driver.findContentWait(".test-notifier-toast-message", /Link copied to clipboard/, 2000);
@@ -255,7 +255,7 @@ describe("RawData", function() {
   });
 
   it("should copy table name", async function() {
-    await driver.findContentWait(".test-raw-data-table-id", "Empire", 1000).click();
+    await gu.findVisibleContentWait(".test-raw-data-table-id", "Empire", 1000).click();
     await gu.waitToPass(async () => {
       assert.equal((await gu.getTestState()).clipboard, "Empire");
     }, 500);
@@ -316,7 +316,7 @@ describe("RawData", function() {
 
   it("shows preview of summary table when clicked", async function() {
     // Open a summary table.
-    await driver.findContent(".test-raw-data-table-title", "CountryLanguage [by Country]").click();
+    await gu.findVisibleContent(".test-raw-data-table-title", "CountryLanguage [by Country]").click();
     await gu.waitForServer();
 
     // Check that an overlay is shown.
@@ -860,7 +860,7 @@ async function convertToSummary(...groupByColumns: string[]) {
 }
 
 async function getRawTableTitles() {
-  return await driver.findAll(".test-raw-data-table-title", e => e.getText());
+  return await driver.findAll(".test-raw-data-table-title", e => gu.getVisibleText(e));
 }
 
 async function getRawTableIds() {
@@ -907,7 +907,7 @@ async function isRemovable(tableId: string) {
 }
 
 async function editRecordCard(tableId: string, wait = true) {
-  await driver.findContent(".test-raw-data-table-title", tableId)
+  await gu.findVisibleContent(".test-raw-data-table-title", tableId)
     .findClosest(".test-raw-data-table")
     .find(".test-raw-data-table-record-card")
     .click();
@@ -931,7 +931,7 @@ async function enableRecordCard(tableId: string) {
 }
 
 async function isRecordCardEnabled(tableId: string) {
-  const recordCard = await driver.findContent(".test-raw-data-table-title", tableId)
+  const recordCard = await gu.findVisibleContent(".test-raw-data-table-title", tableId)
     .findClosest(".test-raw-data-table")
     .find(".test-raw-data-table-record-card");
   const isDisplayed = await recordCard.isDisplayed();
