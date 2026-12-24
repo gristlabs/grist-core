@@ -341,7 +341,11 @@
         "Memory Error": "خطأ في الذاكرة",
         "Translators: please translate this only when your language is ready to be offered to users": "إلى المترجمين: لا تترجموا هذه العبارة إلا حين تصير لغتكم جاهزة لتُعرض على المستخدمين",
         "Disabled screen reader improvements": "عُطِّلت تحسينات قارئ الشاشة",
-        "Enabled screen reader improvements": "فُعِّلت تحسينات قارئ الشاشة"
+        "Enabled screen reader improvements": "فُعِّلت تحسينات قارئ الشاشة",
+        "Exit without saving": "الخروج بلا حفظ",
+        "Stay on the page": "البقاء في الصفحة",
+        "Unsaved changes": "تغييرات زائلة",
+        "You have unsaved changes. If you leave now, your changes will be lost.": "لك تغييرات زائلة. إن غادرت الآن ضاعت تغييراتك."
     },
     "CalendarConfigModal": {
         "Add calendar": "إضافة رزنامة",
@@ -906,7 +910,7 @@
     "RecordLayoutEditor": {
         "Add field": "إضافة حقل",
         "Create new field": "إنشاء حقل جديد",
-        "Show field {{- label}}": "إظهار الحقل {{- label}}",
+        "Show field {{- label}}": "إظهار الحقل «{{- label}}»",
         "Save layout": "حفظ المخطط",
         "Cancel": "إلغاء"
     },
@@ -932,7 +936,7 @@
         "Row style": "نمط الصف",
         "SELECT BY": "الانتقاء حسب",
         "SELECTOR FOR": "منتقٍ لـ",
-        "SOURCE DATA": "البيانات المصدر",
+        "SOURCE DATA": "مصدر البيانات",
         "Save": "حفظ",
         "Select widget": "انتقاء الودجة",
         "series_one": "متسلسلة",
