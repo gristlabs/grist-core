@@ -8,6 +8,14 @@ if (window._gristAppLoaded) {
 }
 window._gristAppLoaded = true;
 
+// Initialize Sentry error monitoring for the browser as early as possible, so
+// that errors during module loading are also captured. No-op unless the server
+// configured a frontend DSN (GRIST_SENTRY_CLIENT_DSN, passed as
+// window.gristConfig.sentryClientDsn).
+const gristConfig = window.gristConfig || {};
+const {setupSentry} = require("./lib/sentry");
+setupSentry(gristConfig.sentryClientDsn);
+
 const {setupLocale} = require("./lib/localization");
 
 const {AppImpl} = require("./ui/App");

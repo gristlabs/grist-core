@@ -1060,6 +1060,9 @@ export interface GristLoadConfig {
 
   // URL the quick-setup "Help us improve" survey POSTs to. Absent/empty = survey hidden.
   helpUsImproveSurveyUrl?: string;
+
+  // Sentry DSN for frontend (browser) error monitoring. Absent/empty = Sentry disabled.
+  sentryClientDsn?: string;
 }
 
 /**

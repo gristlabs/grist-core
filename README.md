@@ -487,6 +487,9 @@ Grist can be configured in many ways. Here are the main environment variables it
 | GRIST_SESSION_COOKIE | if set, overrides the name of Grist's cookie |
 | GRIST_SESSION_DOMAIN | if set, associates the cookie with the given domain - otherwise defaults to GRIST_DOMAIN |
 | GRIST_SESSION_SECRET | a key used to encode sessions |
+| GRIST_SENTRY_DSN | optional. Sentry DSN used for **backend** (server-side) error monitoring. Set to enable Sentry; leave empty to disable. Only error monitoring is enabled (no performance traces). |
+| GRIST_SENTRY_CLIENT_DSN | optional. Sentry DSN used for **frontend** (browser) error monitoring. Set to enable Sentry in the browser; leave empty to disable. Only error monitoring is enabled (no performance traces, no session replay). |
+| SENTRY_AUTH_TOKEN / SENTRY_ORG / SENTRY_PROJECT | optional. When all three are set at **build time**, the frontend source maps are uploaded to Sentry so client errors can be de-minified in the Sentry UI. Not needed to just enable error monitoring; leave unset to skip the upload (the bundles and their maps are otherwise unchanged). |
 | GRIST_SQLITE_MODE | if set to `wal`, use SQLite in [WAL mode](https://www.sqlite.org/wal.html), if set to `sync`, use SQLite with [SYNCHRONOUS=full](https://www.sqlite.org/pragma.html#pragma_synchronous), if set to `nosync` (the default), use SQLite with SYNCHRONOUS=off |
 | GRIST_ANON_PLAYGROUND | When set to `false` deny anonymous users access to the home page (but documents can still be shared to anonymous users). Defaults to `true`, unless GRIST_ORG_CREATION_ANYONE is `false`. |
 | GRIST_FORCE_LOGIN | Setting it to `true` is similar to setting `GRIST_ANON_PLAYGROUND: false` but it blocks any anonymous access (thus any document shared publicly actually requires the users to be authenticated before consulting them) |
