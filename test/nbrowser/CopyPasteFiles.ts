@@ -35,8 +35,8 @@ describe("CopyPasteFiles", function() {
     await gu.getCell({ rowNum: 1, col: "Photo" }).click();
     await driver.executeScript(syntheticPasteFile,
       [{ content: samplePngContent.toString("base64"), name: "flower.png", type: "image/png" }]);
-    await gu.waitToPass(async () =>
-      assert.deepEqual(await getCellThumbTitles(gu.getCell({ rowNum: 1, col: "Photo" })), ["flower.png"]));
+    await gu.waitForPaste();
+    assert.deepEqual(await getCellThumbTitles(gu.getCell({ rowNum: 1, col: "Photo" })), ["flower.png"]);
 
     // Add a couple more records
     await api.applyUserActions(docId, [
@@ -49,6 +49,8 @@ describe("CopyPasteFiles", function() {
       { content: samplePdfContent.toString("base64"), name: "sample.pdf", type: "application/pdf" },
     ]);
 
+    await gu.waitForPaste();
+
     assert.deepEqual(await getCellThumbTitles(gu.getCell({ rowNum: 1, col: "Name" })), []);
     assert.deepEqual(await getCellThumbTitles(gu.getCell({ rowNum: 1, col: "Photo" })), ["flower.png"]);
     assert.deepEqual(await getCellThumbTitles(gu.getCell({ rowNum: 2, col: "Photo" })), ["flower.png", "sample.pdf"]);
@@ -58,6 +60,7 @@ describe("CopyPasteFiles", function() {
 
     // Check in more detail the content in one of the cells.
     await gu.getCell({ rowNum: 2, col: "Photo" }).click();
+    await gu.waitAppFocus();
     await driver.sendKeys(Key.ENTER);
     assert.equal(await driver.findWait(".test-pw-counter", 500).getText(), "1 of 2");
     assert.equal(await driver.find(".test-pw-name").value(), "flower.png");

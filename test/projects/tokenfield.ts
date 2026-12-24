@@ -1,5 +1,5 @@
-import { server } from "test/fixtures/projects/webpack-test-server";
 import * as gu from "test/nbrowser/gristUtils";
+import { openFixture, server } from "test/projects/testUtils";
 
 import { addToRepl, assert, driver, Key, stackWrapFunc, useServer, WebElement } from "mocha-webdriver";
 
@@ -16,7 +16,7 @@ describe("tokenfield", function() {
   });
 
   beforeEach(async function() {
-    await driver.get(`${server.getHost()}/tokenfield`);
+    await openFixture("tokenfield");
   });
 
   type TFType = "plain" | "ac";
@@ -41,8 +41,7 @@ describe("tokenfield", function() {
     await driver.mouseDown();
     if (destLabel) {
       await driver.findContent(`.test-tokenfield-${type} .test-tokenfield-token`, destLabel).mouseMove();
-    }
-    else {
+    } else {
       await driver.find(`.test-tokenfield-${type} .test-tokenfield-input`).mouseMove();
     }
     await driver.mouseUp();

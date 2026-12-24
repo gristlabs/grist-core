@@ -7,8 +7,8 @@ import { GristLoadConfig } from "app/common/gristUrls";
 import * as roles from "app/common/roles";
 import { ShareAnnotations, ShareAnnotator } from "app/common/ShareAnnotator";
 import { getGristConfig } from "app/common/urlUtils";
-import { ANONYMOUS_USER_EMAIL, Document, EVERYONE_EMAIL, FullUser, getRealAccess, Organization,
-  PermissionData, PermissionDelta, UserAPI, Workspace } from "app/common/UserAPI";
+import { ANONYMOUS_USER_EMAIL, compareUsersForDisplay, Document, EVERYONE_EMAIL, FullUser, getRealAccess,
+  Organization, PermissionData, PermissionDelta, UserAPI, Workspace } from "app/common/UserAPI";
 
 import { computed, Computed, Disposable, obsArray, ObsArray, observable, Observable } from "grainjs";
 import some from "lodash/some";
@@ -54,6 +54,8 @@ export interface UserManagerModel {
   isActiveUser(member: IEditableMember): boolean;
   // Returns the PermissionDelta reflecting the current unsaved changes in the model.
   getDelta(): PermissionDelta;
+  // Returns whether we are enabling public sharing.
+  goingToSharePublicly(): boolean;
 }
 
 export type ResourceType = "organization" | "workspace" | "document";
@@ -189,7 +191,7 @@ export class UserManagerModelImpl extends Disposable implements UserManagerModel
     },
   ) {
     super();
-    if (this._options.appModel) {
+    if (this._options.appModel && resourceType === "document") {
       const features = this._options.appModel.currentFeatures;
       const { supportEmail } = getGristConfig();
       this._shareAnnotator = new ShareAnnotator(features, initData, { supportEmail });
@@ -218,11 +220,9 @@ export class UserManagerModelImpl extends Disposable implements UserManagerModel
   public async save(userApi: UserAPI, resourceId: number | string): Promise<void> {
     if (this.resourceType === "organization") {
       await userApi.updateOrgPermissions(resourceId as number, this.getDelta());
-    }
-    else if (this.resourceType === "workspace") {
+    } else if (this.resourceType === "workspace") {
       await userApi.updateWorkspacePermissions(resourceId as number, this.getDelta());
-    }
-    else if (this.resourceType === "document") {
+    } else if (this.resourceType === "document") {
       await userApi.updateDocPermissions(resourceId as string, this.getDelta());
     }
   }
@@ -236,8 +236,7 @@ export class UserManagerModelImpl extends Disposable implements UserManagerModel
       // The member is replaced with the isRemoved set to false to trigger an
       // update to the membersEdited observable array.
       this.membersEdited.splice(index, 1, { ...existing, isRemoved: false });
-    }
-    else if (existing) {
+    } else if (existing) {
       const effective = existing.effectiveAccess.get();
       if (effective && effective !== roles.GUEST) {
         // If the member is visible, throw to inform the user.
@@ -247,8 +246,7 @@ export class UserManagerModelImpl extends Disposable implements UserManagerModel
       // They should be treated as a new user - removing them should make them invisible again.
       existing.access.set(role);
       existing.isNew = true;
-    }
-    else {
+    } else {
       const newMember = this._buildEditableMember({
         id: -1, // Use a placeholder for the unknown userId
         email,
@@ -266,8 +264,7 @@ export class UserManagerModelImpl extends Disposable implements UserManagerModel
     const index = this.membersEdited.get().indexOf(member);
     if (member.isNew) {
       this.membersEdited.splice(index, 1);
-    }
-    else {
+    } else {
       // Keep it in the array with a flag, to simplify comparing "before" and "after" arrays.
       this.membersEdited.splice(index, 1, { ...member, isRemoved: true });
     }
@@ -316,6 +313,12 @@ export class UserManagerModelImpl extends Disposable implements UserManagerModel
     return delta;
   }
 
+  public goingToSharePublicly(): boolean {
+    // We want to detect when the original access for the public member did not exist
+    // and has just been defined.
+    return Boolean(this.publicMember?.access.get() && !this.publicMember?.origAccess);
+  }
+
   private _buildAllMembers(): IEditableMember[] {
     // If the UI supports some public access, strip the supported public user (anon@ or
     // everyone@). Otherwise, keep it, to allow the non-fancy way of adding/removing public access.
@@ -324,6 +327,9 @@ export class UserManagerModelImpl extends Disposable implements UserManagerModel
     if (publicMember) {
       users = users.filter(m => m.email !== publicMember.email);
     }
+    // Sort once here rather than on every change, so that rows don't move around while editing.
+    // Members added afterwards are appended at the end.
+    users = [...users].sort(compareUsersForDisplay);
     return users.map(m =>
       this._buildEditableMember({
         id: m.id,
@@ -370,8 +376,7 @@ export class UserManagerModelImpl extends Disposable implements UserManagerModel
       const initialAccessBasicRole = roles.getEffectiveRole(getRealAccess(member, this.initData));
       // This pretends to be a computed to match the other case, but is really a constant.
       inheritedAccess = Computed.create(this, use => initialAccessBasicRole);
-    }
-    else {
+    } else {
       // Gives the role inherited from parent taking the maxInheritedRole into account.
       inheritedAccess = Computed.create(this, this.maxInheritedRole, (use, maxInherited) =>
         roles.getWeakestRole(member.parentAccess, maxInherited));
@@ -408,11 +413,9 @@ export class UserManagerModelImpl extends Disposable implements UserManagerModel
 export function getResourceParent(resource: ResourceType): ResourceType | null {
   if (resource === "workspace") {
     return "organization";
-  }
-  else if (resource === "document") {
+  } else if (resource === "document") {
     return "workspace";
-  }
-  else {
+  } else {
     return null;
   }
 }

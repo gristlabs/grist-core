@@ -4,7 +4,9 @@
 
 import { arrayToString } from "app/common/arrayToString";
 import * as marshal from "app/common/marshal";
-import { create } from "app/server/lib/create";
+import { SandboxInfo } from "app/common/SandboxInfo";
+import { getCreate } from "app/server/lib/create";
+import { getSandboxFlavor } from "app/server/lib/gristSettings";
 import { ISandbox, ISandboxCreationOptions, ISandboxCreator } from "app/server/lib/ISandbox";
 import log from "app/server/lib/log";
 import { getAppRoot, getAppRootFor, getUnpackedAppRoot } from "app/server/lib/places";
@@ -15,7 +17,9 @@ import {
   ProcessInfo,
   SubprocessControl,
 } from "app/server/lib/SandboxControl";
+import { checkPyodideDeno, getPyodideSettings } from "app/server/lib/SandboxPyodide";
 import * as sandboxUtil from "app/server/lib/sandboxUtil";
+import { cleanEnv } from "app/server/lib/serverUtils";
 import * as shutdown from "app/server/lib/shutdown";
 
 import { ChildProcess, fork, spawn, SpawnOptionsWithoutStdio } from "child_process";
@@ -182,12 +186,10 @@ export class NSandbox implements ISandbox {
     if (this.childProc) {
       if (options.minimalPipeMode !== false) {
         this._initializeMinimalPipeMode(sandboxProcess);
-      }
-      else {
+      } else {
         this._initializeFivePipeMode(sandboxProcess);
       }
-    }
-    else {
+    } else {
       // No child process. In this case, there should be a callback for
       // receiving and sending data.
       if (!sandboxProcess.getData) {
@@ -204,7 +206,7 @@ export class NSandbox implements ISandbox {
     shutdown.addCleanupHandler(this, this.shutdown);
 
     if (this._recordBuffersDir) {
-      log.rawDebug(`Recording sandbox buffers in ${this._recordBuffersDir}`, this._logMeta);
+      log.rawInfo(`Recording sandbox buffers in ${this._recordBuffersDir}`, this._logMeta);
       fs.mkdirSync(this._recordBuffersDir, { recursive: true });
     }
   }
@@ -257,8 +259,7 @@ export class NSandbox implements ISandbox {
       const { data, numBytes } = await this._pyCallWait(funcName, startTime);
       this._lastResponseNumBytes = numBytes;
       return data;
-    }
-    finally {
+    } finally {
       clearTimeout(slowCallCheck);
     }
   }
@@ -289,23 +290,27 @@ export class NSandbox implements ISandbox {
    * stdout, and stderr.
    */
   private _initializeMinimalPipeMode(sandboxProcess: SandboxProcess) {
-    log.rawDebug("3-pipe Sandbox started", this._logMeta);
+    log.rawInfo("3-pipe Sandbox started", this._logMeta);
     if (!this.childProc) {
       throw new Error("child process required");
     }
     if (sandboxProcess.dataToSandboxDescriptor) {
       this._streamToSandbox =
         (this.childProc.stdio as Stream[])[sandboxProcess.dataToSandboxDescriptor] as Writable;
-    }
-    else {
-      this._streamToSandbox = this.childProc.stdin!;
+    } else {
+      if (!this.childProc.stdin) {
+        throw new Error("stdin required");
+      }
+      this._streamToSandbox = this.childProc.stdin;
     }
     if (sandboxProcess.dataFromSandboxDescriptor) {
       this._streamFromSandbox =
         (this.childProc.stdio as Stream[])[sandboxProcess.dataFromSandboxDescriptor];
-    }
-    else {
-      this._streamFromSandbox = this.childProc.stdout!;
+    } else {
+      if (!this.childProc.stdout) {
+        throw new Error("stdout required");
+      }
+      this._streamFromSandbox = this.childProc.stdout;
     }
     this._initializeStreamEvents();
   }
@@ -316,7 +321,7 @@ export class NSandbox implements ISandbox {
    * to have a clean, separate data channel, when supported.
    */
   private _initializeFivePipeMode(sandboxProcess: SandboxProcess) {
-    log.rawDebug("5-pipe Sandbox started", this._logMeta);
+    log.rawInfo("5-pipe Sandbox started", this._logMeta);
     if (!this.childProc) {
       throw new Error("child process required");
     }
@@ -345,7 +350,13 @@ export class NSandbox implements ISandbox {
       sandboxStderrLogger(data);
     });
 
-    this._streamFromSandbox.on("data", data => this._onSandboxData(data));
+    this._streamFromSandbox.on("data", (data) => {
+      try {
+        this._onSandboxData(data);
+      } catch (err) {
+        this._streamFromSandbox.emit("error", err);
+      }
+    });
     this._streamFromSandbox.on("end", () => this._onSandboxClose());
     this._streamFromSandbox.on("error", (err) => {
       log.rawError(`Sandbox error reading: ${err}`, this._logMeta);
@@ -364,11 +375,9 @@ export class NSandbox implements ISandbox {
       return await new Promise((resolve, reject) => {
         this._pendingReads.push([resolve, reject]);
       });
-    }
-    catch (e) {
+    } catch (e) {
       throw new sandboxUtil.SandboxError(e.message);
-    }
-    finally {
+    } finally {
       if (this._logTimes) {
         log.rawDebug("NSandbox pyCall", {
           ...this._logMeta,
@@ -392,9 +401,8 @@ export class NSandbox implements ISandbox {
     const expected = this._isWriteClosed;
     this._close();
     if (expected) {
-      log.rawDebug(`Sandbox exited with code ${code} signal ${signal}`, this._logMeta);
-    }
-    else {
+      log.rawInfo(`Sandbox exited with code ${code} signal ${signal}`, this._logMeta);
+    } else {
       log.rawWarn(`Sandbox unexpectedly exited with code ${code} signal ${signal}`, this._logMeta);
     }
   }
@@ -419,8 +427,7 @@ export class NSandbox implements ISandbox {
     }
     if (this._streamToSandbox) {
       return this._streamToSandbox.write(buf);
-    }
-    else {
+    } else {
       if (!this._dataToSandbox) {
         throw new Error("no way to send data to sandbox");
       }
@@ -476,8 +483,7 @@ export class NSandbox implements ISandbox {
       // Handle calls FROM the sandbox.
       if (!Array.isArray(data) || data.length === 0) {
         log.rawWarn("Sandbox invalid call from the sandbox", this._logMeta);
-      }
-      else {
+      } else {
         const fname = data[0];
         const args = data.slice(1);
         log.rawDebug(`Sandbox got call to ${fname} (${args.length} args)`, this._logMeta);
@@ -493,21 +499,18 @@ export class NSandbox implements ISandbox {
             this._sendData(sandboxUtil.EXC, err.toString());
           })
           .catch((err) => {
-            log.rawDebug(`Sandbox sending response failed: ${err}`, this._logMeta);
+            log.rawWarn(`Sandbox sending response failed: ${err}`, this._logMeta);
           });
       }
-    }
-    else {
+    } else {
       // Handle return values for calls made to the sandbox.
       const resolvePair = this._pendingReads.shift();
       if (resolvePair) {
         if (msgCode === sandboxUtil.EXC) {
           resolvePair[1](new Error(data));
-        }
-        else if (msgCode === sandboxUtil.DATA) {
+        } else if (msgCode === sandboxUtil.DATA) {
           resolvePair[0]({ data, numBytes });
-        }
-        else {
+        } else {
           log.rawWarn("Sandbox invalid message from sandbox", this._logMeta);
         }
       }
@@ -573,15 +576,13 @@ export class NSandboxCreator implements ISandboxCreator {
   }) {
     const flavor = options.defaultFlavor;
     if (!isFlavor(flavor)) {
-      const variants = create.getSandboxVariants?.();
+      const variants = getCreate().getSandboxVariants?.();
       if (!variants?.[flavor]) {
         throw new Error(`Unrecognized sandbox flavor: ${flavor}`);
-      }
-      else {
+      } else {
         this._spawner = variants[flavor];
       }
-    }
-    else {
+    } else {
       this._spawner = spawners[flavor];
     }
     this._flavor = flavor;
@@ -629,14 +630,162 @@ const hasRunsc = checkCommandExists("runsc");
 const hasSandboxExec = checkCommandExists("sandbox-exec");
 
 /**
+ * Returns available sandbox options with their detection status.
+ * Note: this doesn't check if those commands actually work, it just checks if they are reachable by us.
+ */
+export function getAvailableSandboxes(): SandboxInfo[] {
+  const pyodideCheck = _checkPyodideAvailable();
+  return [
+    {
+      flavor: "gvisor",
+      available: hasRunsc,
+      unavailableReason: hasRunsc ? undefined : "runsc binary not found",
+      effective: true,
+      functional: false,
+      configured: true,
+      lastSuccessfulStep: "none",
+    },
+    {
+      flavor: "pyodide",
+      available: pyodideCheck.available,
+      unavailableReason: pyodideCheck.reason,
+      effective: true,
+      functional: false,
+      configured: true,
+      lastSuccessfulStep: "none",
+    },
+    {
+      flavor: "macSandboxExec",
+      available: hasSandboxExec,
+      unavailableReason: hasSandboxExec ? undefined : "sandbox-exec not found (macOS only)",
+      effective: true,
+      functional: false,
+      configured: true,
+      lastSuccessfulStep: "none",
+    },
+    {
+      flavor: "unsandboxed",
+      available: true,
+      effective: false,
+      functional: true,
+      configured: false,
+      lastSuccessfulStep: "none",
+    },
+  ];
+}
+
+function _checkPyodideAvailable(): { available: boolean; reason?: string } {
+  try {
+    const base = getUnpackedAppRoot();
+    const scriptPath = path.resolve(base, "sandbox", "pyodide", "pipe.js");
+    if (!fs.existsSync(scriptPath)) {
+      return { available: false, reason: "Pyodide runtime not installed" };
+    }
+    if (!checkPyodideDeno()) {
+      return { available: false, reason: "Deno binary not found (npm deno package not installed)" };
+    }
+    return { available: true };
+  } catch (e) {
+    return { available: false, reason: String(e) };
+  }
+}
+
+/**
+ * Test whether a sandbox works by creating one, running a Python call, and shutting it down.
+ * Returns a SandboxInfo with full lifecycle details.
+ *
+ * @param flavor - The sandbox flavor to test (e.g. "gvisor", "pyodide", "unsandboxed").
+ *   If not provided, uses `getCreate().NSandbox()` which provides the deployment-specific
+ *   default (e.g. grist-desktop may default to pyodide, core defaults to unsandboxed).
+ *   That path calls `createSandbox()` internally, which respects GRIST_SANDBOX_FLAVOR.
+ */
+export async function testSandboxFlavor(flavor?: string): Promise<SandboxInfo> {
+  // Start with default values. We assume the sandbox does not work until we prove it does.
+  const info: SandboxInfo = {
+    flavor: resolveSandboxFlavor(flavor) ?? "unknown",
+    configured: false,
+    functional: false,
+    effective: false,
+    lastSuccessfulStep: "none",
+  };
+  let sandbox: ISandbox | undefined;
+  try {
+    // Step 1: Create a sandbox. If a flavor is given, create that exact flavor.
+    // If no flavor is given, use the deployment's default (through getCreate().NSandbox).
+    const options: ISandboxCreationOptions = {
+      comment: "test",
+      logCalls: false,
+      logTimes: false,
+      preferredPythonVersion: "3",
+    };
+    sandbox = flavor ?
+      createConcreteSandbox(flavor, options) :
+      getCreate().NSandbox(options);
+    // The actual flavor may differ from what we asked for, so update it.
+    info.flavor = sandbox.getFlavor();
+    info.configured = info.flavor !== "unsandboxed";
+    info.lastSuccessfulStep = "create";
+
+    // Step 2: Run a simple Python call to check if the sandbox can execute code.
+    // Give up after 10 seconds if it takes too long.
+    const timeoutProm = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("Sandbox test timed out after 10s")), 10000).unref(),
+    );
+    const result = await Promise.race([sandbox.pyCall("get_version"), timeoutProm]);
+    if (typeof result !== "number") {
+      throw new Error(`Expected a number: ${result}`);
+    }
+    info.lastSuccessfulStep = "use";
+
+    // Step 3: Stop the sandbox. If we get here, everything worked.
+    await sandbox.shutdown();
+    sandbox = undefined;
+    info.lastSuccessfulStep = "all";
+    info.functional = true;
+    info.effective = !["skip", "unsandboxed"].includes(info.flavor);
+  } catch (e) {
+    // If any step fails, save the error. The lastSuccessfulStep tells us where it broke.
+    info.error = String(e);
+  } finally {
+    // If the sandbox is still running (e.g. after an error), make sure we stop it.
+    if (sandbox) {
+      try {
+        await sandbox.shutdown();
+      } catch (e) {
+        const shutdownError = `Sandbox shutdown failed: ${String(e)}`;
+        info.error = info.error ? `${info.error}; ${shutdownError}` : shutdownError;
+      }
+    }
+  }
+  return info;
+}
+
+/**
+ * Resolve a flavor string to a specific sandbox flavor. This is used to interpret the "sandboxed" and
+ * "skip" flavors during testing.
+ */
+function resolveSandboxFlavor(flavor?: string): string | undefined {
+  if (flavor === "skip") {
+    return "unsandboxed";
+  } else if (flavor === "sandboxed") {
+    switch (true) {
+      case hasRunsc: return "gvisor";
+      case hasSandboxExec: return "macSandboxExec";
+      default: return "pyodide";
+    }
+  } else {
+    return flavor;
+  }
+}
+
+/**
  * Currently for sandboxing use gvisor if available, otherwise
  * try native sandboxing on macs, otherwise fall back on pyodide.
  */
 function sandboxed(options: ISandboxOptions): SandboxProcess {
   if (hasRunsc) {
     return gvisor(options);
-  }
-  else if (hasSandboxExec) {
+  } else if (hasSandboxExec) {
     return macSandboxExec(options);
   }
   return pyodide(options);
@@ -685,6 +834,11 @@ function unsandboxed(options: ISandboxOptions): SandboxProcess {
 }
 
 function pyodide(options: ISandboxOptions): SandboxProcess {
+  const pyodideSettings = getPyodideSettings(options);
+  const {
+    cwd, dataFromSandboxDescriptor, dataToSandboxDescriptor, scriptPath, stdio,
+  } = pyodideSettings;
+
   if (options.minimalPipeMode === false) {
     throw new Error("pyodide only supports 3-pipe operation");
   }
@@ -698,7 +852,7 @@ function pyodide(options: ISandboxOptions): SandboxProcess {
   // in this case, so we just use a different pipe. There's a different
   // problem with stdout, with the same solution.
   const spawnOptions = {
-    stdio: ["ignore", "ignore", "pipe", "ipc", "pipe", "pipe"] as ("pipe" | "ipc")[],
+    stdio,
     env: {
       PYTHONPATH: paths.engine,
       IMPORTDIR: options.importDir,
@@ -708,33 +862,31 @@ function pyodide(options: ISandboxOptions): SandboxProcess {
       ...getWrappingEnv(options),
     },
   };
-  const base = getUnpackedAppRoot();
-  const scriptPath = path.join(base, "sandbox", "pyodide", "pipe.js");
-  const cwd = path.join(process.cwd(), "sandbox");
 
   let child: ChildProcess;
 
-  if (options.command) {
+  const command = options.command ?? pyodideSettings.command;
+  if (command) {
     const args = [
+      ...pyodideSettings.args,
+
       ...options.testSandboxArgs,
       // Ignore options.pythonArgs - no python process runs for pyodide
-      "--",
       scriptPath,
       ...(options.comment ? [options.comment] : []),
       ...(options.appendArgs ?? []),
     ];
-    log.rawDebug("Launching Pyodide sandbox via spawn", { command: options.command, args, cwd, spawnOptions });
+    log.rawInfo("Launching Pyodide sandbox via spawn", { command: options.command, args, cwd, spawnOptions });
     child = spawn(
-      options.command,
+      command,
       args,
-      { cwd, ...spawnOptions },
+      { cwd, ...spawnOptions, env: cleanEnv(spawnOptions.env) },
     );
-  }
-  else {
-    log.rawDebug("Launching Pyodide sandbox via fork", { scriptPath, cwd, spawnOptions });
+  } else {
+    log.rawInfo("Launching Pyodide sandbox via fork", { scriptPath, cwd, spawnOptions });
     child = fork(
       scriptPath,
-      { cwd, ...spawnOptions },
+      { cwd, ...spawnOptions, env: cleanEnv(spawnOptions.env) },
     );
   }
 
@@ -742,18 +894,8 @@ function pyodide(options: ISandboxOptions): SandboxProcess {
     name: "pyodide",
     child,
     control: () => new DirectProcessControl(child, options.logMeta),
-    dataToSandboxDescriptor: 4,  // Cannot use normal descriptor, node
-    // makes it non-blocking. Can be worked around in linux and osx, but
-    // for windows just using a different file descriptor seems simplest.
-    // In the sandbox, calling async methods from emscripten code is
-    // possible but would require more changes to the data engine code
-    // than seems reasonable at this time. The top level sandbox.run
-    // can be tweaked to step operations, which actually works for a
-    // lot of things, but not for cases where the sandbox calls back
-    // into node (e.g. for column type guessing). TLDR: just switching
-    // to FD 4 and reading synchronously is more practical solution.
-    dataFromSandboxDescriptor: 5, // There's an equally long but different
-    // story about why stdout is a bit messed up under pyodide right now.
+    dataToSandboxDescriptor,
+    dataFromSandboxDescriptor,
   };
 }
 
@@ -772,8 +914,7 @@ function gvisor(options: ISandboxOptions): SandboxProcess {
       // utility in sandbox/gvisor/run.py to run it.
       which.sync("runsc");
       command = "sandbox/gvisor/run.py";
-    }
-    catch (e) {
+    } catch (e) {
       // Otherwise, don't try any heroics, user will need to
       // explicitly set the command.
       throw new Error("runsc not found");
@@ -842,7 +983,10 @@ function gvisor(options: ISandboxOptions): SandboxProcess {
   // For gvisor under ptrace, main work is done by a traced process identifiable as
   // being labeled "exe" and having a parent also labeled "exe".
   const recognizeTracedProcess = (p: ProcessInfo) => {
-    return p.label.includes("exe") && p.parentLabel.includes("exe");
+    // Since, at least, gVisor 20260831.0, running the sentry process embedded is no longer possible.
+    const isSentryProcess = (s: string) => s.includes("exe") || s.includes("gvisor_sentry");
+
+    return isSentryProcess(p.label) && isSentryProcess(p.parentLabel);
   };
   // The traced process is managed by a regular process called "runsc-sandbox"
   const recognizeSandboxProcess = (p: ProcessInfo) => {
@@ -911,7 +1055,7 @@ function docker(options: ISandboxOptions): SandboxProcess {
     ...commandParts,
     ...pythonArgs,
     ...appendArgs,
-  ]);
+  ], { env: cleanEnv() });
   log.rawDebug("cannot do process control via docker yet", { ...options.logMeta });
   return { name: "docker", child, control: () => new NoProcessControl(child) };
 }
@@ -938,7 +1082,7 @@ function macSandboxExec(options: ISandboxOptions): SandboxProcess {
   };
   const command = findPython(options.command);
   const realPath = realpathSync(command);
-  log.rawDebug("macSandboxExec found a python", { ...options.logMeta, command: realPath });
+  log.rawInfo("macSandboxExec found a python", { ...options.logMeta, command: realPath });
 
   // Prepare sandbox profile
   const profile: string[] = [];
@@ -1011,7 +1155,7 @@ function macSandboxExec(options: ISandboxOptions): SandboxProcess {
   const profileString = profile.join("\n");
   const child = spawn("/usr/bin/sandbox-exec",
     [...options.testSandboxArgs, "-p", profileString, command, ...pythonArgs, ...appendArgs],
-    { cwd, env });
+    { cwd, env: cleanEnv(env) });
   return {
     name: "macSandboxExec",
     child,
@@ -1185,6 +1329,22 @@ function getCommandArgsFromEnv() {
 }
 
 /**
+ * Create a sandbox for a specific flavor, without reading GRIST_SANDBOX_FLAVOR.
+ */
+export function createConcreteSandbox(flavor: string, options: ISandboxCreationOptions): ISandbox {
+  const args = getCommandArgsFromEnv();
+  const preferredPythonVersion = options.preferredPythonVersion || "3";
+  const creator = new NSandboxCreator({
+    defaultFlavor: flavor,
+    command: getCommandFromEnv(preferredPythonVersion),
+    commandArgs: args.args,
+    commandAppendArgs: args.extraArgs,
+    preferredPythonVersion,
+  });
+  return creator.create(options);
+}
+
+/**
  * Create a sandbox. The defaultFlavorSpec is a guide to which sandbox
  * to create, based on the desired python version. Examples:
  *   unsandboxed               # no sandboxing
@@ -1198,22 +1358,14 @@ function getCommandArgsFromEnv() {
  * TODO: This machinery can likely be removed now.
  */
 export function createSandbox(defaultFlavorSpec: string, options: ISandboxCreationOptions): ISandbox {
-  const flavors = (process.env.GRIST_SANDBOX_FLAVOR || defaultFlavorSpec).split(",");
+  const flavors = (getSandboxFlavor() || defaultFlavorSpec).split(",");
   const preferredPythonVersion = options.preferredPythonVersion || "3";
   for (const flavorAndVersion of flavors) {
     const parts = flavorAndVersion.trim().split(":", 2);
     const flavor = parts[parts.length - 1];
     const version = parts.length === 2 ? parts[0] : "*";
     if (preferredPythonVersion === version || version === "*" || !preferredPythonVersion) {
-      const args = getCommandArgsFromEnv();
-      const creator = new NSandboxCreator({
-        defaultFlavor: flavor,
-        command: getCommandFromEnv(preferredPythonVersion),
-        commandArgs: args.args,
-        commandAppendArgs: args.extraArgs,
-        preferredPythonVersion,
-      });
-      return creator.create(options);
+      return createConcreteSandbox(flavor, options);
     }
   }
   throw new Error("Failed to create a sandbox");
@@ -1227,18 +1379,19 @@ export function createSandbox(defaultFlavorSpec: string, options: ISandboxCreati
 function realpathSync(src: string) {
   try {
     return fs.realpathSync(src);
-  }
-  catch (e) {
+  } catch (e) {
     return src;
   }
 }
 
-function adjustedSpawn(cmd: string, args: string[], options?: SpawnOptionsWithoutStdio) {
+function adjustedSpawn(cmd: string, args: string[], options: SpawnOptionsWithoutStdio = {}) {
+  // Pass only own environment variables through to the subprocess (see cleanEnv).
+  // With no options.env, cleanEnv defaults to process.env, as spawn would.
+  options = { ...options, env: cleanEnv(options.env) };
   const oomScoreAdj = process.env.GRIST_SANDBOX_OOM_SCORE_ADJ;
   if (oomScoreAdj) {
     return spawn("choom", ["-n", oomScoreAdj, "--", cmd, ...args], options);
-  }
-  else {
+  } else {
     return spawn(cmd, args, options);
   }
 }
@@ -1247,8 +1400,7 @@ function checkCommandExists(cmd: string) {
   try {
     which.sync(cmd);
     return true;
-  }
-  catch (e) {
+  } catch (e) {
     if (!String(e).match(/not found/)) {
       throw e;
     }

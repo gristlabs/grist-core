@@ -14,10 +14,10 @@ describe("DuplicateDocument", function() {
 
     // Open the share menu and click item to work on a copy.
     await driver.find(".test-tb-share").click();
-    await driver.find(".test-save-copy").click();
+    await driver.findWait(".test-save-copy", 1000).click();
 
     // Should not allow saving a copy to an empty name.
-    await driver.findWait(".test-modal-dialog", 1000);
+    await gu.waitForCopyDialog();
     const nameElem = await driver.findWait(".test-copy-dest-name:focus", 200);
     await nameElem.sendKeys(Key.DELETE);
     assert.equal(await driver.find(".test-modal-confirm").getAttribute("disabled"), "true");
@@ -42,7 +42,7 @@ describe("DuplicateDocument", function() {
 
     // Open the share menu and click item to work on a copy.
     await driver.find(".test-tb-share").click();
-    await driver.find(".test-work-on-copy").click();
+    await driver.findWait(".test-work-on-copy", 1000).click();
 
     await gu.waitForUrl(/~/);
     await gu.waitForDocToLoad();
@@ -58,10 +58,10 @@ describe("DuplicateDocument", function() {
   it("should allow saving the fork as a new copy", async function() {
     // Make a change to the fork to ensure it's saved.
     await gu.getCell({ col: "A", rowNum: 1 }).click();
-    await driver.sendKeys("hello to duplicates", Key.ENTER);
+    await gu.enterCell("hello to duplicates");
 
     await driver.find(".test-tb-share").click();
-    await driver.find(".test-save-copy").click();
+    await driver.findWait(".test-save-copy", 1000).click();
     await gu.completeCopy({ destName: "DuplicateTest2", destWorkspace: "Test Workspace" });
     urlId = (await gu.getCurrentUrlId())!;
 
@@ -75,20 +75,20 @@ describe("DuplicateDocument", function() {
       this.skip();
     }
     await driver.find(".test-tb-share").click();
-    await driver.find(".test-save-copy").click();
-    await driver.findWait(".test-modal-dialog", 1000);
+    await driver.findWait(".test-save-copy", 1000).click();
+    await gu.waitForCopyDialog();
     assert.equal(await driver.find(".test-copy-dest-name").value(), "DuplicateTest2 (copy)");
     assert.equal(await driver.find(".test-copy-dest-org").isPresent(), true);
     await driver.find(".test-copy-dest-org .test-select-open").click();
     assert.includeMembers(await gu.findOpenMenuAllItems("li", el => el.getText()),
       ["Personal", "Test Grist", "Test2 Grist"]);
-    await driver.sendKeys(Key.ESCAPE);
+    await gu.closeOpenMenu();
 
     // Check the list of workspaces in org
     await driver.findWait(".test-copy-dest-workspace .test-select-open", 1000).click();
     assert.includeMembers(await gu.findOpenMenuAllItems("li", el => el.getText()),
       ["Home", "Test Workspace"]);
-    await driver.sendKeys(Key.ESCAPE);
+    await gu.closeOpenMenu();
 
     // Switch the org and check that workspaces get updated.
     await driver.find(".test-copy-dest-org .test-select-open").click();
@@ -111,8 +111,8 @@ describe("DuplicateDocument", function() {
     await session2.loadDoc(`/doc/${urlId}`);
 
     await driver.find(".test-tb-share").click();
-    await driver.find(".test-save-copy").click();
-    await driver.findWait(".test-modal-dialog", 1000);
+    await driver.findWait(".test-save-copy", 1000).click();
+    await gu.waitForCopyDialog();
     assert.equal(await driver.find(".test-copy-dest-name").value(), "DuplicateTest2 (copy)");
     // No choice of orgs
     await gu.waitForServer();
@@ -149,8 +149,8 @@ describe("DuplicateDocument", function() {
     await session2.loadDoc(`/doc/${urlId}`);
 
     await driver.find(".test-tb-share").click();
-    await driver.find(".test-save-copy").click();
-    await driver.findWait(".test-modal-dialog", 1000);
+    await driver.findWait(".test-save-copy", 1000).click();
+    await gu.waitForCopyDialog();
     assert.equal(await driver.find(".test-copy-dest-name").value(), "DuplicateTest2 (copy)");
 
     // We can now switch between orgs.
@@ -194,8 +194,8 @@ describe("DuplicateDocument", function() {
 
     // Open the "Duplicate Document" dialog.
     await driver.find(".test-tb-share").click();
-    await driver.find(".test-save-copy").click();
-    await driver.findWait(".test-modal-dialog", 1000);
+    await driver.findWait(".test-save-copy", 1000).click();
+    await gu.waitForCopyDialog();
     assert.equal(await driver.find(".test-copy-dest-name").value(), "DuplicateTest2 (copy)");
 
     // Switching to personal org shows no workspaces but no errors either.
@@ -228,8 +228,8 @@ describe("DuplicateDocument", function() {
     await gu.waitForServer();
 
     await driver.find(".test-tb-share").click();
-    await driver.find(".test-save-copy").click();
-    await driver.findWait(".test-modal-dialog", 1000);
+    await driver.findWait(".test-save-copy", 1000).click();
+    await gu.waitForCopyDialog();
     await driver.find(".test-save-as-template").click();
     await gu.completeCopy({ destName: "DuplicateTest3", destWorkspace: "Test Workspace" });
 

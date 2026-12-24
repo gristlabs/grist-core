@@ -1,13 +1,14 @@
 import { ClientScope } from "app/client/components/ClientScope";
 import { guessTimezone } from "app/client/lib/guessTimezone";
 import { HomePluginManager } from "app/client/lib/HomePluginManager";
-import { ImportSourceElement } from "app/client/lib/ImportSourceElement";
+import { ImportSourceElement } from "app/client/lib/imports/ImportSourceElement";
 import { localStorageObs } from "app/client/lib/localStorageObs";
 import { AppModel, reportError } from "app/client/models/AppModel";
 import { reportMessage, UserError } from "app/client/models/errors";
 import { urlState } from "app/client/models/gristUrlState";
 import { getUserPrefObs } from "app/client/models/UserPrefs";
 import { ownerName } from "app/client/models/WorkspaceInfo";
+import { DELAY_BEFORE_SPINNER_MS } from "app/client/ui2018/loaders";
 import { IHomePage, isFeatureEnabled } from "app/common/gristUrls";
 import { isLongerThan } from "app/common/gutil";
 import { SortPref, UserOrgPrefs, ViewPref } from "app/common/Prefs";
@@ -18,8 +19,6 @@ import { Document, Organization, RenameDocOptions, Workspace } from "app/common/
 import { bundleChanges, Computed, Disposable, Observable, subscribe } from "grainjs";
 import flatten from "lodash/flatten";
 import sortBy from "lodash/sortBy";
-
-const DELAY_BEFORE_SPINNER_MS = 500;
 
 export interface HomeModel {
   // PageType value, one of the discriminated union values used by AppModel.
@@ -113,11 +112,9 @@ export class HomeModelImpl extends Disposable implements HomeModel, ViewSettings
             .filter(w => !w.isSupportWorkspace)
             .map(w => w.docs),
         );
-      }
-      else if (ws) {
+      } else if (ws) {
         return ws.docs;
-      }
-      else {
+      } else {
         return [];
       }
     },
@@ -180,8 +177,7 @@ export class HomeModelImpl extends Disposable implements HomeModel, ViewSettings
       const viewSettings = makeLocalViewSettings(null, "all");
       this.currentSort = viewSettings.currentSort;
       this.currentView = viewSettings.currentView;
-    }
-    else {
+    } else {
       // Preference for sorting. Defaults to 'name'. Saved to server on write.
       this.currentSort = Computed.create(this, this._userOrgPrefs,
         (use, prefs) => SortPref.parse(prefs?.docMenuSort) || "name")
@@ -383,8 +379,7 @@ export class HomeModelImpl extends Disposable implements HomeModel, ViewSettings
     let templateWss: Workspace[] = [];
     try {
       templateWss = await this._app.api.getTemplates();
-    }
-    catch {
+    } catch {
       reportError("Failed to load templates");
     }
     if (this.isDisposed()) { return null; }
@@ -416,8 +411,7 @@ export class HomeModelImpl extends Disposable implements HomeModel, ViewSettings
       if (this.isDisposed()) { return; }
 
       this.onboardingTutorial.set(doc);
-    }
-    catch (e) {
+    } catch (e) {
       console.error(e);
       reportError("Failed to load welcome tutorial");
     }

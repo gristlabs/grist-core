@@ -1,68 +1,53 @@
 import { concatenateSummaries, summarizeAction } from "app/common/ActionSummarizer";
-import { createEmptyActionSummary } from "app/common/ActionSummary";
 import { QueryFilters } from "app/common/ActiveDocAPI";
 import { ApiError } from "app/common/ApiError";
 import { BrowserSettings } from "app/common/BrowserSettings";
 import {
   BulkColValues,
-  ColValues,
   fromTableDataAction,
   TableColValues,
   TableRecordValue,
   UserAction,
 } from "app/common/DocActions";
 import { DocData } from "app/common/DocData";
-import {
-  DocState,
-  DocStateComparison,
-  DocStates,
-} from "app/common/DocState";
+import { DocState, DocStateComparison, DocStates } from "app/common/DocState";
+import { ErrorWithCode } from "app/common/ErrorWithCode";
 import { INITIAL_FIELDS_COUNT } from "app/common/Forms";
 import {
   extractTypeFromColType,
   getReferencedTableId,
   isBlankValue,
   isFullReferencingType,
+  isHiddenCol,
   isRaisedException,
 } from "app/common/gristTypes";
 import { buildUrlId, parseUrlId, SHARE_KEY_PREFIX } from "app/common/gristUrls";
-import { isAffirmative, safeJsonParse, timeoutReached } from "app/common/gutil";
-import { SchemaTypes } from "app/common/schema";
-import { SortFunc } from "app/common/SortFunc";
-import { Sort } from "app/common/SortSpec";
-import { MetaRowRecord } from "app/common/TableData";
-import { WebhookFields } from "app/common/Triggers";
-import TriggersTI from "app/common/Triggers-ti";
+import { isAffirmative, isNonNullish, safeJsonParse } from "app/common/gutil";
+import { schema, SchemaTypes } from "app/common/schema";
+import { MetaRowRecord, MetaTableData } from "app/common/TableData";
 import {
   ArchiveUploadResult,
   CreatableArchiveFormats,
   DocReplacementOptions,
+  ExpandTableOption,
   NEW_DOCUMENT_CODE,
 } from "app/common/UserAPI";
+import { WidgetType } from "app/common/widgetTypes";
 import { Document } from "app/gen-server/entity/Document";
 import { Workspace } from "app/gen-server/entity/Workspace";
-import { HomeDBManager, makeDocAuthResult } from "app/gen-server/lib/homedb/HomeDBManager";
+import { forwardDocApiRequest, getDocWorkerInternalUrl } from "app/gen-server/lib/DocApiProxy";
+import { HomeDBManager } from "app/gen-server/lib/homedb/HomeDBManager";
 import { QueryResult } from "app/gen-server/lib/homedb/Interfaces";
 import * as Types from "app/plugin/DocApiTypes";
 import DocApiTypesTI from "app/plugin/DocApiTypes-ti";
-import { GristObjCode } from "app/plugin/GristData";
+import { CellFormatType } from "app/plugin/GristAPI";
+import GristApiTI from "app/plugin/GristAPI-ti";
 import GristDataTI from "app/plugin/GristData-ti";
 import { OpOptions } from "app/plugin/TableOperations";
-import {
-  handleSandboxErrorOnPlatform,
-  TableOperationsImpl,
-  TableOperationsPlatform,
-} from "app/plugin/TableOperationsImpl";
-import {
-  ActiveDoc,
-  colIdToRef as colIdToReference,
-  getRealTableId,
-  tableIdToRef,
-} from "app/server/lib/ActiveDoc";
-import { appSettings } from "app/server/lib/AppSettings";
+import { TableOperationsImpl, TableOperationsPlatform } from "app/plugin/TableOperationsImpl";
+import { ActiveDoc, getRealTableId } from "app/server/lib/ActiveDoc";
 import { getDocPoolIdFromDocInfo } from "app/server/lib/AttachmentStore";
 import {
-  getConfiguredAttachmentStoreConfigs,
   getConfiguredStandardAttachmentStore,
   IAttachmentStoreProvider,
 } from "app/server/lib/AttachmentStoreProvider";
@@ -70,17 +55,26 @@ import {
   assertAccess,
   getAuthorizedUserId,
   getOrSetDocAuth,
-  getTransitiveHeaders,
   getUserId,
   isAnonymousUser,
   RequestWithLogin,
 } from "app/server/lib/Authorizer";
-import { DocManager } from "app/server/lib/DocManager";
+import { DocApiTriggers } from "app/server/lib/DocApiTriggers";
+import { DocApiUsageTracker } from "app/server/lib/DocApiUsageTracker";
 import {
-  docSessionFromRequest,
-  makeExceptionalDocSession,
-  OptDocSession,
-} from "app/server/lib/DocSession";
+  applyQueryParameters,
+  confirmDocIdForRead,
+  getCellFormatParameter,
+  getErrorPlatform,
+  getQueryParameters,
+  handleSandboxError,
+  QueryParameters,
+  validate,
+  validateCore,
+  WithDocHandler,
+} from "app/server/lib/DocApiUtils";
+import { DocManager } from "app/server/lib/DocManager";
+import { docSessionFromRequest, makeExceptionalDocSession, OptDocSession } from "app/server/lib/DocSession";
 import { DocWorker } from "app/server/lib/DocWorker";
 import { IDocWorkerMap } from "app/server/lib/DocWorkerMap";
 import { DownloadOptions, parseExportParameters } from "app/server/lib/Export";
@@ -88,16 +82,18 @@ import { downloadDSV } from "app/server/lib/ExportDSV";
 import { collectTableSchemaInFrictionlessFormat } from "app/server/lib/ExportTableSchema";
 import { streamXLSX } from "app/server/lib/ExportXLSX";
 import { expressWrap } from "app/server/lib/expressWrap";
-import { filterDocumentInPlace } from "app/server/lib/filterUtils";
+import { filterDocumentInPlace, makeFilterOptions } from "app/server/lib/filterUtils";
 import { googleAuthTokenMiddleware } from "app/server/lib/GoogleAuth";
 import { exportToDrive } from "app/server/lib/GoogleExport";
 import { GristServer } from "app/server/lib/GristServer";
+import { getAnonPlaygroundEnabled } from "app/server/lib/gristSettings";
 import { HashUtil } from "app/server/lib/HashUtil";
 import { makeForkIds } from "app/server/lib/idUtils";
 import log from "app/server/lib/log";
 import {
   getDocId,
   getDocScope,
+  getExtraAttachmentOptions,
   getScope,
   integerParam,
   isParameterOn,
@@ -109,13 +105,15 @@ import {
   stringParam,
 } from "app/server/lib/requestUtils";
 import { runSQLQuery } from "app/server/lib/runSQLQuery";
-import { ServerColumnGetters } from "app/server/lib/ServerColumnGetters";
 import { localeFromRequest } from "app/server/lib/ServerLocale";
 import { getDocSessionShare } from "app/server/lib/sessionUtils";
-import { isUrlAllowed, WebhookAction, WebHookSecret } from "app/server/lib/Triggers";
 import {
-  fetchDoc, globalUploadSet, handleOptionalUpload, handleUpload,
-  makeAccessId, parseMultipartFormRequest,
+  fetchDoc,
+  globalUploadSet,
+  handleOptionalUpload,
+  handleUpload,
+  makeAccessId,
+  parseMultipartFormRequest,
 } from "app/server/lib/uploads";
 
 import * as assert from "assert";
@@ -125,87 +123,37 @@ import contentDisposition from "content-disposition";
 import { Application, NextFunction, Request, RequestHandler, Response } from "express";
 import * as _ from "lodash";
 import LRUCache from "lru-cache";
+import * as mimeTypes from "mime-types";
 import * as moment from "moment";
-import fetch from "node-fetch";
 import * as t from "ts-interface-checker";
-import { Checker } from "ts-interface-checker";
-import { v4 as uuidv4 } from "uuid";
-
-// This is NOT the number of docs that can be handled at a time.
-// It's a very generous upper bound of what that number might be.
-// If there are more docs than this for which API requests are being regularly made at any moment,
-// then the _dailyUsage cache may become unreliable and users may be able to exceed their allocated requests.
-const MAX_ACTIVE_DOCS_USAGE_CACHE = 1000;
-
-// Maximum amount of time that a webhook endpoint can hold the mutex for in withDocTriggersLock.
-const MAX_DOC_TRIGGERS_LOCK_MS = 15_000;
-
-type WithDocHandler = (activeDoc: ActiveDoc, req: RequestWithLogin, resp: Response) => Promise<void>;
 
 // Schema validators for api endpoints that creates or updates records.
 const {
   RecordsPatch, RecordsPost, RecordsPut,
+  RecordsListPost,
   ColumnsPost, ColumnsPatch, ColumnsPut,
   SqlPost,
   TablesPost, TablesPatch,
   SetAttachmentStorePost,
-} = t.createCheckers(DocApiTypesTI, GristDataTI);
+} = t.createCheckers(DocApiTypesTI, GristDataTI, GristApiTI);
 
-for (const checker of [RecordsPatch, RecordsPost, RecordsPut, ColumnsPost, ColumnsPatch,
+for (const checker of [RecordsPatch, RecordsPost, RecordsPut, RecordsListPost, ColumnsPost, ColumnsPatch,
   SqlPost, TablesPost, TablesPatch]) {
   checker.setReportedPath("body");
 }
 
-// Schema validators for api endpoints that creates or updates records.
-const {
-  WebhookPatch,
-  WebhookSubscribe,
-  WebhookSubscribeCollection,
-} = t.createCheckers(TriggersTI);
-
-/**
- * Middleware for validating request's body with a Checker instance.
- */
-function validate(checker: Checker): RequestHandler {
-  return (req, res, next) => {
-    validateCore(checker, req, req.body);
-    next();
-  };
-}
-
-function validateCore(checker: Checker, req: Request, body: any) {
-  try {
-    checker.check(body);
-  }
-  catch (err) {
-    log.warn(`Error during api call to ${req.path}: Invalid payload: ${String(err)}`);
-    throw new ApiError("Invalid payload", 400, { userError: String(err) });
-  }
-}
-
 export class DocWorkerApi {
-  // Map from docId to number of requests currently being handled for that doc
-  private _currentUsage = new Map<string, number>();
-
-  // Map from (docId, time period) combination produced by docPeriodicApiUsageKey
-  // to number of requests previously served for that combination.
-  // We multiply by 5 because there are 5 relevant keys per doc at any time (current/next day/hour and current minute).
-  private _dailyUsage = new LRUCache<string, number>({ max: 5 * MAX_ACTIVE_DOCS_USAGE_CACHE });
-
-  // Cap on the number of requests that can be outstanding on a single
-  // document via the rest doc api. When this limit is exceeded,
-  // incoming requests receive an immediate reply with status 429.
-  private _maxParallelRequestsPerDoc = appSettings.section("docApi").flag("maxParallelRequestsPerDoc")
-    .requireInt({
-      envVar: "GRIST_MAX_PARALLEL_REQUESTS_PER_DOC",
-      defaultValue: 10,
-      minValue: 0,
-    });
+  private _tracker: DocApiUsageTracker;
 
   constructor(private _app: Application, private _docWorker: DocWorker,
     private _docWorkerMap: IDocWorkerMap, private _docManager: DocManager,
     private _dbManager: HomeDBManager, private _attachmentStoreProvider: IAttachmentStoreProvider,
-    private _grist: GristServer) {}
+    private _grist: GristServer, tracker?: DocApiUsageTracker) {
+    this._tracker = tracker ?? new DocApiUsageTracker({
+      getRedisClient: () => this._docWorkerMap.getRedisClient(),
+      telemetry: this._grist.getTelemetry(),
+    });
+  }
 
   /**
    * Adds endpoints for the doc api.
@@ -221,43 +169,46 @@ export class DocWorkerApi {
       next();
     });
 
+    // Add middleware that permits OAuth tokens on some endpoints (when OAuth support is present).
+    this._grist.create.addOAuthMiddleware(this._app, ["doc"]);
+
     // Some endpoints require the admin
     const requireInstallAdmin = this._grist.getInstallAdmin().getMiddlewareRequireAdmin();
 
     // check document exists (not soft deleted) and user can view it
-    const canView = expressWrap(this._assertAccess.bind(this, "viewers", false));
+    const canView = expressWrap(this._assertAccess.bind(this, "viewers", {}));
     // check document exists (not soft deleted) and user can edit it
-    const canEdit = expressWrap(this._assertAccess.bind(this, "editors", false));
+    const canEdit = expressWrap(this._assertAccess.bind(this, "editors", {}));
+    // as canEdit, for operations that leave the document unchanged, such as reloading it.
+    // These stay available while the document is held read-only.
+    const canEditNotWriting = expressWrap(this._assertAccess.bind(this, "editors", { writes: false }));
     const checkAnonymousCreation = expressWrap(this._checkAnonymousCreation.bind(this));
-    const isOwner = expressWrap(this._assertAccess.bind(this, "owners", false));
+    // Owner access says nothing about whether an endpoint writes, so owner-only endpoints
+    // say which they are. Reads stay available while the document is held read-only.
+    const isOwnerRead = expressWrap(this._assertAccess.bind(this, "owners", {}));
+    const isOwnerWrite = expressWrap(this._assertAccess.bind(this, "owners", { writes: true }));
     // check user can edit document, with soft-deleted and disabled documents being acceptable
-    const canEditMaybeRemovedOrDisabled = expressWrap(this._assertAccess.bind(this, "editors", true));
+    const canEditMaybeRemovedOrDisabled =
+      expressWrap(this._assertAccess.bind(this, "editors", { allowRemovedOrDisabled: true }));
     // converts google code to access token and adds it to request object
     const decodeGoogleToken = expressWrap(googleAuthTokenMiddleware.bind(null));
 
-    // Middleware to limit number of outstanding requests per document.  Will also
-    // handle errors like expressWrap would.
-    const throttled = this._apiThrottle.bind(this);
+    const throttled = this._tracker.throttle.bind(this._tracker);
 
     const withDoc = (callback: WithDocHandler) => throttled(this._requireActiveDoc(callback));
 
-    // Like withDoc, but only one such callback can run at a time per active doc.
-    // This is used for webhook endpoints to prevent simultaneous changes to configuration
-    // or clearing queues which could lead to weird problems.
-    const withDocTriggersLock = (callback: WithDocHandler) => withDoc(
-      async (activeDoc: ActiveDoc, req: RequestWithLogin, resp: Response) =>
-        await activeDoc.triggersLock.runExclusive(async () => {
-          // We don't want to hold the mutex indefinitely so that if one call gets stuck
-          // (especially while trying to apply user actions which are stalled by a full queue)
-          // another call which would clear a queue, disable a webhook, or fix something related
-          // can eventually succeed.
-          if (await timeoutReached(MAX_DOC_TRIGGERS_LOCK_MS, callback(activeDoc, req, resp), { rethrow: true })) {
-            log.rawError(`Webhook endpoint timed out, releasing mutex`,
-              { method: req.method, path: req.path, docId: activeDoc.docName });
-          }
-        }),
-    );
-
+    // Endpoints that aren't part of grist-core, but still need an ActiveDoc, are registered
+    // here so that they get the same access middleware as the ones below.
+    this._grist.create.addExtraDocWorkerEndpoints?.(this._grist, {
+      app: this._app,
+      dbManager: this._dbManager,
+      docWorkerMap: this._docWorkerMap,
+      canView,
+      canEdit,
+      isOwnerRead,
+      isOwnerWrite,
+      withDoc,
+    });
     // Apply user actions to a document.
     this._app.post("/api/docs/:docId/apply", canEdit, withDoc(async (activeDoc, req, res) => {
       const parseStrings = !isAffirmative(req.query.noparse);
@@ -269,7 +220,8 @@ export class DocWorkerApi {
       activeDoc: ActiveDoc,
       tableId: string,
       filters: QueryFilters,
-      params: QueryParameters & { immediate?: boolean }) {
+      params: QueryParameters & { immediate?: boolean },
+    ) {
       // Option to skip waiting for document initialization.
       const immediate = isAffirmative(params.immediate);
       if (!Object.keys(filters).every(col => Array.isArray(filters[col]))) {
@@ -302,25 +254,24 @@ export class DocWorkerApi {
         optTableId?: string;
         includeHidden?: boolean;
         includeId?: boolean;
+        cellFormat?: CellFormatType;
       },
     ): TableRecordValue[] {
       const fieldNames = Object.keys(columnData).filter((k) => {
         if (!opts?.includeId && k === "id") {
           return false;
         }
-        if (
-          !opts?.includeHidden &&
-          (k === "manualSort" || k.startsWith("gristHelper_"))
-        ) {
+        if (!opts?.includeHidden && isHiddenCol(k)) {
           return false;
         }
         return true;
       });
+      const keepExceptions = (opts?.cellFormat === "typed");
       return columnData.id.map((id, index) => {
         const result: TableRecordValue = { id, fields: {} };
         for (const key of fieldNames) {
           let value = columnData[key][index];
-          if (isRaisedException(value)) {
+          if (!keepExceptions && isRaisedException(value)) {
             _.set(result, ["errors", key], (value as string[])[1]);
             value = null;
           }
@@ -331,7 +282,8 @@ export class DocWorkerApi {
     }
 
     async function getTableRecords(
-      activeDoc: ActiveDoc, req: RequestWithLogin, opts?: { optTableId?: string; includeHidden?: boolean },
+      activeDoc: ActiveDoc, req: RequestWithLogin,
+      opts?: { optTableId?: string; includeHidden?: boolean, cellFormat?: CellFormatType },
     ): Promise<TableRecordValue[]> {
       const columnData = await getTableData(activeDoc, req, opts?.optTableId);
       return asRecords(columnData, opts);
@@ -347,154 +299,24 @@ export class DocWorkerApi {
     // Get the specified table in record-oriented format
     this._app.get("/api/docs/:docId/tables/:tableId/records", canView,
       withDoc(async (activeDoc, req, res) => {
+        const cellFormat = getCellFormatParameter(req);
         const records = await getTableRecords(activeDoc, req,
-          { includeHidden: isAffirmative(req.query.hidden) },
+          { includeHidden: isAffirmative(req.query.hidden), cellFormat },
         );
         res.json({ records });
       }),
     );
 
-    const registerWebhook = async (activeDoc: ActiveDoc, req: RequestWithLogin, webhook: WebhookFields) => {
-      if (activeDoc.isFork) {
-        throw new ApiError("Unsaved document copies cannot have webhooks", 400);
-      }
-
-      const { fields, url, authorization } = await getWebhookSettings(activeDoc, req, null, webhook);
-      if (!fields.eventTypes?.length) {
-        throw new ApiError(`eventTypes must be a non-empty array`, 400);
-      }
-      if (!isUrlAllowed(url)) {
-        throw new ApiError("Provided url is forbidden", 403);
-      }
-      if (!fields.tableRef) {
-        throw new ApiError(`tableId is required`, 400);
-      }
-
-      const unsubscribeKey = uuidv4();
-      const webhookSecret: WebHookSecret = { unsubscribeKey, url, authorization };
-      const secretValue = JSON.stringify(webhookSecret);
-      const webhookId = (await this._dbManager.addSecret(secretValue, activeDoc.docName)).id;
-
-      try {
-        const webhookAction: WebhookAction = { type: "webhook", id: webhookId };
-        const sandboxRes = await handleSandboxError("_grist_Triggers", [], activeDoc.applyUserActions(
-          docSessionFromRequest(req),
-          [["AddRecord", "_grist_Triggers", null, {
-            enabled: true,
-            ...fields,
-            actions: JSON.stringify([webhookAction]),
-          }]]));
-        return {
-          unsubscribeKey,
-          triggerId: sandboxRes.retValues[0],
-          webhookId,
-        };
-      }
-      catch (err) {
-        // remove webhook
-        await this._dbManager.removeWebhook(webhookId, activeDoc.docName, "", false);
-        throw err;
-      }
-      finally {
-        await activeDoc.sendWebhookNotification();
-      }
-    };
-
-    const removeWebhook = async (activeDoc: ActiveDoc, req: RequestWithLogin, res: Response) => {
-      const { unsubscribeKey } = req.body as WebhookSubscription;
-      const webhookId = req.params.webhookId ?? req.body.webhookId;
-
-      // owner does not need to provide unsubscribeKey
-      const checkKey = !(await this._isOwner(req));
-      const triggerRowId = activeDoc.triggers.getWebhookTriggerRecord(webhookId).id;
-      // Validate unsubscribeKey before deleting trigger from document
-      await this._dbManager.removeWebhook(webhookId, activeDoc.docName, unsubscribeKey, checkKey);
-      activeDoc.triggers.webhookDeleted(webhookId);
-
-      await handleSandboxError("_grist_Triggers", [], activeDoc.applyUserActions(
-        docSessionFromRequest(req),
-        [["RemoveRecord", "_grist_Triggers", triggerRowId]]));
-
-      await activeDoc.sendWebhookNotification();
-
-      res.json({ success: true });
-    };
-
-    async function getWebhookSettings(activeDoc: ActiveDoc, req: RequestWithLogin,
-      webhookId: string | null, webhook: WebhookFields) {
-      const metaTables = await getMetaTables(activeDoc, req);
-      const tablesTable = activeDoc.docData!.getMetaTable("_grist_Tables");
-      const trigger = webhookId ? activeDoc.triggers.getWebhookTriggerRecord(webhookId) : undefined;
-      let currentTableId = trigger ? tablesTable.getValue(trigger.tableRef, "tableId")! : undefined;
-      const { url, authorization, eventTypes, watchedColIds, isReadyColumn, name } = webhook;
-      const tableId = await getRealTableId(req.params.tableId || webhook.tableId, { metaTables });
-
-      const fields: Partial<SchemaTypes["_grist_Triggers"]> = {};
-
-      if (url && !isUrlAllowed(url)) {
-        throw new ApiError("Provided url is forbidden", 403);
-      }
-
-      if (eventTypes) {
-        if (!eventTypes.length) {
-          throw new ApiError(`eventTypes must be a non-empty array`, 400);
-        }
-        fields.eventTypes = [GristObjCode.List, ...eventTypes];
-      }
-
-      if (tableId !== undefined) {
-        if (watchedColIds) {
-          if (tableId !== currentTableId && currentTableId) {
-            // if the tableId changed, we need to reset the watchedColIds
-            fields.watchedColRefList = [GristObjCode.List];
-          }
-          else {
-            if (!tableId) {
-              throw new ApiError(`Cannot find columns "${watchedColIds}" because table is not known`, 404);
-            }
-            fields.watchedColRefList = [GristObjCode.List, ...watchedColIds
-              .filter(colId => colId.trim() !== "")
-              .map(
-                (colId) => { return colIdToReference(metaTables, tableId, colId.trim().replace(/^\$/, "")); },
-              )];
-          }
-        }
-        else {
-          fields.watchedColRefList = [GristObjCode.List];
-        }
-        fields.tableRef = tableIdToRef(metaTables, tableId);
-        currentTableId = tableId;
-      }
-
-      if (isReadyColumn !== undefined) {
-        // When isReadyColumn is defined let's explicitly change the ready column to the new col
-        // id, null or empty string being a special case that unsets it.
-        if (isReadyColumn !== null && isReadyColumn !== "") {
-          if (!currentTableId) {
-            throw new ApiError(`Cannot find column "${isReadyColumn}" because table is not known`, 404);
-          }
-          fields.isReadyColRef = colIdToReference(metaTables, currentTableId, isReadyColumn);
-        }
-        else {
-          fields.isReadyColRef = 0;
-        }
-      }
-      else if (tableId) {
-        // When isReadyColumn is undefined but tableId was changed, let's unset the ready column
-        fields.isReadyColRef = 0;
-      }
-
-      // assign other field properties
-      Object.assign(fields, _.pick(webhook, ["enabled", "memo"]));
-      if (name) {
-        fields.label = name;
-      }
-      return {
-        fields,
-        url,
-        authorization,
-      };
-    }
+    // Get the specified table in record-oriented format, with parameters in the POST body.
+    this._app.post("/api/docs/:docId/tables/:tableId/records/list", canView, validate(RecordsListPost),
+      withDoc(async (activeDoc, req, res) => {
+        const params = req.body as Types.RecordsListPost;
+        const tableId = await getRealTableId(req.params.tableId, { activeDoc, req });
+        const columnData = await readTable(req, activeDoc, tableId, params.filter ?? {}, params);
+        const records = asRecords(columnData, { includeHidden: params.hidden, cellFormat: params.cellFormat });
+        res.json({ records });
+      }),
+    );
 
     // Get the columns of the specified table in recordish format
     this._app.get("/api/docs/:docId/tables/:tableId/columns", canView,
@@ -510,14 +332,11 @@ export class DocWorkerApi {
     // Get the tables of the specified document in recordish format
     this._app.get("/api/docs/:docId/tables", canView,
       withDoc(async (activeDoc, req, res) => {
-        const records = await getTableRecords(activeDoc, req, { optTableId: "_grist_Tables" });
-        const tables: Types.RecordWithStringId[] = records.map(record => ({
-          id: String(record.fields.tableId),
-          fields: {
-            ..._.omit(record.fields, "tableId"),
-            tableRef: record.id,
-          },
-        })).filter(({ id }) => id);
+        const expand = optStringParam(req.query.expand, "expand")?.split(",") ?? [];
+        const expandOptions = ExpandTableOption.checkAll(expand);
+        const includeHidden = isAffirmative(req.query.hidden);
+        const tables = await handleSandboxError("", [],
+          activeDoc.getTables(docSessionFromRequest(req), expandOptions, includeHidden));
         res.json({ tables });
       }),
     );
@@ -527,6 +346,13 @@ export class DocWorkerApi {
     this._app.post("/api/docs/:docId/attachments", canEdit, withDoc(async (activeDoc, req, res) => {
       const uploadResult = await handleUpload(req, res);
       res.json(await activeDoc.addAttachments(docSessionFromRequest(req), uploadResult.uploadId));
+    }));
+
+    // Doc-scoped upload: registers an upload in globalUploadSet on the doc-owning worker.
+    // The resulting uploadId is then consumable on this same worker.
+    // DocApiProxy ensures requests land on the right worker, even when a load balancer sends it to a different node.
+    this._app.post("/api/docs/:docId/uploads", canView, withDoc(async (activeDoc, req, res) => {
+      res.json(await handleUpload(req, res));
     }));
 
     // Select the fields from an attachment record that we want to return to the user,
@@ -548,11 +374,12 @@ export class DocWorkerApi {
     }));
 
     // Starts transferring all attachments to the named store, if it exists.
-    this._app.post("/api/docs/:docId/attachments/transferAll", isOwner, withDoc(async (activeDoc, req, res) => {
-      await activeDoc.startTransferringAllAttachmentsToDefaultStore();
-      // Respond with the current status to allow for immediate UI updates.
-      res.json(await activeDoc.attachmentTransferStatus());
-    }));
+    this._app.post("/api/docs/:docId/attachments/transferAll", isOwnerWrite,
+      withDoc(async (activeDoc, req, res) => {
+        await activeDoc.startTransferringAllAttachmentsToDefaultStore();
+        // Respond with the current status to allow for immediate UI updates.
+        res.json(await activeDoc.attachmentTransferStatus());
+      }));
 
     // Returns the status of any current / pending attachment transfers
     this._app.get("/api/docs/:docId/attachments/transferStatus", canView, withDoc(async (activeDoc, req, res) => {
@@ -568,7 +395,7 @@ export class DocWorkerApi {
       }),
     );
 
-    this._app.post("/api/docs/:docId/attachments/store", isOwner, validate(SetAttachmentStorePost),
+    this._app.post("/api/docs/:docId/attachments/store", isOwnerWrite, validate(SetAttachmentStorePost),
       withDoc(async (activeDoc, req, res) => {
         const body = req.body as Types.SetAttachmentStorePost;
         if (body.type === "internal") {
@@ -590,9 +417,9 @@ export class DocWorkerApi {
       }),
     );
 
-    this._app.get("/api/docs/:docId/attachments/stores", isOwner,
+    this._app.get("/api/docs/:docId/attachments/stores", isOwnerRead,
       withDoc(async (activeDoc, req, res) => {
-        const configs = await getConfiguredAttachmentStoreConfigs();
+        const configs = this._attachmentStoreProvider.listAllConfigs();
         const labels: Types.AttachmentStoreDesc[] = configs.map(c => ({ label: c.label }));
         res.json({ stores: labels });
       }),
@@ -618,11 +445,16 @@ export class DocWorkerApi {
 
       try {
         await archive.packInto(res, { endDestStream: false });
-      }
-      catch (err) {
+      } catch (err) {
+        if (!res.headersSent) {
+          // Nothing streamed yet, so report a regular error response.
+          res.removeHeader("Content-Type");
+          res.removeHeader("Content-Disposition");
+          throw err;
+        }
+
         // This only behaves sensibly if the 'download' attribute is on the <a> tag.
         // Otherwise you get a poor user experience, such as:
-        // - No data written to the stream: open a new tab with a 500 error.
         // - Destroy the stream: open a new tab with a connection reset error.
         // - Return some data without res.destroy(): download shows as successful, despite being corrupt.
         // Sending headers then resetting the connection shows as 'Download failed', regardless of the
@@ -635,15 +467,14 @@ export class DocWorkerApi {
         };
         if (err?.code === "ERR_STREAM_PREMATURE_CLOSE") {
           log.rawWarn("Client closed archive download stream before completion", meta);
-        }
-        else {
+        } else {
           log.rawError(`Error while packing attachment archive: ${err.stack ?? err.message}`, meta);
         }
       }
       res.end();
     }));
 
-    this._app.post("/api/docs/:docId/attachments/archive", isOwner, withDoc(async (activeDoc, req, res) => {
+    this._app.post("/api/docs/:docId/attachments/archive", isOwnerWrite, withDoc(async (activeDoc, req, res) => {
       let archivePromise: Promise<ArchiveUploadResult> | undefined;
 
       await parseMultipartFormRequest(
@@ -663,8 +494,7 @@ export class DocWorkerApi {
       // Await this here to ensure errors are thrown.
       try {
         res.json(await archivePromise);
-      }
-      catch (err) {
+      } catch (err) {
         if (err instanceof Error && err.message === "Unexpected end of data") {
           throw new Error("File is not a valid .tar");
         }
@@ -675,32 +505,48 @@ export class DocWorkerApi {
     // Returns cleaned metadata for a given attachment ID (i.e. a rowId in _grist_Attachments table).
     this._app.get("/api/docs/:docId/attachments/:attId", canView, withDoc(async (activeDoc, req, res) => {
       const attId = integerParam(req.params.attId, "attId");
-      const attRecord = activeDoc.getAttachmentMetadata(attId);
+      const options = getExtraAttachmentOptions(req);
+      const attRecord = await activeDoc.getAttachmentMetadata(docSessionFromRequest(req), attId, options);
       res.json(cleanAttachmentRecord(attRecord));
     }));
 
     // Responds with attachment contents, with suitable Content-Type and Content-Disposition.
     this._app.get("/api/docs/:docId/attachments/:attId/download", canView, withDoc(async (activeDoc, req, res) => {
       const attId = integerParam(req.params.attId, "attId");
-      const tableId = optStringParam(req.params.tableId, "tableId");
-      const colId = optStringParam(req.params.colId, "colId");
-      const rowId = optIntegerParam(req.params.rowId, "rowId");
-      if ((tableId || colId || rowId) && !(tableId && colId && rowId)) {
-        throw new ApiError("define all of tableId, colId and rowId, or none.", 400);
-      }
-      const attRecord = activeDoc.getAttachmentMetadata(attId);
-      const cell = (tableId && colId && rowId) ? { tableId, colId, rowId } : undefined;
+      const options = getExtraAttachmentOptions(req);
+      // getAttachmentData below will throw if user does not have access to attachment.
+      const attRecord = activeDoc.getAttachmentMetadataWithoutAccessControl(attId);
       const fileIdent = attRecord.fileIdent as string;
       const ext = path.extname(fileIdent);
+
+      // Only text/html is forced to download, kept as a blocklist for backward compatibility.
+      // Other types can also run script when navigated to directly (e.g. SVG, XHTML); the CSP
+      // sandbox header below is the real mitigation. This should eventually flip to an allowlist
+      // of known-inert types (images, PDF, plain text).
+      let inline = isAffirmative(req.query.inline);
+      if (mimeTypes.lookup(ext) === "text/html") { inline = false; }
+
+      const nameOverride = optStringParam(req.query.name, "name");
       const origName = attRecord.fileName as string;
-      const fileName = ext ? path.basename(origName, path.extname(origName)) + ext : origName;
-      const fileData = await activeDoc.getAttachmentData(docSessionFromRequest(req), attRecord, { cell });
-      res.status(200)
-        .type(ext)
-        // Construct a content-disposition header of the form 'attachment; filename="NAME"'
-        .set("Content-Disposition", contentDisposition(fileName, { type: "attachment" }))
-        .set("Cache-Control", "private, max-age=3600")
-        .send(fileData);
+      const derivedName = ext ? path.basename(origName, path.extname(origName)) + ext : origName;
+      const fileName = nameOverride ?? derivedName;
+
+      try {
+        const fileData = await activeDoc.getAttachmentData(docSessionFromRequest(req), attRecord, options);
+        res.status(200)
+          .type(ext)
+          .set("Content-Disposition", contentDisposition(fileName, { type: inline ? "inline" : "attachment" }))
+          .set("Cache-Control", "private, max-age=3600")
+          .set("Content-Security-Policy", "sandbox; default-src 'none'")
+          .send(fileData);
+      } catch (e) {
+        // Avoid ACL denials becoming 500 internal server errors.
+        if (e instanceof ErrorWithCode && e.code === "ACL_DENY") {
+          res.status(404).send(e.message);
+          return;
+        }
+        throw e;
+      }
     }));
 
     // Mostly for testing
@@ -708,16 +554,17 @@ export class DocWorkerApi {
       await activeDoc.updateUsedAttachmentsIfNeeded();
       res.json(null);
     }));
-    this._app.post("/api/docs/:docId/attachments/removeUnused", isOwner, withDoc(async (activeDoc, req, res) => {
-      const expiredOnly = isAffirmative(req.query.expiredonly);
-      const verifyFiles = isAffirmative(req.query.verifyfiles);
-      await activeDoc.removeUnusedAttachments(expiredOnly);
-      if (verifyFiles) {
-        await verifyAttachmentFiles(activeDoc);
-      }
-      res.json(null);
-    }));
-    this._app.post("/api/docs/:docId/attachments/verifyFiles", isOwner, withDoc(async (activeDoc, req, res) => {
+    this._app.post("/api/docs/:docId/attachments/removeUnused", isOwnerWrite,
+      withDoc(async (activeDoc, req, res) => {
+        const expiredOnly = isAffirmative(req.query.expiredonly);
+        const verifyFiles = isAffirmative(req.query.verifyfiles);
+        await activeDoc.removeUnusedAttachments(expiredOnly);
+        if (verifyFiles) {
+          await verifyAttachmentFiles(activeDoc);
+        }
+        res.json(null);
+      }));
+    this._app.post("/api/docs/:docId/attachments/verifyFiles", isOwnerRead, withDoc(async (activeDoc, req, res) => {
       await verifyAttachmentFiles(activeDoc);
       res.json(null);
     }));
@@ -856,20 +703,17 @@ export class DocWorkerApi {
           // in case it is broken in some way.  It is convenient to be able to download
           // broken files for diagnosis/recovery.
           return await this._docWorker.downloadDoc(req, res, this._docManager.storageManager, filename);
-        }
-        catch (e) {
+        } catch (e) {
           if (e.message?.match(/does not exist yet/)) {
             // The document has never been seen on file system / s3.  It may be new, so
             // we try again after having created an ActiveDoc for the document.
             await this._getActiveDoc(req);
             return this._docWorker.downloadDoc(req, res, this._docManager.storageManager, filename);
-          }
-          else {
+          } else {
             throw e;
           }
         }
-      }
-      else {
+      } else {
         // If the user is not an owner, we load the document as an ActiveDoc, and then
         // check if the user has download permissions.
         const activeDoc = await this._getActiveDoc(req);
@@ -893,12 +737,7 @@ export class DocWorkerApi {
       const srcDocId = stringParam(req.body.srcDocId, "srcDocId");
       if (srcDocId !== req.specialPermit?.otherDocId) { throw new Error("access denied"); }
       const fname = await this._docManager.storageManager.prepareFork(srcDocId, docId);
-      await filterDocumentInPlace(docSessionFromRequest(req), fname, {
-        removeData: false,
-        removeHistory: false,
-        removeFullCopiesSpecialRight: true,
-        markAction: true,
-      });
+      await filterDocumentInPlace(docSessionFromRequest(req), fname, makeFilterOptions());
       res.json({ srcDocId, docId });
     }));
 
@@ -991,8 +830,7 @@ export class DocWorkerApi {
           }) as "first" | "none" | "all" | undefined,
           allowEmptyRequire: isAffirmative(req.query.allow_empty_require),
         };
-        await ops.upsert(body.records, options);
-        res.json(null);
+        res.json(await ops.upsert(body.records, options));
       }),
     );
 
@@ -1017,8 +855,7 @@ export class DocWorkerApi {
           if (id) {
             updateActions.push(["UpdateRecord", "_grist_Tables_column", id, col.fields]);
             updatedColumnsIds.add(id);
-          }
-          else {
+          } else {
             addActions.push(["AddVisibleColumn", tableId, col.id, col.fields]);
           }
         }
@@ -1027,7 +864,7 @@ export class DocWorkerApi {
           const columns = await handleSandboxError("", [],
             activeDoc.getTableCols(docSessionFromRequest(req), tableId));
           const columnsToRemove = columns
-            .map(col => col.fields.colRef as number)
+            .map(col => col.fields.colRef)
             .filter(colRef => !updatedColumnsIds.has(colRef));
 
           return ["BulkRemoveRecord", "_grist_Tables_column", columnsToRemove];
@@ -1057,107 +894,9 @@ export class DocWorkerApi {
       }),
     );
 
-    // Add a new webhook and trigger
-    this._app.post("/api/docs/:docId/webhooks", isOwner, validate(WebhookSubscribeCollection),
-      withDocTriggersLock(async (activeDoc, req, res) => {
-        const registeredWebhooks: WebhookSubscription[] = [];
-        for (const webhook of req.body.webhooks) {
-          const registeredWebhook = await registerWebhook(activeDoc, req, webhook.fields);
-          registeredWebhooks.push(registeredWebhook);
-        }
-        res.json({ webhooks: registeredWebhooks.map((rw) => {
-          return { id: rw.webhookId };
-        }) });
-      }),
-    );
-
-    /**
-     @deprecated please call to POST /webhooks instead, this endpoint is only for sake of backward
-        compatibility
-     */
-    this._app.post("/api/docs/:docId/tables/:tableId/_subscribe", isOwner, validate(WebhookSubscribe),
-      withDocTriggersLock(async (activeDoc, req, res) => {
-        const registeredWebhook = await registerWebhook(activeDoc, req, req.body);
-        res.json(registeredWebhook);
-      }),
-    );
-
-    // Clears all outgoing webhooks in the queue for this document.
-    this._app.delete("/api/docs/:docId/webhooks/queue", isOwner,
-      withDocTriggersLock(async (activeDoc, req, res) => {
-        await activeDoc.clearWebhookQueue();
-        await activeDoc.sendWebhookNotification();
-        this._logClearAllWebhookQueueEvents(activeDoc, req);
-        res.json({ success: true });
-      }),
-    );
-
-    // Remove webhook and trigger created above
-    this._app.delete("/api/docs/:docId/webhooks/:webhookId", isOwner,
-      withDocTriggersLock(removeWebhook),
-    );
-
-    /**
-     @deprecated please call to DEL /webhooks instead, this endpoint is only for sake of backward
-        compatibility
-     */
-    this._app.post("/api/docs/:docId/tables/:tableId/_unsubscribe", canEdit,
-      withDocTriggersLock(removeWebhook),
-    );
-
-    // Update a webhook
-    this._app.patch(
-      "/api/docs/:docId/webhooks/:webhookId", isOwner, validate(WebhookPatch),
-      withDocTriggersLock(async (activeDoc, req, res) => {
-        const docId = activeDoc.docName;
-        const webhookId = req.params.webhookId;
-        const { fields, url, authorization } = await getWebhookSettings(activeDoc, req, webhookId, req.body);
-        if (fields.enabled === false) {
-          await activeDoc.clearSingleWebhookQueue(webhookId);
-        }
-
-        const triggerRowId = activeDoc.triggers.getWebhookTriggerRecord(webhookId).id;
-
-        // update url and authorization header in homedb
-        if (url || authorization) {
-          await this._dbManager.updateWebhookUrlAndAuth({ id: webhookId, docId, url, auth: authorization });
-          activeDoc.triggers.webhookDeleted(webhookId); // clear cache
-        }
-
-        // then update document
-        if (Object.keys(fields).length) {
-          await handleSandboxError("_grist_Triggers", [], activeDoc.applyUserActions(
-            docSessionFromRequest(req),
-            [["UpdateRecord", "_grist_Triggers", triggerRowId, fields]]));
-        }
-
-        await activeDoc.sendWebhookNotification();
-
-        res.json({ success: true });
-      }),
-    );
-
-    // Clears a single webhook in the queue for this document.
-    this._app.delete("/api/docs/:docId/webhooks/queue/:webhookId", isOwner,
-      withDocTriggersLock(async (activeDoc, req, res) => {
-        const webhookId = req.params.webhookId;
-        await activeDoc.clearSingleWebhookQueue(webhookId);
-        await activeDoc.sendWebhookNotification();
-        this._logClearWebhookQueueEvents(activeDoc, req, webhookId);
-        res.json({ success: true });
-      }),
-    );
-
-    // Lists all webhooks and their current status in the document.
-    this._app.get("/api/docs/:docId/webhooks", isOwner,
-      withDocTriggersLock(async (activeDoc, req, res) => {
-        res.json(await activeDoc.webhooksSummary());
-      }),
-    );
-
     // Reload a document forcibly (in fact this closes the doc, it will be automatically
     // reopened on use).
-    this._app.post("/api/docs/:docId/force-reload", canEdit, async (req, res) => {
+    this._app.post("/api/docs/:docId/force-reload", canEditNotWriting, async (req, res) => {
       const mreq = req as RequestWithLogin;
       const activeDoc = await this._getActiveDoc(mreq);
       const document = activeDoc.doc || { id: activeDoc.docName };
@@ -1193,8 +932,7 @@ export class DocWorkerApi {
       if (data) {
         if (permanent) {
           this._logDeleteDocumentEvents(req, data);
-        }
-        else {
+        } else {
           this._logRemoveDocumentEvents(req, data);
         }
       }
@@ -1206,9 +944,9 @@ export class DocWorkerApi {
       await this._toggleDisabledStatus(req, res, "disable");
     }));
 
-    // POST /api/docs/:did/enable
+    // POST /api/docs/:docId/enable
     // Enables the specified doc if it was previously disabled
-    this._app.post("/api/docs/:did/enable", requireInstallAdmin, expressWrap(async (req, res) => {
+    this._app.post("/api/docs/:docId/enable", requireInstallAdmin, expressWrap(async (req, res) => {
       await this._toggleDisabledStatus(req, res, "enable");
     }));
 
@@ -1218,12 +956,12 @@ export class DocWorkerApi {
       res.json({ snapshots });
     }));
 
-    this._app.get("/api/docs/:docId/usersForViewAs", isOwner, withDoc(async (activeDoc, req, res) => {
+    this._app.get("/api/docs/:docId/usersForViewAs", isOwnerRead, withDoc(async (activeDoc, req, res) => {
       const docSession = docSessionFromRequest(req);
       res.json(await activeDoc.getUsersForViewAs(docSession));
     }));
 
-    this._app.post("/api/docs/:docId/snapshots/remove", isOwner, withDoc(async (activeDoc, req, res) => {
+    this._app.post("/api/docs/:docId/snapshots/remove", isOwnerWrite, withDoc(async (activeDoc, req, res) => {
       const docSession = docSessionFromRequest(req);
       const snapshotIds = req.body.snapshotIds as string[];
       if (snapshotIds) {
@@ -1253,7 +991,7 @@ export class DocWorkerApi {
       throw new Error("please specify snapshotIds to remove");
     }));
 
-    this._app.post("/api/docs/:docId/flush", canEdit, throttled(async (req, res) => {
+    this._app.post("/api/docs/:docId/flush", canEditNotWriting, throttled(async (req, res) => {
       const activeDocPromise = this._getActiveDocIfAvailable(req);
       if (!activeDocPromise) {
         // Only need to flush if doc is actually open.
@@ -1273,14 +1011,13 @@ export class DocWorkerApi {
     // Optionally accepts a `group` query param for updating the document's group prior
     // to (possible) reassignment. A blank string unsets the current group, if any.
     // (Requires a special permit.)
-    this._app.post("/api/docs/:docId/assign", canEdit, throttled(async (req, res) => {
+    this._app.post("/api/docs/:docId/assign", canEditNotWriting, throttled(async (req, res) => {
       const docId = getDocId(req);
       const group = optStringParam(req.query.group, "group");
       if (group !== undefined && req.specialPermit?.action === "assign-doc") {
         if (group.trim() === "") {
           await this._docWorkerMap.removeDocGroup(docId);
-        }
-        else {
+        } else {
           await this._docWorkerMap.updateDocGroup(docId, group);
         }
       }
@@ -1310,27 +1047,18 @@ export class DocWorkerApi {
       if (req.body.sourceDocId) {
         options.sourceDocId = await this._confirmDocIdForRead(req, String(req.body.sourceDocId));
         // Make sure that if we wanted to download the full source, we would be allowed.
-        const homeUrl = this._grist.getHomeInternalUrl(`/api/docs/${options.sourceDocId}/download?dryrun=1`);
-        const result = await fetch(homeUrl, {
-          method: "GET",
-          headers: {
-            ...getTransitiveHeaders(req, { includeOrigin: false }),
-            "Content-Type": "application/json",
-          },
-        });
+        const result = await forwardDocApiRequest(
+          await getDocWorkerInternalUrl(this._docWorkerMap, options.sourceDocId), req,
+          { method: "GET", subpath: `/api/docs/${options.sourceDocId}/download?dryrun=1` });
         if (result.status !== 200) {
-          const jsonResult = await result.json();
+          const jsonResult = JSON.parse(result.text);
           throw new ApiError(jsonResult.error, result.status);
         }
         // We should make sure the source document has flushed recently.
         // It may not be served by the same worker, so work through the api.
-        await fetch(this._grist.getHomeInternalUrl(`/api/docs/${options.sourceDocId}/flush`), {
-          method: "POST",
-          headers: {
-            ...getTransitiveHeaders(req, { includeOrigin: false }),
-            "Content-Type": "application/json",
-          },
-        });
+        await forwardDocApiRequest(
+          await getDocWorkerInternalUrl(this._docWorkerMap, options.sourceDocId), req,
+          { method: "POST", subpath: `/api/docs/${options.sourceDocId}/flush` });
         if (req.body.resetTutorialMetadata) {
           const scope = getDocScope(req);
           const tutorialTrunkId = options.sourceDocId;
@@ -1374,7 +1102,7 @@ export class DocWorkerApi {
       res.json(await this._getStates(docSession, activeDoc));
     }));
 
-    this._app.post("/api/docs/:docId/states/remove", isOwner, withDoc(async (activeDoc, req, res) => {
+    this._app.post("/api/docs/:docId/states/remove", isOwnerWrite, withDoc(async (activeDoc, req, res) => {
       const docSession = docSessionFromRequest(req);
       const keep = integerParam(req.body.keep, "keep");
       await activeDoc.deleteActions(docSession, keep);
@@ -1448,6 +1176,12 @@ export class DocWorkerApi {
         comparison: comp,
         retracted,
       });
+      if (!retracted) {
+        // Notify all subscribers of the proposal. This includes changes to an existing proposal;
+        // we may want to distinguish updates to existing proposals later, but for now it's simpler
+        // just to notify subscribers unconditionally.
+        await this._grist.getDocNotificationManager()?.notifySubscribersOfSuggestion(parts.trunkId, proposal);
+      }
       res.json(proposal);
     }));
 
@@ -1509,8 +1243,7 @@ export class DocWorkerApi {
         if (formResult.upload) {
           params.uploadId = formResult.upload.uploadId;
         }
-      }
-      else {
+      } else {
         params = req.body;
       }
 
@@ -1535,7 +1268,7 @@ export class DocWorkerApi {
       const doc = await this._dbManager.getDoc(req);
       const options = await this._getDownloadOptions(req, doc);
       const tableSchema = await collectTableSchemaInFrictionlessFormat(activeDoc, req, options);
-      const apiPath = await this._grist.getResourceUrl(doc, "api");
+      const apiPath = await this._grist.getResourceUrl(doc, { purpose: "api" });
       const query = new URLSearchParams(req.query as { [key: string]: string });
       const tableSchemaPath = `${apiPath}/download/csv?${query.toString()}`;
       res.send({
@@ -1574,10 +1307,6 @@ export class DocWorkerApi {
         await this._getDownloadOptions(req) :
         {
           filename: await this._getDownloadFilename(req),
-          tableId: "",
-          viewSectionId: undefined,
-          filters: [],
-          sortOrder: [],
           header: "label",
         };
       await downloadXLSX(activeDoc, req, res, options);
@@ -1625,8 +1354,7 @@ export class DocWorkerApi {
           uploadId = formResult.upload.uploadId;
         }
         parameters = formResult.parameters || {};
-      }
-      else {
+      } else {
         parameters = req.body;
       }
 
@@ -1642,11 +1370,10 @@ export class DocWorkerApi {
           userId,
           sourceDocumentId,
           workspaceId: integerParam(parameters.workspaceId, "workspaceId"),
-          documentName: stringParam(parameters.documentName, "documentName"),
+          documentName: optStringParam(parameters.documentName, "documentName"),
           asTemplate: optBooleanParam(parameters.asTemplate, "asTemplate"),
         });
-      }
-      else if (uploadId !== undefined) {
+      } else if (uploadId !== undefined) {
         const result = await this._importDocumentToWorkspace(mreq, {
           userId,
           uploadId,
@@ -1656,14 +1383,12 @@ export class DocWorkerApi {
         });
         docId = result.id;
         this._logImportDocumentEvents(mreq, result);
-      }
-      else if (workspaceId !== undefined) {
+      } else if (workspaceId !== undefined) {
         docId = await this._createNewSavedDoc(req, {
           workspaceId: workspaceId,
           documentName: optStringParam(parameters.documentName, "documentName"),
         });
-      }
-      else {
+      } else {
         docId = await this._createNewUnsavedDoc(req, {
           userId,
           browserSettings,
@@ -1681,8 +1406,8 @@ export class DocWorkerApi {
       const docId = await this._copyDocToWorkspace(req, {
         userId,
         sourceDocumentId: stringParam(req.params.docId, "docId"),
-        workspaceId: integerParam(parameters.workspaceId, "workspaceId"),
-        documentName: stringParam(parameters.documentName, "documentName"),
+        workspaceId: optIntegerParam(parameters.workspaceId, "workspaceId"),
+        documentName: optStringParam(parameters.documentName, "documentName"),
         asTemplate: optBooleanParam(parameters.asTemplate, "asTemplate"),
       });
 
@@ -1713,14 +1438,25 @@ export class DocWorkerApi {
           });
         }
 
-        const Views_section = activeDoc.docData.getMetaTable("_grist_Views_section");
+        const metaTables = await activeDoc.fetchMetaTables(docSession);
+        const metaTable = <TableId extends keyof SchemaTypes>(tableId: TableId) =>
+          new MetaTableData(tableId, metaTables[tableId] ?? null, schema[tableId]);
+
+        const Views_section = metaTable("_grist_Views_section");
         const section = Views_section.getRecord(sectionId);
-        if (!section) {
+        if (!section || !section.tableRef || section.parentKey !== WidgetType.Form) {
           throw new ApiError("Form not found", 404, { code: "FormNotFound" });
         }
 
-        const Views_section_field = activeDoc.docData.getMetaTable("_grist_Views_section_field");
-        const Tables_column = activeDoc.docData.getMetaTable("_grist_Tables_column");
+        // Covers both access paths (share and in-doc preview), so a form whose records would be
+        // refused is never served.
+        this._assertFormTableAcceptsRecords({
+          docData: activeDoc.docData,
+          tableRef: section.tableRef,
+        });
+
+        const Views_section_field = metaTable("_grist_Views_section_field");
+        const Tables_column = metaTable("_grist_Tables_column");
         const fields = Views_section_field
           .filterRecords({ parentId: sectionId })
           .filter((f) => {
@@ -1760,7 +1496,7 @@ export class DocWorkerApi {
           return records.map(r => [r.id as number, r.fields[colId]] as const);
         };
 
-        const Tables = activeDoc.docData.getMetaTable("_grist_Tables");
+        const Tables = metaTable("_grist_Tables");
 
         const getRefTableValues = async (col: MetaRowRecord<"_grist_Tables_column">) => {
           const refTableId = getReferencedTableId(col.type);
@@ -1770,8 +1506,7 @@ export class DocWorkerApi {
             if (!refCol) { return []; }
 
             refColId = refCol.colId as string;
-          }
-          else {
+          } else {
             refColId = "id";
           }
           if (!refTableId || typeof refTableId !== "string" || !refColId) { return []; }
@@ -1805,9 +1540,7 @@ export class DocWorkerApi {
           const rawSectionRef = Tables.getRecord(section.tableRef)?.rawViewSectionRef;
           if (!rawSectionRef) { return null; }
 
-          const rawSection = activeDoc.docData!
-            .getMetaTable("_grist_Views_section")
-            .getRecord(rawSectionRef);
+          const rawSection = Views_section.getRecord(rawSectionRef);
           return rawSection?.title ?? null;
         };
 
@@ -1833,11 +1566,10 @@ export class DocWorkerApi {
 
     // GET /api/docs/:docId/timings
     // Checks if timing is on for the document.
-    this._app.get("/api/docs/:docId/timing", isOwner, withDoc(async (activeDoc, req, res) => {
+    this._app.get("/api/docs/:docId/timing", isOwnerRead, withDoc(async (activeDoc, req, res) => {
       if (!activeDoc.isTimingOn) {
         res.json({ status: "disabled" });
-      }
-      else {
+      } else {
         const timing =  await activeDoc.getTimings();
         const status = timing ? "active" : "pending";
         res.json({ status, timing });
@@ -1846,7 +1578,7 @@ export class DocWorkerApi {
 
     // POST /api/docs/:docId/timings/start
     // Start a timing for the document.
-    this._app.post("/api/docs/:docId/timing/start", isOwner, withDoc(async (activeDoc, req, res) => {
+    this._app.post("/api/docs/:docId/timing/start", isOwnerRead, withDoc(async (activeDoc, req, res) => {
       if (activeDoc.isTimingOn) {
         res.status(400).json({ error: `Timing already started for ${activeDoc.docName}` });
         return;
@@ -1858,13 +1590,28 @@ export class DocWorkerApi {
 
     // POST /api/docs/:docId/timings/stop
     // Stop a timing for the document.
-    this._app.post("/api/docs/:docId/timing/stop", isOwner, withDoc(async (activeDoc, req, res) => {
+    this._app.post("/api/docs/:docId/timing/stop", isOwnerRead, withDoc(async (activeDoc, req, res) => {
       if (!activeDoc.isTimingOn) {
         res.status(400).json({ error: `Timing not started for ${activeDoc.docName}` });
         return;
       }
       res.json(await activeDoc.stopTiming());
     }));
+
+    const webhooks = new DocApiTriggers(
+      this._app,
+      this._dbManager,
+    );
+
+    webhooks.addEndpoints({
+      withDoc,
+      checkOwner: this._isOwner.bind(this),
+      middlewares: {
+        isOwnerRead,
+        isOwnerWrite,
+        canEdit,
+      },
+    });
   }
 
   /**
@@ -1905,11 +1652,29 @@ export class DocWorkerApi {
     }
   }
 
+  /**
+   * Throws if the form's table cannot accept new records, which a form exists to create.
+   */
+  private _assertFormTableAcceptsRecords(params: {
+    docData: DocData,
+    tableRef: number,
+  }) {
+    const { docData, tableRef } = params;
+
+    // Use unfiltered metadata so ACLs don't affect errors.
+    const table = docData.getMetaTable("_grist_Tables").getRecord(tableRef);
+    if (!table) { throw new ApiError("Form not found", 404, { code: "FormNotFound" }); }
+
+    if (Boolean(table.summarySourceTable) || Boolean(table.locked)) {
+      throw new ApiError("Form not published", 404, { code: "FormNotPublished" });
+    }
+  }
+
   private async _copyDocToWorkspace(req: Request, options: {
     userId: number,
     sourceDocumentId: string,
-    workspaceId: number,
-    documentName: string,
+    workspaceId?: number,
+    documentName?: string,
     asTemplate?: boolean,
   }): Promise<string> {
     const mreq = req as RequestWithLogin;
@@ -1920,9 +1685,8 @@ export class DocWorkerApi {
     try {
       const accessId = makeAccessId(req, getAuthorizedUserId(req));
       uploadResult = await fetchDoc(this._grist, this._docWorkerMap, sourceDocumentId, req, accessId, asTemplate);
-      globalUploadSet.changeUploadName(uploadResult.uploadId, accessId, `${documentName}.grist`);
-    }
-    catch (err) {
+      globalUploadSet.changeUploadName(uploadResult.uploadId, accessId, `${documentName ?? sourceDocumentId}.grist`);
+    } catch (err) {
       if ((err as ApiError).status === 403) {
         throw new ApiError("Insufficient access to document to copy it entirely", 403);
       }
@@ -1949,7 +1713,11 @@ export class DocWorkerApi {
     });
     this._logDuplicateDocumentEvents(mreq, {
       original: { id: sourceDocumentId },
-      duplicate: { id, name, workspace: { id: workspaceId } },
+      duplicate: {
+        id,
+        name,
+        workspace: workspaceId !== undefined ? { id: workspaceId } : undefined,
+      },
       asTemplate,
     })
       .catch(e => log.error("DocApi failed to log duplicate document events", e));
@@ -2022,19 +1790,8 @@ export class DocWorkerApi {
     return id;
   }
 
-  /**
-   * Check for read access to the given document, and return its
-   * canonical docId.  Throws error if read access not available.
-   * This method is used for documents that are not the main document
-   * associated with the request, but are rather an extra source to be
-   * read from, so the access information is not cached in the
-   * request.
-   */
   private async _confirmDocIdForRead(req: Request, urlId: string): Promise<string> {
-    const docAuth = await makeDocAuthResult(this._dbManager.getDoc({ ...getScope(req), urlId }));
-    if (docAuth.error) { throw docAuth.error; }
-    assertAccess("viewers", docAuth);
-    return docAuth.docId!;
+    return confirmDocIdForRead(this._dbManager, req, urlId);
   }
 
   private async _getDownloadFilename(req: Request, tableId?: string, optDoc?: Document): Promise<string> {
@@ -2066,137 +1823,27 @@ export class DocWorkerApi {
   }
 
   /**
-   * Middleware to track the number of requests outstanding on each document, and to
-   * throw an exception when the maximum number of requests are already outstanding.
-   * Also throws an exception if too many requests (based on the user's product plan)
-   * have been made today for this document.
-   * Access to a document must already have been authorized.
-   */
-  private _apiThrottle(callback: (req: RequestWithLogin,
-    resp: Response,
-    next: NextFunction) => void | Promise<void>): RequestHandler {
-    return async (req, res, next) => {
-      const docId = getDocId(req);
-      try {
-        const count = this._currentUsage.get(docId) || 0;
-        this._currentUsage.set(docId, count + 1);
-        if (this._maxParallelRequestsPerDoc > 0 && count + 1 > this._maxParallelRequestsPerDoc) {
-          throw new ApiError(`Too many backlogged requests for document ${docId} - ` +
-            `try again later?`, 429);
-        }
-
-        if (await this._checkDailyDocApiUsage(req, docId)) {
-          throw new ApiError(`Exceeded daily limit for document ${docId}`, 429);
-        }
-
-        await callback(req as RequestWithLogin, res, next);
-      }
-      catch (err) {
-        next(err);
-      }
-      finally {
-        const count = this._currentUsage.get(docId);
-        if (count) {
-          if (count === 1) {
-            this._currentUsage.delete(docId);
-          }
-          else {
-            this._currentUsage.set(docId, count - 1);
-          }
-        }
-      }
-    };
-  }
-
-  /**
-   * Usually returns true if too many requests (based on the user's product plan)
-   * have been made today for this document and the request should be rejected.
-   * Access to a document must already have been authorized.
-   * This is called frequently so it uses caches to check quickly in the common case,
-   * which allows a few ways for users to exceed the limit slightly if the timing works out,
-   * but these should be acceptable.
-   */
-  private async _checkDailyDocApiUsage(req: Request, docId: string): Promise<boolean> {
-    // Use the cached doc to avoid a database call.
-    // This leaves a small window (currently 5 seconds) for the user to bypass this limit after downgrading,
-    // or to be wrongly rejected after upgrading.
-    const doc = (req as RequestWithLogin).docAuth!.cachedDoc!;
-
-    const max = doc.workspace.org.billingAccount?.getFeatures().baseMaxApiUnitsPerDocumentPerDay;
-    if (!max) {
-      // This doc has no associated product (happens to new unsaved docs)
-      // or the product has no API limit. Allow the request through.
-      return false;
-    }
-
-    // Check the counts in the dailyUsage cache rather than waiting for redis.
-    // The cache will not have counts if this is the first request for this document served by this worker process
-    // or if so many other documents have been served since then that the keys were evicted from the LRU cache.
-    // Both scenarios are temporary and unlikely when usage has been exceeded.
-    // Note that if the limits are exceeded then `keys` below will be undefined,
-    // otherwise it will be an array of three keys corresponding to a day, hour, and minute.
-    const m = moment.utc();
-    const keys = getDocApiUsageKeysToIncr(docId, this._dailyUsage, max, m);
-    if (!keys) {
-      // The limit has been exceeded, reject the request.
-      return true;
-    }
-
-    // If Redis isn't configured, this is as far as we can go with checks.
-    if (!process.env.REDIS_URL) { return false; }
-
-    // Note the increased API usage on redis and in our local cache.
-    // Update redis in the background so that the rest of the request can continue without waiting for redis.
-    const cli = this._docWorkerMap.getRedisClient();
-    if (!cli) { throw new Error("redis unexpectedly not available"); }
-    const multi = cli.multi();
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i];
-      // Incrementing the local count immediately prevents many requests from being squeezed through every minute
-      // before counts are received from redis.
-      // But this cache is not 100% reliable and the count from redis may be higher.
-      this._dailyUsage.set(key, (this._dailyUsage.get(key) ?? 0) + 1);
-      const period = docApiUsagePeriods[i];
-      // Expire the key just so that it cleans itself up and saves memory on redis.
-      // Expire after two periods to handle 'next' buckets.
-      const expiry = 2 * 24 * 60 * 60 / period.periodsPerDay;
-      multi.incr(key).expire(key, expiry);
-    }
-    multi.execAsync().then((result) => {
-      for (let i = 0; i < keys.length; i++) {
-        const key = keys[i];
-        const newCount = Number(result![i * 2]);  // incrs are at even positions, expires at odd positions
-        // Theoretically this could be overwritten by a lower count that was requested earlier
-        // but somehow arrived after.
-        // This doesn't really matter, and the count on redis will still increase reliably.
-        this._dailyUsage.set(key, newCount);
-      }
-    }).catch(e => console.error(`Error tracking API usage for doc ${docId}`, e));
-
-    // Allow the request through.
-    return false;
-  }
-
-  /**
-   * Disallow document creation for anonymous users if GRIST_ANONYMOUS_CREATION is set to false.
+   * Disallow document creation for anonymous users if GRIST_ANON_PLAYGROUND is set to false.
    */
   private async _checkAnonymousCreation(req: Request, res: Response, next: NextFunction) {
-    const isAnonPlayground = isAffirmative(process.env.GRIST_ANON_PLAYGROUND ?? true);
-    if (isAnonymousUser(req) && !isAnonPlayground) {
+    if (isAnonymousUser(req) && !getAnonPlaygroundEnabled()) {
       throw new ApiError("Anonymous document creation is disabled", 403);
     }
     next();
   }
 
-  private async _assertAccess(role: "viewers" | "editors" | "owners" | null, allowRemovedOrDisabled: boolean,
+  private async _assertAccess(role: "viewers" | "editors" | "owners" | null,
+    options: { allowRemovedOrDisabled?: boolean, writes?: boolean },
     req: Request, res: Response, next: NextFunction) {
     const scope = getDocScope(req);
-    allowRemovedOrDisabled = scope.showAll || scope.showRemoved || allowRemovedOrDisabled;
-    const docAuth = await getOrSetDocAuth(req as RequestWithLogin, this._dbManager, this._grist, scope.urlId);
+    const allowRemovedOrDisabled =
+      scope.showAll || scope.showRemoved || Boolean(options.allowRemovedOrDisabled);
+    const docAuth = await getOrSetDocAuth(req as RequestWithLogin, this._dbManager, scope.urlId);
     if (role) {
       assertAccess(role, docAuth, {
         allowRemoved: allowRemovedOrDisabled,
-        allowDisabled: allowRemovedOrDisabled });
+        allowDisabled: allowRemovedOrDisabled,
+        writes: options.writes });
     }
     next();
   }
@@ -2208,7 +1855,7 @@ export class DocWorkerApi {
    */
   private async _isOwner(req: Request, options?: { acceptTrunkForSnapshot?: boolean }) {
     const scope = getDocScope(req);
-    const docAuth = await getOrSetDocAuth(req as RequestWithLogin, this._dbManager, this._grist, scope.urlId);
+    const docAuth = await getOrSetDocAuth(req as RequestWithLogin, this._dbManager, scope.urlId);
     if (docAuth.access === "owners") {
       return true;
     }
@@ -2240,8 +1887,7 @@ export class DocWorkerApi {
         activeDoc = await this._getActiveDoc(req as RequestWithLogin);
         await callback(activeDoc, req as RequestWithLogin, res);
         if (!res.headersSent) { this._checkForMute(activeDoc); }
-      }
-      catch (err) {
+      } catch (err) {
         this._checkForMute(activeDoc);
         throw err;
       }
@@ -2276,7 +1922,7 @@ export class DocWorkerApi {
         // Delete all remote document attachments before the doc itself.
         // This way we can re-attempt deletion if an error is thrown.
         const attachmentStores = await this._attachmentStoreProvider.getAllStores();
-        log.debug(`Deleting all attachments for ${docId} from ${attachmentStores.length} stores`);
+        log.info(`Deleting all attachments for ${docId} from ${attachmentStores.length} stores`);
         const poolDeletions = attachmentStores.map(
           store => store.removePool(getDocPoolIdFromDocInfo({ id: docId, trunkId: null })),
         );
@@ -2287,8 +1933,7 @@ export class DocWorkerApi {
       result = await this._dbManager.deleteDocument(scope);
       this._dbManager.checkQueryResult(result);
       await sendReply(req, res, { ...result, data: result.data!.id });
-    }
-    else {
+    } else {
       result = await this._dbManager.softDeleteDocument(scope);
       await sendOkReply(req, res);
     }
@@ -2342,19 +1987,16 @@ export class DocWorkerApi {
           }),
         ),
       });
-    }
-    catch (e) {
+    } catch (e) {
       if (e?.code === "SQLITE_INTERRUPT") {
         res.status(400).json({
           error: "a slow statement resulted in a database interrupt",
         });
-      }
-      else if (e?.code === "SQLITE_ERROR") {
+      } else if (e?.code === "SQLITE_ERROR") {
         res.status(400).json({
           error: e?.message,
         });
-      }
-      else {
+      } else {
         throw e;
       }
     }
@@ -2487,7 +2129,7 @@ export class DocWorkerApi {
 
   private async _logDuplicateDocumentEvents(req: RequestWithLogin, options: {
     original: { id: string },
-    duplicate: { id: string; name: string; workspace: { id: number } },
+    duplicate: { id: string; name: string; workspace?: { id: number } },
     asTemplate: boolean;
   }) {
     const original = await this._dbManager.getRawDocById(options.original.id);
@@ -2502,10 +2144,7 @@ export class DocWorkerApi {
           document: _.pick(original, "id", "name"),
         },
         duplicate: {
-          document: {
-            ..._.pick(duplicate, "id", "name"),
-            workspace: _.pick(duplicate.workspace, "id"),
-          },
+          document: _.pick(duplicate, "id", "name", "workspace"),
         },
         options: {
           as_template: asTemplate,
@@ -2568,36 +2207,6 @@ export class DocWorkerApi {
     });
   }
 
-  private _logClearWebhookQueueEvents(
-    activeDoc: ActiveDoc,
-    req: RequestWithLogin,
-    webhookId: string,
-  ) {
-    const document = activeDoc.doc || { id: activeDoc.docName };
-    activeDoc.logAuditEvent(req, {
-      action: "document.clear_webhook_queue",
-      details: {
-        document: _.pick(document, "id"),
-        webhook: {
-          id: webhookId,
-        },
-      },
-    });
-  }
-
-  private _logClearAllWebhookQueueEvents(
-    activeDoc: ActiveDoc,
-    req: RequestWithLogin,
-  ) {
-    const document = activeDoc.doc || { id: activeDoc.docName };
-    activeDoc.logAuditEvent(req, {
-      action: "document.clear_all_webhook_queues",
-      details: {
-        document: _.pick(document, "id"),
-      },
-    });
-  }
-
   private _logRunSQLQueryEvents(
     activeDoc: ActiveDoc,
     req: RequestWithLogin,
@@ -2626,19 +2235,18 @@ export class DocWorkerApi {
       docId2: string,
       maxRows: number | null | undefined,
     }) {
-    const { showDetails, docId2, maxRows } = options;
+    const { showDetails, maxRows } = options;
     const docSession = docSessionFromRequest(req);
+    // May be a urlId, which would get its own worker assignment.
+    const docId2 = await this._confirmDocIdForRead(req, options.docId2);
     const { states } = await this._getStates(docSession, activeDoc);
-    const ref = await fetch(this._grist.getHomeInternalUrl(`/api/docs/${docId2}/states`), {
-      headers: {
-        ...getTransitiveHeaders(req, { includeOrigin: false }),
-        "Content-Type": "application/json",
-      },
-    });
-    if (!ref.ok) {
-      throw new ApiError(await ref.text(), ref.status);
+    const ref = await forwardDocApiRequest(
+      await getDocWorkerInternalUrl(this._docWorkerMap, docId2), req,
+      { method: "GET", subpath: `/api/docs/${docId2}/states` });
+    if (ref.status !== 200) {
+      throw new ApiError(ref.text, ref.status);
     }
-    const states2: DocState[] = (await ref.json()).states;
+    const states2: DocState[] = JSON.parse(ref.text).states;
     const left = states[0];
     const right = states2[0];
     if (!left || !right) {
@@ -2666,17 +2274,17 @@ export class DocWorkerApi {
       ).details!.rightChanges;
 
       // Calculate changes from the (common) parent to the current version of the other document.
-      let url = `/api/docs/${docId2}/compare?left=${parent.h}`;
+      let subpath = `/api/docs/${docId2}/compare?left=${parent.h}`;
       if (maxRows !== undefined) {
-        url += `&maxRows=${maxRows}`;
+        subpath += `&maxRows=${maxRows}`;
       }
-      const rightChangesReq = await fetch(this._grist.getHomeInternalUrl(url), {
-        headers: {
-          ...getTransitiveHeaders(req, { includeOrigin: false }),
-          "Content-Type": "application/json",
-        },
-      });
-      const rightChanges = (await rightChangesReq.json()).details!.rightChanges;
+      const rightChangesReq = await forwardDocApiRequest(
+        await getDocWorkerInternalUrl(this._docWorkerMap, docId2), req,
+        { method: "GET", subpath });
+      if (rightChangesReq.status !== 200) {
+        throw new ApiError(rightChangesReq.text, rightChangesReq.status);
+      }
+      const rightChanges = JSON.parse(rightChangesReq.text).details!.rightChanges;
 
       // Add the left and right changes as details to the result.
       comparison.details = { leftChanges, rightChanges };
@@ -2688,153 +2296,11 @@ export class DocWorkerApi {
 
 export function addDocApiRoutes(
   app: Application, docWorker: DocWorker, docWorkerMap: IDocWorkerMap, docManager: DocManager, dbManager: HomeDBManager,
-  attachmentStoreProvider: IAttachmentStoreProvider, grist: GristServer,
+  attachmentStoreProvider: IAttachmentStoreProvider, grist: GristServer, tracker?: DocApiUsageTracker,
 ) {
-  const api = new DocWorkerApi(app, docWorker, docWorkerMap, docManager, dbManager, attachmentStoreProvider, grist);
+  const api = new DocWorkerApi(app, docWorker, docWorkerMap, docManager, dbManager, attachmentStoreProvider,
+    grist, tracker);
   api.addEndpoints();
-}
-
-/**
- * Options for returning results from a query about document data.
- * Currently these option don't affect the query itself, only the
- * results returned to the user.
- */
-export interface QueryParameters {
-  sort?: string[];  // Columns names to sort by (ascending order by default,
-  // prepend "-" for descending order, can contain flags,
-  // see more in Sort.SortSpec).
-  limit?: number;   // Limit on number of rows to return.
-}
-
-/**
- * Extract a sort parameter from a request, if present.  Follows
- * https://jsonapi.org/format/#fetching-sorting for want of a better
- * standard - comma separated, defaulting to ascending order, keys
- * prefixed by "-" for descending order.
- *
- * The sort parameter can either be given as a query parameter, or
- * as a header.
- */
-function getSortParameter(req: Request): string[] | undefined {
-  const sortString: string | undefined = optStringParam(req.query.sort, "sort") || req.get("X-Sort");
-  if (!sortString) { return undefined; }
-  return sortString.split(",");
-}
-
-/**
- * Extract a limit parameter from a request, if present.  Should be a
- * simple integer.  The limit parameter can either be given as a query
- * parameter, or as a header.
- */
-function getLimitParameter(req: Request): number | undefined {
-  const limitString: string | undefined = optStringParam(req.query.limit, "limit") || req.get("X-Limit");
-  if (!limitString) { return undefined; }
-  const limit = parseInt(limitString, 10);
-  if (isNaN(limit)) { throw new Error("limit is not a number"); }
-  return limit;
-}
-
-/**
- * Extract sort and limit parameters from request, if they are present.
- */
-function getQueryParameters(req: Request): QueryParameters {
-  return {
-    sort: getSortParameter(req),
-    limit: getLimitParameter(req),
-  };
-}
-
-/**
- * Sort table contents being returned.  Sort keys with a '-' prefix
- * are sorted in descending order, otherwise ascending.  Contents are
- * modified in place. Sort keys can contain sort options.
- * Columns can be either expressed as a colId (name string) or as colRef (rowId number).
- */
-function applySort(
-  values: TableColValues,
-  sort: string[],
-  _columns: TableRecordValue[] | null = null) {
-  if (!sort) { return values; }
-
-  // First we need to prepare column description in ColValue format (plain objects).
-  // This format is used by ServerColumnGetters.
-  let properColumns: ColValues[] = [];
-
-  // We will receive columns information only for user tables, not for metatables. So
-  // if this is the case, we will infer them from the result.
-  if (!_columns) {
-    _columns = Object.keys(values).map((col, index) => ({ id: col, fields: { colRef: index } }));
-  }
-  // For user tables, we will not get id column (as this column is not in the schema), so we need to
-  // make sure the column is there.
-  else {
-    // This is enough information for ServerGetters
-    _columns = [..._columns, { id: "id", fields: { colRef: 0 } }];
-  }
-
-  // Once we have proper columns, we can convert them to format that ServerColumnGetters
-  // understand.
-  properColumns = _columns.map(c => ({
-    ...c.fields,
-    id: c.fields.colRef,
-    colId: c.id,
-  }));
-
-  // We will sort row indices in the values object, not rows ids.
-  const rowIndices = values.id.map((__, i) => i);
-  const getters = new ServerColumnGetters(rowIndices, values, properColumns);
-  const sortFunc = new SortFunc(getters);
-  const colIdToRef = new Map(properColumns.map(({ id, colId }) => [colId as string, id as number]));
-  sortFunc.updateSpec(Sort.parseNames(sort, colIdToRef));
-  rowIndices.sort(sortFunc.compare.bind(sortFunc));
-
-  // Sort resulting values according to the sorted index.
-  for (const key of Object.keys(values)) {
-    const col = values[key];
-    values[key] = rowIndices.map(i => col[i]);
-  }
-  return values;
-}
-
-/**
- * Truncate columns to the first N values.  Columns are modified in place.
- */
-function applyLimit(values: TableColValues, limit: number) {
-  // for no limit, or 0 limit, do not apply any restriction
-  if (!limit) { return values; }
-  for (const key of Object.keys(values)) {
-    values[key].splice(limit);
-  }
-  return values;
-}
-
-/**
- * Apply query parameters to table contents.  Contents are modified in place.
- */
-export function applyQueryParameters(
-  values: TableColValues,
-  params: QueryParameters,
-  columns: TableRecordValue[] | null = null): TableColValues {
-  if (params.sort) { applySort(values, params.sort, columns); }
-  if (params.limit) { applyLimit(values, params.limit); }
-  return values;
-}
-
-function getErrorPlatform(tableId: string): TableOperationsPlatform {
-  return {
-    async getTableId() { return tableId; },
-    throwError(verb, text, status) {
-      throw new ApiError(verb + (verb ? " " : "") + text, status);
-    },
-    applyUserActions() {
-      throw new Error("no document");
-    },
-  };
-}
-
-export async function getMetaTables(activeDoc: ActiveDoc, req: RequestWithLogin) {
-  return await handleSandboxError("", [],
-    activeDoc.fetchMetaTables(docSessionFromRequest(req)));
 }
 
 async function getTableOperations(
@@ -2857,10 +2323,6 @@ async function getTableOperations(
     },
   };
   return new TableOperationsImpl(platform, options);
-}
-
-async function handleSandboxError<T>(tableId: string, colNames: string[], p: Promise<T>): Promise<T> {
-  return handleSandboxErrorOnPlatform(tableId, colNames, p, getErrorPlatform(tableId));
 }
 
 export interface DocApiUsagePeriod {
@@ -2942,11 +2404,6 @@ export function getDocApiUsageKeysToIncr(
   // Usage exceeded all the time buckets, so return undefined to reject the request.
 }
 
-export interface WebhookSubscription {
-  unsubscribeKey: string;
-  webhookId: string;
-}
-
 /**
  * Converts `activeDoc` to XLSX and sends the converted data through `res`.
  */
@@ -2994,14 +2451,10 @@ export async function getChanges(
   }
   const actionNums: number[] = states.slice(rightOffset, leftOffset).map(state => state.n);
   const actions = (await activeDoc.getActions(actionNums)).reverse();
-  let totalAction = createEmptyActionSummary();
-  for (const action of actions) {
-    if (!action) { continue; }
-    const summary = summarizeAction(action, {
-      maximumInlineRows: maxRows,
-    });
-    totalAction = concatenateSummaries([totalAction, summary]);
-  }
+  // Combine the per-action summaries into one net diff for the range.
+  // concatenateSummaries drops the changes that cancel out along the way.
+  const totalAction = concatenateSummaries(
+    actions.filter(isNonNullish).map(action => summarizeAction(action, { maximumInlineRows: maxRows })));
   const result: DocStateComparison = {
     left: states[leftOffset],
     right: states[rightOffset],

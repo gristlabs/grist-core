@@ -2,12 +2,12 @@ import { ColumnRec, DocModel, IRowModel, refListRecords, refRecord, ViewSectionR
 import { formatterForRec } from "app/client/models/entities/ColumnRec";
 import * as modelUtil from "app/client/models/modelUtil";
 import { removeRule, RuleOwner } from "app/client/models/RuleOwner";
-import { HeaderStyle, Style } from "app/client/models/Styles";
 import { ViewFieldConfig } from "app/client/models/ViewFieldConfig";
-import * as UserType from "app/client/widgets/UserType";
+import { mergeOptions } from "app/client/widgets/UserTypeImpl";
 import { DocumentSettings } from "app/common/DocumentSettings";
 import { DropdownCondition, DropdownConditionCompilationResult } from "app/common/DropdownCondition";
 import { compilePredicateFormula } from "app/common/PredicateFormula";
+import { HeaderStyle, Style } from "app/common/Styles";
 import { BaseFormatter } from "app/common/ValueFormatter";
 import { createParser } from "app/common/ValueParser";
 
@@ -134,9 +134,16 @@ export function createViewFieldRec(this: ViewFieldRec, docModel: DocModel): void
     write: (setter, val) => setter(this.column().description, val),
   }));
   // displayLabel displays label by default but switches to the more helpful colId whenever a
-  // formula field in the view is being edited.
+  // formula field in the view is being edited. Only the edited table gets the "$" prefix, since
+  // for other tables it would not be a same-row reference. We'll show in the label the exact text
+  // that would be inserted into the formula when that column is clicked.
   this.displayLabel = modelUtil.savingComputed({
-    read: () => docModel.editingFormula() ? "$" + this.origCol().colId() : this.origCol().label(),
+    read: () => {
+      if (!docModel.editingFormula()) { return this.origCol().label(); }
+      const editedTable = docModel.editingFormulaTableId();
+      const colId = this.origCol().colId();
+      return this.origCol().table().tableId() === editedTable?.tableId ? "$" + colId : colId;
+    },
     write: (setter, val) => setter(this.column().label, val),
   });
 
@@ -161,17 +168,11 @@ export function createViewFieldRec(this: ViewFieldRec, docModel: DocModel): void
         return "transform_field formula_field";
       }
       return "transform_field";
-    }
-    // If the column is not transforming but a formula is being edited
-    else if (this.editingFormula()) {
+    } else if (this.editingFormula()) { // If the column is not transforming but a formula is being edited
       return "formula_field_edit";
-    }
-    // If a formula exists and it is not empty
-    else if (col.isFormula() && col.formula() !== "") {
+    } else if (col.isFormula() && col.formula() !== "") { // If a formula exists and it is not empty
       return "formula_field";
-    }
-    // If none of the above conditions are met, assign null
-    else {
+    } else { // If none of the above conditions are met, assign null
       return null;
     }
   }));
@@ -244,7 +245,7 @@ export function createViewFieldRec(this: ViewFieldRec, docModel: DocModel): void
   // Observable for the object with the current options, either for the field or for the column,
   // which takes into account the default options for this column's type.
   this.widgetOptionsJson = this.autoDispose(modelUtil.jsonObservable(this._widgetOptionsStr,
-    (opts: any) => UserType.mergeOptions(opts || {}, this.column().pureType())));
+    (opts: any) => mergeOptions(opts || {}, this.column().pureType())));
 
   // When user has yet to specify a desired wrapping state, we use different defaults for
   // GridView (no wrap) and DetailView (wrap).
@@ -343,8 +344,7 @@ export function createViewFieldRec(this: ViewFieldRec, docModel: DocModel): void
           variant: "dropdown-condition",
         }),
       };
-    }
-    catch (e) {
+    } catch (e) {
       return { kind: "failure", error: e.message };
     }
   });

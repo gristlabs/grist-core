@@ -1,6 +1,6 @@
 import { isAffirmative, isNumber } from "app/common/gutil";
 
-type EnvFile = Record<string, string>;
+type EnvVars = Record<string, string>;
 
 /**
  * A bundle of settings for the application. May contain
@@ -12,7 +12,7 @@ export class AppSettings {
   private _value?: JSONValue;
   private _children?: { [key: string]: AppSettings };
   private _info?: AppSettingQueryResult;
-  private _envFile?: EnvFile;
+  private _envVars?: EnvVars;
   private get _root(): AppSettings {
     return this._parent?._root ?? this;
   }
@@ -22,13 +22,13 @@ export class AppSettings {
   }
 
   /**
-   * Set the env file stack to a specific value, replacing any previous stack.
+   * Set the env vars stack to a specific value, replacing any previous stack.
    */
-  public setEnvVars(envVars: EnvFile): void {
+  public setEnvVars(envVars: EnvVars): void {
     if (this._parent) {
-      throw new Error("setEnvFile should be called on root AppSettings object");
+      throw new Error("setEnvVars should be called on root AppSettings object");
     }
-    this._envFile = envVars;
+    this._envVars = envVars;
   }
 
   /* access the setting - undefined if not set */
@@ -81,7 +81,7 @@ export class AppSettings {
   public read(query: AppSettingQuery) {
     this._value = undefined;
     this._info = undefined;
-    let value = undefined;
+    let value: string | undefined = undefined;
     let found = false;
     let source: "env" | "db" | undefined = undefined;
 
@@ -91,15 +91,20 @@ export class AppSettings {
     }
 
     const sources = [{ name: "env", vars: process.env }];
-    if (this._root._envFile) {
-      sources.push({ name: "db", vars: this._root._envFile });
+    if (this._root._envVars) {
+      sources.push({ name: "db", vars: this._root._envVars });
     }
+
+    // With a predefined list of acceptedValues, treat "" as unset rather than as an error.
+    const isUnset = (v: string | undefined) =>
+      (v === undefined || (query.acceptedValues && v === "" && !query.acceptedValues.includes(v)));
 
     let envVar = envVars[0];
     for (const { name, vars } of sources) {
       for (const synonym of envVars) {
-        value = vars[synonym];
-        if (value !== undefined) {
+        const candidate = vars[synonym];
+        if (!isUnset(candidate)) {
+          value = candidate;
           envVar = synonym;
           found = true;
           source = name as any;
@@ -117,14 +122,11 @@ export class AppSettings {
     };
     if (value !== undefined) {
       this._value = value;
-    }
-    else if (query.defaultValue !== undefined) {
+    } else if (query.defaultValue !== undefined) {
       this._value = query.defaultValue;
     }
-    if (query.acceptedValues && this._value) {
-      if (query.acceptedValues.every(v => v !== this._value)) {
-        throw new Error(`value is not accepted: ${this._value}`);
-      }
+    if (query.acceptedValues && this._value !== undefined && !query.acceptedValues.includes(this._value)) {
+      throw new Error(`Invalid ${envVar} "${this._value}"; must be one of ${query.acceptedValues.join(", ")}`);
     }
     return this;
   }
@@ -166,6 +168,17 @@ export class AppSettings {
    */
   public requireFloat(query: AppSettingQueryNumber): number {
     const result = this.readFloat(query);
+    if (result === undefined) {
+      throw new Error(`missing environment variable: ${query.envVar}`);
+    }
+    return result;
+  }
+
+  /**
+   * As for readBool() but fail if nothing was found.
+   */
+  public requireBool(query: AppSettingQuery): boolean {
+    const result = this.readBool(query);
     if (result === undefined) {
       throw new Error(`missing environment variable: ${query.envVar}`);
     }
@@ -356,8 +369,10 @@ export interface AppSettingQueryResult {
   found: boolean;
   query: AppSettingQuery;
   envVar?: string;
-  source?: "env" | "db";
+  source?: AppSettingSource;
 }
+
+export type AppSettingSource = "env" | "db";
 
 /**
  * Output of AppSettings.describe().
@@ -365,7 +380,7 @@ export interface AppSettingQueryResult {
 interface AppSettingDescription {
   name: string;            // name of the setting.
   value?: JSONValue;       // value of the setting, if available.
-  source?: "env" | "db";         // source of the setting, if available, available values: 'env', 'db'.
+  source?: AppSettingSource;         // source of the setting, if available, available values: 'env', 'db'.
   foundInEnvVar?: string;  // environment variable the setting was read from, if available.
   wouldFindInEnvVar?: string;  // environment variable that would be checked for the setting.
   usedDefault: boolean;    // whether a default value was used for the setting.

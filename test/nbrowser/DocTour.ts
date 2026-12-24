@@ -4,7 +4,7 @@ import * as gu from "test/nbrowser/gristUtils";
 import { server } from "test/nbrowser/testServer";
 import { setupTestSuite } from "test/nbrowser/testUtils";
 
-import { assert, driver } from "mocha-webdriver";
+import { assert, driver, until } from "mocha-webdriver";
 
 describe("DocTour", function() {
   this.timeout(30000);
@@ -130,9 +130,13 @@ describe("DocTour", function() {
 
     // Switch back to Chimpy and remove the tour.
     await driver.find(".test-onboarding-close").click();
+    // Switching accounts in a doc reloads the page, so wait for the old page to go.
+    const oldPage = await driver.find("body");
     await driver.find(".test-user-icon").click();
     await driver.findContentWait(".test-usermenu-other-email", /chimpy@getgrist.com/, 1000).click();
-    await driver.wait(async () => (await gu.getEmail() === "chimpy@getgrist.com"), 500);
+    await driver.wait(until.stalenessOf(oldPage), 5000);
+    await gu.waitForDocToLoad();
+    assert.equal(await gu.getEmail(), "chimpy@getgrist.com");
     await driver.findWait(".test-onboarding-close", 1000).click();
     await driver.find(".test-tools-remove-doctour").click();
     await driver.find(".test-modal-confirm").click();
@@ -251,5 +255,71 @@ describe("DocTour", function() {
     // Check that tours can still be started manually.
     await driver.find(".test-tools-doctour").click();
     await checkDocTourPresent();
+  });
+
+  it("should finish the tour when the last step points to a missing row", async () => {
+    const session = await gu.session().user("user1").personalSite.login();
+    const docId = await session.tempNewDoc(cleanup, "DocTourMissingRow", { load: false });
+    const docApi = session.createHomeApi();
+    await docApi.applyUserActions(docId, [
+      ["AddTable", "GristDocTour", [{ id: "Title" }, { id: "Body" }, { id: "Location" }, { id: "Placement" }]],
+    ]);
+    await session.loadDoc(`/doc/${docId}`);
+    const docUrl = await driver.getCurrentUrl();
+    await docApi.applyUserActions(docId, [
+      ["BulkAddRecord", "GristDocTour", [null, null], {
+        Title: ["First", "Missing row"],
+        Body: ["First body", "Points to a row that does not exist"],
+        Location: ["", `${docUrl}#a1.s1.r999.c2`],
+        Placement: ["auto", "auto"],
+        manualSort: [1, 2],
+      }],
+    ]);
+
+    await session.loadDoc(`/doc/${docId}#repeat-doc-tour`);
+    await gu.waitForDocToLoad();
+    assert.match(await driver.findWait(".test-onboarding-popup", 1000).getText(), /First/);
+    await driver.find(".test-onboarding-next").click();
+
+    // The missing step is skipped and, being last, the tour ends and the page is usable again.
+    await gu.waitForNotPresent(".test-onboarding-popup", 2000);
+    await gu.getCell({ rowNum: 1, col: 0 }).click();
+    assert.deepEqual(await gu.getCursorPosition(), { rowNum: 1, col: 0 });
+  });
+
+  it("should not render a link for an unsafe Link_URL", async () => {
+    // Build the GristDocTour table via the API rather than a binary fixture so the dangerous
+    // payloads are visible in the test source. Each row exercises a different Link_URL scheme.
+    const session = await gu.session().user("user1").personalSite.login();
+    const docId = await session.tempNewDoc(cleanup, "DocTourXSS", { load: false });
+    await session.createHomeApi().applyUserActions(docId, [
+      ["AddTable", "GristDocTour", [
+        { id: "Title" }, { id: "Body" }, { id: "Link_Text" }, { id: "Link_URL" },
+        { id: "Link_Icon" }, { id: "Location" }, { id: "Placement" },
+      ]],
+      ["BulkAddRecord", "GristDocTour", [null, null, null], {
+        Title: ["Safe link", "Javascript link", "Data link"],
+        Body: ["Safe body", "Javascript body", "Data body"],
+        Link_Text: ["Click safe", "Click js", "Click data"],
+        Link_URL: ["https://example.com/", "javascript:alert(1)", "data:text/html,<script>alert(1)</script>"],
+        Link_Icon: ["Page", "Page", "Page"],
+        Location: ["", "", ""],
+        Placement: ["auto", "auto", "auto"],
+        manualSort: [1, 2, 3],
+      }],
+    ]);
+
+    await session.loadDoc(`/doc/${docId}#repeat-doc-tour`);
+    await gu.waitForDocToLoad();
+
+    const docTour: { title: string, body: string }[] =
+      await driver.executeScript("return window._gristDocTour()");
+
+    assert.deepEqual(docTour.map(msg => msg.title), ["Safe link", "Javascript link", "Data link"]);
+    assert.include(docTour[0].body, '<a href="https://example.com/"');
+    assert.notInclude(docTour[1].body.toLowerCase(), "<a");   // No links at all.
+    assert.notInclude(docTour[2].body.toLowerCase(), "<a");
+    assert.equal(docTour[1].body, "Javascript body");         // We can even assert the exact text.
+    assert.equal(docTour[2].body, "Data body");
   });
 });

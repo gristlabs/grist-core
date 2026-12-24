@@ -11,11 +11,12 @@ import { TELEMETRY_TEMPLATE_SIGNUP_COOKIE_NAME } from "app/common/Telemetry";
 import { Document as APIDocument, PublicDocWorkerUrlInfo } from "app/common/UserAPI";
 import { Document } from "app/gen-server/entity/Document";
 import { HomeDBManager } from "app/gen-server/lib/homedb/HomeDBManager";
-import { assertAccess, getTransitiveHeaders, getUserId, isAnonymousUser,
+import { addAssistantConfigToDoc } from "app/server/lib/Assistant";
+import { assertAccess, getTransitiveHeaders, getUserId, isAnonymousUser, isSingleUserMode,
   RequestWithLogin } from "app/server/lib/Authorizer";
 import { DocStatus, IDocWorkerMap } from "app/server/lib/DocWorkerMap";
 import {
-  customizeDocWorkerUrl, getDocWorkerInfoOrSelfPrefix, getWorker, useWorkerPool,
+  customizeDocWorkerUrl, getDocWorkerInfoOrSelfPrefix, getSelfPrefix, getWorker,
 } from "app/server/lib/DocWorkerUtils";
 import { expressWrap } from "app/server/lib/expressWrap";
 import { DocTemplate, GristServer } from "app/server/lib/GristServer";
@@ -43,6 +44,7 @@ export interface AttachOptions {
 export function attachAppEndpoint(options: AttachOptions): void {
   const { app, middleware, docMiddleware, formMiddleware, docWorkerMap,
     forceLogin, sendAppPage, dbManager, plugins, gristServer } = options;
+  const isSocketProxyActive = () => gristServer.getSocketProxy()?.isActive();
   // Per-workspace URLs open the same old Home page, and it's up to the client to notice and
   // render the right workspace.
   app.get(["/", "/ws/:wsId", "/p/:page"], ...middleware, expressWrap(async (req, res) =>
@@ -55,11 +57,30 @@ export function attachAppEndpoint(options: AttachOptions): void {
     if (!trustOrigin(req, res)) { throw new Error("Unrecognized origin"); }
     res.header("Access-Control-Allow-Credentials", "true");
 
+    // The "/uploads" endpoint requires a real doc worker URL, as it deposits a file on the server.
+    // A proxied "/uploads" request followed by another request may resolve to two different servers.
+    // In every practical use case, a better alternative to using "/uploads" already exists or should be created.
+    // However - as long as it exists in the codebase, it needs to be tested (e.g. for security).
+    // Therefore allow the "uploads" special docId to bypass proxying and resolve to a real worker URL.
+    // This should be removed when the /uploads endpoint is, and ideally should never be used outside tests.
+    const needsWorkerUrl = req.params.docId === "uploads";
+    const selfWorkerId = gristServer.getWorkerId();
+    const docId = needsWorkerUrl ? "import" : req.params.docId;
+
     const { selfPrefix, docWorker } = await getDocWorkerInfoOrSelfPrefix(
-      req.params.docId, docWorkerMap, gristServer.getTag(),
+      docId, docWorkerMap, gristServer.getTag(), {
+        useSelfPrefix: isSocketProxyActive() && !needsWorkerUrl,
+        selfWorkerId,
+      },
     );
-    const info: PublicDocWorkerUrlInfo = selfPrefix ?
-      { docWorkerUrl: null, docWorkerId: null, selfPrefix } :
+    // The document is here and nothing gave this server a public address, so the address the
+    // client arrived on is the best there is. Not so for an upload, which is claimed on the
+    // server that took it, and so is answered with an address that reaches that server and no
+    // other, whatever the case.
+    const stayHere = !needsWorkerUrl && docWorker?.id === selfWorkerId &&
+      gristServer.publicUrlIsGuessed();
+    const info: PublicDocWorkerUrlInfo = (selfPrefix || stayHere) ?
+      { docWorkerUrl: null, docWorkerId: null, selfPrefix: selfPrefix ?? getSelfPrefix(gristServer.getTag()) } :
       {
         docWorkerUrl: customizeDocWorkerUrl(docWorker!.publicUrl, req),
         docWorkerId: docWorker!.id,
@@ -114,13 +135,11 @@ export function attachAppEndpoint(options: AttachOptions): void {
       // The docAuth value will be cached from the getDoc() above (or could be derived from doc).
       const docAuth = await dbManager.getDocAuthCached({ userId, org: mreq.org, urlId });
       assertAccess("viewers", docAuth);
-    }
-    catch (err) {
+    } catch (err) {
       if (err.status === 404) {
         log.info("/:urlId/app.html did not find doc", mreq.userId, urlId, doc?.access, mreq.org);
         throw new ApiError("Document not found.", 404);
-      }
-      else if (err.status === 403) {
+      } else if (err.status === 403) {
         log.info("/:urlId/app.html denied access", mreq.userId, urlId, doc?.access, mreq.org);
         // If the user does not have access to the document, and is anonymous, and we
         // have a login system, we may wish to redirect them to login process.
@@ -146,10 +165,13 @@ export function attachAppEndpoint(options: AttachOptions): void {
     let body: DocTemplate;
     let docStatus: DocStatus | undefined;
     const docId = doc.id;
-    if (!useWorkerPool()) {
+    const selfWorkerId = gristServer.getWorkerId();
+    if (isSingleUserMode()) {
       body = await gristServer.getDocTemplate();
-    }
-    else {
+    } else {
+      // A single Grist server comes here too, finds the document is its own, and builds the page
+      // itself without fetching anything.
+      //
       // The reason to pass through app.html fetched from docWorker is in case it is a different
       // version of Grist (could be newer or older).
       // TODO: More must be done for correct version tagging of URLs: <base href> assumes all
@@ -160,9 +182,12 @@ export function attachAppEndpoint(options: AttachOptions): void {
         Accept: "application/json",
         ...getTransitiveHeaders(req, { includeOrigin: true }),
       };
-      const workerInfo = await getWorker(docWorkerMap, docId, `/${docId}/app.html`, { headers });
+      const workerInfo = await getWorker(docWorkerMap, docId, `/${docId}/app.html`, { headers },
+        { selfWorkerId });
       docStatus = workerInfo.docStatus;
-      body = await workerInfo.resp.json();
+      // No response means the document is here, and the page this server builds is the one the
+      // fetch would have returned.
+      body = workerInfo.resp ? await workerInfo.resp.json() : await gristServer.getDocTemplate();
     }
     logOpenDocumentEvents(mreq, { server: gristServer, doc, urlId });
     if (doc.type === "template") {
@@ -182,17 +207,28 @@ export function attachAppEndpoint(options: AttachOptions): void {
       });
     }
 
-    // Without a public URL, we're in single server mode.
-    // Use a null workerPublicURL, to signify that the URL prefix serving the
-    // current endpoint is the only one available.
-    const publicUrl = docStatus?.docWorker?.publicUrl;
-    const workerPublicUrl = publicUrl !== undefined ? customizeDocWorkerUrl(publicUrl, req) : null;
+    // If there's no doc status, we're in single user mode.
+    // Return a selfprefix result to tell the client that it can route directly to this server.
+    // If this is left undefined, the client just fetches the doc worker info from the /doc/worker endpoint instead.
+    // If the socket proxy is active, this server should be used as a relay/proxy.
+    // A document on this server is the same case, when the address it publishes is a guess.
+    const isHere = docStatus?.docWorker.id === selfWorkerId && gristServer.publicUrlIsGuessed();
+    const publicUrlInfo: PublicDocWorkerUrlInfo = (isSocketProxyActive() || !docStatus || isHere) ?
+      { selfPrefix: getSelfPrefix(gristServer.getTag()), docWorkerUrl: null, docWorkerId: null } :
+      {
+        selfPrefix: null,
+        docWorkerUrl: customizeDocWorkerUrl(docStatus.docWorker.publicUrl, req),
+        docWorkerId: docStatus.docWorker.id,
+      };
 
+    // The document embedded below stands in for the fetch a client would otherwise make, so it
+    // has to carry everything that fetch would.
+    await addAssistantConfigToDoc(dbManager, doc);
     await sendAppPage(req, res, { path: "", content: body.page, tag: body.tag, status: 200,
       googleTagManager: "anon", config: {
         assignmentId: docId,
-        getWorker: { [docId]: workerPublicUrl },
-        getDoc: { [docId]: pruneAPIResult(doc as unknown as APIDocument) },
+        getWorkerFull: { [docId]: publicUrlInfo },
+        getDoc: { [docId]: pruneAPIResult(doc as unknown as APIDocument)! },
         plugins,
       } });
   });

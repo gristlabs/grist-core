@@ -1,6 +1,7 @@
 import { urlState } from "app/client/models/gristUrlState";
 import { ApplyUAResult } from "app/common/ActiveDocAPI";
 import { ApiError } from "app/common/ApiError";
+import { UploadProgressCallbacks } from "app/common/BaseAPI";
 import { BillingAPI } from "app/common/BillingAPI";
 import { ICustomWidget } from "app/common/CustomWidget";
 import { TableColValues, UserAction } from "app/common/DocActions";
@@ -9,9 +10,11 @@ import { createEmptyOrgUsageSummary, OrgUsageSummary } from "app/common/DocUsage
 import { arrayRemove } from "app/common/gutil";
 import { FullUser } from "app/common/LoginSessionAPI";
 import { NonGuestRole } from "app/common/roles";
-import { ActiveSessionInfo, DocAPI, Document, DocumentOptions, DocumentProperties, DocWorkerAPI,
+import {
+  ActiveSessionInfo, DocAPI, Document, DocumentOptions, DocumentProperties, DocWorkerAPI, FormFile,
   Organization, OrganizationProperties, PermissionData, PermissionDelta,
-  RenameDocOptions, UserAPI, Workspace } from "app/common/UserAPI";
+  RenameDocOptions, UserAPI, Workspace,
+} from "app/common/UserAPI";
 
 const createdAt = "2007-04-05T14:30Z";
 const updatedAt = "2007-04-05T14:30Z";
@@ -192,7 +195,7 @@ export class MockUserAPI implements UserAPI, DocWorkerAPI {
       access: this._docs[docId].access,
       isPinned: this._docs[docId].isPinned,
       options: this._docs[docId].options,
-      updatedAt: this._docs[docId].age && new Date(Date.now() - this._docs[docId].age! * 1000).toUTCString(),
+      updatedAt: this._docs[docId].age && new Date(Date.now() - this._docs[docId].age * 1000).toUTCString(),
     } as Partial<Document> as any));
     return workspace;
   }
@@ -265,7 +268,11 @@ export class MockUserAPI implements UserAPI, DocWorkerAPI {
     return "new~doc";
   }
 
-  public async importDocToWorkspace(uploadId: number, workspaceId: number): Promise<DocCreationInfo> {
+  public async importDocToWorkspace(
+    files: FormFile[],
+    workspaceId: number,
+    options?: { timezone?: string } & UploadProgressCallbacks,
+  ): Promise<DocCreationInfo> {
     throw new Error("Mock of importDocToWorkspace not yet implemented");
   }
 
@@ -290,6 +297,10 @@ export class MockUserAPI implements UserAPI, DocWorkerAPI {
 
   public async updateOrg(ordId: any, props: Partial<OrganizationProperties>): Promise<void> {
     return Promise.resolve();
+  }
+
+  public async checkDomain(_domain: string): Promise<{ valid: boolean; available: boolean }> {
+    return { valid: true, available: true };
   }
 
   public async deleteOrg(orgId: number): Promise<void> {
@@ -514,6 +525,10 @@ export class MockUserAPI implements UserAPI, DocWorkerAPI {
   }
 
   public forRemoved(): UserAPI {
+    throw new Error("not implemented");
+  }
+
+  public forOrg(orgDomain: string): UserAPI {
     throw new Error("not implemented");
   }
 

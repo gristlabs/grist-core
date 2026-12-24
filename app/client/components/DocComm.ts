@@ -12,6 +12,10 @@ import { Disposable, Emitter } from "grainjs";
 
 const SLOW_NOTIFICATION_TIMEOUT_MS = 1000; // applies to user actions only
 
+const NO_SLOW_NOTIFICATION: ReadonlySet<keyof ActiveDocAPI> = new Set([
+  "getAssistance",
+]);
+
 /**
  * The type of data.methods object created by openDoc() in app/client/components/Comm.js.
  * This is used in much of client-side code, and exposed firstly as GristDoc.docComm.
@@ -62,7 +66,7 @@ export class DocComm extends Disposable implements ActiveDocAPI {
   // (which is handled by App.ts). This way, Comm can protect against mismatched clientIds.
   private _clientId: string;
   private _docFD: number;
-  private _forkPromise: Promise<void> | null = null;
+  private _forkPromise: Promise<string> | null = null;
   private _isClosed: boolean = false;
   private listenTo: BackboneEvents["listenTo"];  // set by Backbone
 
@@ -78,8 +82,7 @@ export class DocComm extends Disposable implements ActiveDocAPI {
     this.onDispose(async () => {
       try {
         await this._shutdown();
-      }
-      catch (e) {
+      } catch (e) {
         if (!String(e).match(/GristWSConnection disposed/)) {
           reportError(e);
         }
@@ -103,6 +106,12 @@ export class DocComm extends Disposable implements ActiveDocAPI {
   // "https://host.name/v/ver/"
   public get docWorkerUrl() {
     return this._comm.getDocWorkerUrl(this._docId);
+  }
+
+  // The docId identifying this open document.
+  // Needs to be a getter as this._docId is internally re-assignable, but not externally.
+  public get docId(): string {
+    return this._docId;
   }
 
   // Returns whether a message received by this Comm object is for the current doc.
@@ -130,9 +139,11 @@ export class DocComm extends Disposable implements ActiveDocAPI {
    * Forks the document, making sure the url gets updated, and holding any actions
    * until the fork is complete.  If a fork has already been started/completed, this
    * does nothing.
+   *
+   * @returns the docId of the forked document
    */
-  public async forkAndUpdateUrl(): Promise<void> {
-    await (this._forkPromise || (this._forkPromise = this._doForkDoc()));
+  public async forkAndUpdateUrl(): Promise<string> {
+    return await (this._forkPromise || (this._forkPromise = this._doForkDoc()));
   }
 
   // Clean up connection after closing doc.
@@ -143,11 +154,9 @@ export class DocComm extends Disposable implements ActiveDocAPI {
       if (!this._isClosed) {
         await this.closeDoc();
       }
-    }
-    catch (err) {
+    } catch (err) {
       console.warn(`DocComm: closeDoc failed: ${err}`);
-    }
-    finally {
+    } finally {
       if (!this._comm.isDisposed()) {
         this._comm.releaseDocConnection(this._docId);
       }
@@ -171,7 +180,9 @@ export class DocComm extends Disposable implements ActiveDocAPI {
   }
 
   private async _callMethod(name: keyof ActiveDocAPI, ...args: any[]): Promise<any> {
-    return this._notifier.slowNotification(this._doCallMethod(name, ...args), SLOW_NOTIFICATION_TIMEOUT_MS);
+    const promise = this._doCallMethod(name, ...args);
+    if (NO_SLOW_NOTIFICATION.has(name)) { return promise; }
+    return this._notifier.slowNotification(promise, SLOW_NOTIFICATION_TIMEOUT_MS);
   }
 
   private async _doCallMethod(name: keyof ActiveDocAPI, ...args: any[]): Promise<any> {
@@ -183,8 +194,7 @@ export class DocComm extends Disposable implements ActiveDocAPI {
     }
     try {
       return await this._callDocMethod(name, ...args);
-    }
-    catch (err) {
+    } catch (err) {
       // TODO should be the suggested fork id and fork user.
       if (err.shouldFork) {
         // If the server suggests to fork, do it now, or wait for the fork already pending.
@@ -199,7 +209,7 @@ export class DocComm extends Disposable implements ActiveDocAPI {
     return this._comm._makeRequest(this._clientId, this._docId, name, this._docFD, ...args);
   }
 
-  private async _doForkDoc(): Promise<void> {
+  private async _doForkDoc(): Promise<string> {
     reportMessage("Preparing your copy...", { key: "forking" });
     const { urlId, docId } = await this.fork();
     // TODO: may want to preserve linkParameters in call to openDoc.
@@ -210,8 +220,9 @@ export class DocComm extends Disposable implements ActiveDocAPI {
     this._comm.releaseDocConnection(this._docId);
     this._docId = docId;
     this._setOpenResponse(openResponse);
-    this.changeUrlIdEmitter.emit(urlId);
+    this.changeUrlIdEmitter.emit(urlId, openResponse);
     reportMessage("You are now editing your own copy", { key: "forking" });
+    return docId;
   }
 }
 

@@ -1,6 +1,6 @@
 import * as gu from "test/nbrowser/gristUtils";
 import * as fu from "test/projects/filterUtils";
-import { server, setupTestSuite } from "test/projects/testUtils";
+import { openFixture, setupTestSuite } from "test/projects/testUtils";
 
 import range from "lodash/range";
 import { addToRepl, assert, driver, Key } from "mocha-webdriver";
@@ -16,7 +16,7 @@ describe("DateRangeFilter", function() {
   this.timeout(10000);
 
   async function refresh() {
-    await driver.get(`${server.getHost()}/ColumnFilterMenu?filterType=Date` +
+    await openFixture("ColumnFilterMenu?filterType=Date" +
       `&currentTime=${encodeURIComponent(now().toISOString())}`);
     await gu.waitToPass(async () => {
       assert(await driver.find(".test-filter-menu-search-input").hasFocus());
@@ -150,7 +150,7 @@ describe("DateRangeFilter", function() {
 
     // check menus till offer 2 days ago
     await fu.openRelativeOptionsMenu("min");
-    assert.equal(await driver.findContent(".grist-floating-menu li", "2 days ago").isPresent(), true);
+    assert.equal(await driver.findContentWait(".grist-floating-menu li", "2 days ago", 1000).isPresent(), true);
     await driver.sendKeys(Key.ESCAPE);
   });
 
@@ -171,7 +171,7 @@ describe("DateRangeFilter", function() {
 
     // check menus still offer 4 days from now
     await fu.openRelativeOptionsMenu("min");
-    assert.equal(await driver.findContent(".grist-floating-menu li", "4 days from now").isPresent(), true);
+    assert.equal(await gu.findOpenMenuItem("li", "4 days from now").isPresent(), true);
     await driver.sendKeys(Key.ESCAPE);
   });
 
@@ -283,10 +283,10 @@ describe("DateRangeFilter", function() {
 
   it("should hide options on Escape", async function() {
     await fu.findBound("max").click();
-    assert.equal(await fu.isOptionsVisible(), true);
+    await fu.assertOptionsVisible();
     await driver.sendKeys(Key.ESCAPE);
     await gu.waitForMenuToClose();
-    assert.equal(await fu.isOptionsVisible(), false);
+    await fu.assertOptionsNotRendered();
   });
 
   it("should show relative dates options when value changes", async function() {
@@ -294,10 +294,10 @@ describe("DateRangeFilter", function() {
     await gu.findOpenMenu();
     await driver.sendKeys(Key.ESCAPE);
     await gu.waitForMenuToClose();
-    assert.equal(await fu.isOptionsVisible(), false);
+    await fu.assertOptionsNotRendered();
     await fu.pickDateInCurrentMonth("18");
     await gu.findOpenMenu();
-    assert.equal(await fu.isOptionsVisible(), true);
+    await fu.assertOptionsVisible();
     await driver.sendKeys(Key.ESCAPE);
     await gu.waitForMenuToClose();
   });
@@ -307,19 +307,19 @@ describe("DateRangeFilter", function() {
     await gu.findOpenMenu();
     await driver.sendKeys(Key.ESCAPE);
     await gu.waitForMenuToClose();
-    assert.equal(await fu.isOptionsVisible(), false);
+    await fu.assertOptionsNotRendered();
     await driver.sendKeys(Key.TAB);
     await gu.findOpenMenu();
-    assert.equal(await fu.isOptionsVisible(), true);
+    await fu.assertOptionsVisible();
   });
 
   it("should toggle relative dates on click", async function() {
     await fu.findBound("min").click();
     await gu.findOpenMenu();
-    assert.equal(await fu.isOptionsVisible(), true);
+    await fu.assertOptionsVisible();
     await fu.findBound("min").click();
     await gu.waitForMenuToClose();
-    assert.equal(await fu.isOptionsVisible(), false);
+    await fu.assertOptionsNotRendered();
   });
 
   it("should show relative dates options when pressing Enter while the options are closed", async function() {
@@ -327,10 +327,10 @@ describe("DateRangeFilter", function() {
     await gu.findOpenMenu();
     await driver.sendKeys(Key.ESCAPE); // Escape to close
     await gu.waitForMenuToClose();
-    assert.equal(await fu.isOptionsVisible(), false);
+    await fu.assertOptionsNotRendered();
     await driver.sendKeys(Key.ENTER); // Enter to reopen
     await gu.findOpenMenu();
-    assert.equal(await fu.isOptionsVisible(), true);
+    await fu.assertOptionsVisible();
     assert.equal(await fu.getSelected(), "min");
   });
 
@@ -345,7 +345,9 @@ describe("DateRangeFilter", function() {
     await gu.findOpenMenu();
     assert.deepEqual(await fu.getSelectedOption(), []);
     await fu.pickDateInCurrentMonth("18");
-    assert.deepEqual(await fu.getSelectedOption(), ["2022-09-18"]);
+    await gu.waitToPass(async () => {
+      assert.deepEqual(await fu.getSelectedOption(), ["2022-09-18"]);
+    });
     await driver.sendKeys(Key.ARROW_DOWN);
     assert.deepEqual(await fu.getSelectedOption(), ["2 days ago"]);
   });
@@ -361,8 +363,10 @@ describe("DateRangeFilter", function() {
   it("should have working keyboard navigation after switching bounds using Enter", async function() {
     await fu.findBound("min").click();
     assert.equal(await fu.getSelected(), "min");
+    await fu.waitForBoundOptions("min");
     await driver.sendKeys(Key.ENTER);
     assert.equal(await fu.getSelected(), "max");
+    await fu.waitForBoundOptions("max");
     assert.deepEqual(await fu.getSelectedOption(), []);
     await driver.sendKeys(Key.ARROW_DOWN);
     assert.deepEqual(await fu.getSelectedOption(), ["Today"]);
@@ -372,6 +376,7 @@ describe("DateRangeFilter", function() {
     await fu.findBound("min").click();
     await driver.sendKeys(Key.TAB);
     assert.equal(await fu.getSelected(), "max");
+    await fu.waitForBoundOptions("max");
     assert.deepEqual(await fu.getSelectedOption(), []);
     // check arrow navigation still working
     await driver.sendKeys(Key.ARROW_DOWN);
@@ -415,7 +420,7 @@ describe("DateRangeFilter", function() {
       // click Last week
       await driver.findContent(".test-filter-menu-presets-links button", "More").click();
       await gu.findOpenMenu();
-      await driver.findContent(".grist-floating-menu li", "Last week").click();
+      await gu.findOpenMenuItem("li", "Last week").click();
 
       // check min bounds shows '1st day of last week'
       assert.equal(await fu.getBoundText("min"), "1st day of last week");

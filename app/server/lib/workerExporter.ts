@@ -1,7 +1,8 @@
+import "app/server/lib/lockdown";
 import { FilterColValues } from "app/common/ActiveDocAPI";
 import { createExcelFormatter } from "app/server/lib/ExcelFormatter";
 import { ActiveDocSource, doExportDoc, doExportSection, doExportTable,
-  ExportData, ExportHeader, ExportParameters, Filter } from "app/server/lib/Export";
+  ExportData, ExportHeader, ExportParameters, Filter, getExportHeader } from "app/server/lib/Export";
 import log from "app/server/lib/log";
 
 import { Stream } from "stream";
@@ -32,8 +33,7 @@ function handleExport<T extends any[]>(
       await make(activeDocSource, testDates, outputStream, ...args);
       port.close();
       log.debug("workerExporter %s %s: done in %s ms", threadId, make.name, Date.now() - start);
-    }
-    catch (e) {
+    } catch (e) {
       log.debug("workerExporter %s %s: error %s", threadId, make.name, String(e));
       // When Error objects move across threads, they keep only the 'message' property. We can
       // keep other properties (like 'status') if we throw a plain object instead. (Didn't find a
@@ -86,11 +86,9 @@ export async function doMakeXLSXFromOptions(
   if (viewSectionId) {
     return doMakeXLSXFromViewSection({ activeDocSource, testDates, stream, viewSectionId, header,
       sortOrder: sortOrder || null, filters: filters || null, linkingFilter: linkingFilter || null });
-  }
-  else if (tableId) {
+  } else if (tableId) {
     return doMakeXLSXFromTable({ activeDocSource, testDates, stream, tableId, header });
-  }
-  else {
+  } else {
     return doMakeXLSX({ activeDocSource, testDates, stream, header });
   }
 }
@@ -228,8 +226,10 @@ function convertToExcel(stream: Stream | undefined, testDates: boolean, options:
     const formatters = columns.map(col => createExcelFormatter(col.formatter.type, col.formatter.widgetOpts));
     // Generate headers for all columns with correct styles for whole column.
     // Actual header style for a first row will be overwritten later.
-    const colHeader = options.header ?? "label";
-    ws.columns = columns.map((col, c) => ({ header: col[colHeader], style: formatters[c].style() }));
+    ws.columns = columns.map((col, c) => ({
+      header: getExportHeader(col, options.header),
+      style: formatters[c].style(),
+    }));
     // style up the header row
     for (let i = 1; i <= columns.length; i++) {
       // apply to all rows (including header)

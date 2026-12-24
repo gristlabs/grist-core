@@ -74,6 +74,12 @@ export function findRuleSetWait(tableId: RegExp | "*", ruleNum: number): WebElem
   return table.find(`.test-rule-set:nth-child(${ruleNum + 1})`);
 }
 
+export function findRuleSetColumnWait(tableId: RegExp | "*", ruleNum?: number) {
+  const table = findTableWait(tableId);
+  const maybeNth = ruleNum !== undefined ? `:nth-child(${ruleNum + 1})` : "";
+  return table.findWait(`.test-rule-set-column${maybeNth}`, 5000);
+}
+
 /**
  * PartNum should be 1-based. Permissions is either the text of an option in the permission
  * widget's dropdown menu (e.g. "Allow All") or a mapping of single-character bit to desired
@@ -97,8 +103,7 @@ export async function enterRulePart(
   if (typeof permissions === "string") {
     await part.find(".test-rule-permissions .test-permissions-dropdown").click();
     await gu.findOpenMenuItem("li", permissions).click();
-  }
-  else {
+  } else {
     for (const [bit, desired] of Object.entries(permissions)) {
       const elem = await part.findContentWait(".test-rule-permissions div", bit, 100);
       if (!await elem.matches(`[class$=-${desired}]`)) {
@@ -118,8 +123,7 @@ export async function enterRulePart(
     if (await memoEditorPromise.isPresent()) {
       await memoEditorPromise.click();
       await gu.clearInput();
-    }
-    else {
+    } else {
       await part.find(".test-rule-memo-add").click();
       await ruleSet.findWait(editorSelector, 100).click();
     }
@@ -251,4 +255,15 @@ export async function startEditingAccessRules() {
   }
   await driver.findWait(".test-rule-set", 200);
   await gu.waitForServer();  // Assert also for any validity checking to complete.
+}
+
+/**
+ * Reset unsaved ACL edits if the Reset button is shown.
+ */
+export async function revertAccessRules() {
+  const revert = driver.find(".test-rules-revert");
+  if (await revert.isPresent() && await revert.isDisplayed()) {
+    await revert.click();
+    await gu.waitForServer();
+  }
 }

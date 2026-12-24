@@ -20,6 +20,7 @@ describe("VersionUpdateBanner", function() {
     oldEnv = new testUtils.EnvironmentSnapshot();
     process.env.GRIST_ALLOW_AUTOMATIC_VERSION_CHECKING = "true";
     process.env.GRIST_TEST_IMMEDIATE_VERSION_CHECK = "true";
+    process.env.GRIST_TEST_SERVER_DEPLOYMENT_TYPE = "core";
     process.env.GRIST_DEFAULT_EMAIL = gu.session().email;
     fakeServer = await startFakeUpdateServer();
     process.env.GRIST_TEST_VERSION_CHECK_URL = `${fakeServer.url()}/version`;
@@ -39,7 +40,9 @@ describe("VersionUpdateBanner", function() {
   after(async function() {
     await fakeServer.close();
     oldEnv.restore();
-    await server.restart();
+    // Reset the database too: the freshAccount logins above recreate the default user, which
+    // strips its seeded org memberships and would break later suites in the same run.
+    await server.restart(true);
   });
 
   it("should not be shown to non-managers", async () => {
@@ -66,7 +69,6 @@ describe("VersionUpdateBanner", function() {
     assert.equal((await driver.findAll(".test-version-update-banner-text")).length, 0);
 
     // Let's make sure it's still not there after being dismissed once
-    await driver.navigate().refresh();
     await session.loadDocMenu("/");
     await driver.findWait(".test-top-panel", 100);
     assert.equal((await driver.findAll(".test-version-update-banner-text")).length, 0);

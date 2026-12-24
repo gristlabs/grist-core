@@ -1,32 +1,45 @@
-import { ApplyUAResult, ForkResult, FormulaTimingInfo,
+import { ApplyProposalResponse, ApplyUAResult, ForkResult, FormulaTimingInfo,
   PermissionDataWithExtraUsers, QueryFilters, TimingStatus } from "app/common/ActiveDocAPI";
 import { AssistanceRequest, AssistanceResponse } from "app/common/Assistance";
-import { BaseAPI, IOptions } from "app/common/BaseAPI";
+import { BaseAPI, IOptions, UploadProgressCallbacks } from "app/common/BaseAPI";
 import { BillingAPI, BillingAPIImpl } from "app/common/BillingAPI";
-import { BrowserSettings } from "app/common/BrowserSettings";
+import { AiAssistantConfig } from "app/common/Config";
 import { ICustomWidget } from "app/common/CustomWidget";
 import { BulkColValues, TableColValues, TableRecordValue, TableRecordValues,
   TableRecordValuesWithoutIds, UserAction } from "app/common/DocActions";
 import { DocCreationInfo, OpenDocMode } from "app/common/DocListAPI";
 import { DocStateComparison, DocStates } from "app/common/DocState";
-import { OrgUsageSummary } from "app/common/DocUsage";
+import { ApiCallsUsage, OrgUsageSummary } from "app/common/DocUsage";
 import { Features, Product } from "app/common/Features";
 import { isClient } from "app/common/gristUrls";
-import { encodeQueryParams } from "app/common/gutil";
+import { defaultLocale, encodeQueryParams } from "app/common/gutil";
 import { FullUser, UserProfile } from "app/common/LoginSessionAPI";
 import { OrgPrefs, UserOrgPrefs, UserPrefs } from "app/common/Prefs";
 import * as roles from "app/common/roles";
 import { StringUnion } from "app/common/StringUnion";
+import { SingleCell } from "app/common/TableData";
+import { TestState } from "app/common/TestState";
 import {
+  TriggerAddRequest,
+  TriggerAddResponse,
+  TriggerDeletionRequest,
+  TriggerListResponse,
+  TriggerUpdateRequest,
   WebhookFields,
   WebhookSubscribe,
   WebhookSummaryCollection,
   WebhookUpdate,
 } from "app/common/Triggers";
+import { UploadResult } from "app/common/uploads";
 import { addCurrentOrgToPath, getGristConfig } from "app/common/urlUtils";
-import { AttachmentStore, AttachmentStoreDesc } from "app/plugin/DocApiTypes";
+import {
+  AddOrUpdateRecord,
+  AttachmentStore,
+  AttachmentStoreDesc,
+  BulkAddOrUpdateRecordResult,
+  TablesGet,
+} from "app/plugin/DocApiTypes";
 
-import { AxiosProgressEvent } from "axios";
 import omitBy from "lodash/omitBy";
 
 export type { FullUser, UserProfile };
@@ -70,11 +83,61 @@ export interface OrganizationWithoutAccessInfo extends OrganizationProperties {
   owner: FullUser | null;
   billingAccount?: BillingAccount;
   host: string | null;  // if set, org's preferred domain (e.g. www.thing.com)
+  // Number of billable members, set only when the org's plan limits them
+  // (billingAccount.features.maxUsersPerOrg), and only for owners and billing managers.
+  // Counted as getOrgBillableMemberCount does, so it agrees with what is enforced when
+  // members are added, and with what is billed.
+  billableMemberCount?: number;
+  // Set when the site's documents are held read-only, saying why. Comes from the same
+  // method that decides it, so what a user is told cannot drift from what is enforced.
+  // Sent to everyone, since read-only affects everyone on the site.
+  readOnlyReason?: SiteReadOnlyReason;
+  // Api calls made this month, set only when the org's plan limits them
+  // (billingAccount.features.maxApiCallsPerOrgMonth), and only for owners and billing
+  // managers. Sent with the org so every page can warn without another request.
+  apiUsage?: ApiCallsUsage;
+  // The site's own AI Assistant settings, absent when it has none of its own.
+  // Sent with the Org so it's authorized *and* clearly the org's config, not global.
+  aiAssistant?: AiAssistantConfig;
 }
+
+// Why a site's documents are held read-only.
+//  - suspended: the site is on the suspended plan, its subscription having been cancelled.
+//  - plan: the site's features hold documents read-only for some other reason.
+//  - billing: the subscription is not in good standing.
+//  - users: the site has more billable members than its plan allows.
+export type SiteReadOnlyReason = "suspended" | "plan" | "billing" | "users";
+
+// Why a document refuses edits: the site-wide causes, plus "installRestricted" for the whole
+// installation. Only edits are affected; the user's role is unchanged.
+export type DocReadOnlyReason = SiteReadOnlyReason | "installRestricted";
 
 // Organization information plus the user's access level
 export interface Organization extends OrganizationWithoutAccessInfo {
   access: roles.Role;
+}
+
+// What the account page reads about the signed in user. Holds the user, plus what the page
+// shows about their personal site, so that it does not need a second request for it.
+export interface AccountInfo extends FullUser {
+  personalSite?: PersonalSiteUsage;
+}
+
+// Usage of a personal site, against the limits its plan sets. A part is missing when the
+// plan sets no limit on it.
+export interface PersonalSiteUsage {
+  apiCalls?: ApiCallsUsage;
+  assistant?: { used: number, limit: number };
+}
+
+// This type is for billing account status information.  Intended for stuff
+// like "free trial running out in N days".
+export interface BillingAccountStatus {
+  stripeStatus?: string;
+  currentPeriodStart?: string;
+  currentPeriodEnd?: string;
+  // Used only for tests
+  message?: string;
 }
 
 // Basic information about a billing account associated with an org or orgs.
@@ -85,15 +148,17 @@ export interface BillingAccount {
   stripePlanId: string; // Stripe price id.
   isManager: boolean;
   inGoodStanding: boolean;
+  status?: BillingAccountStatus;
   features?: Features; // Features override, not the final set of features.
   externalOptions?: {
     invoiceId?: string;
   };
 }
 
-// The upload types vary based on which fetch implementation is in use.  This is
-// an incomplete list.  For example, node streaming types are supported by node-fetch.
-export type UploadType = string | Blob | Buffer;
+export type UploadType = File | Blob;
+export type FormFile =
+  File & { contents?: never } |
+  { contents: File | Blob, name?: string };
 
 /**
  * Returns a user-friendly org name, which is either org.name, or "@User Name" for personal orgs.
@@ -197,6 +262,8 @@ export interface Document extends DocumentProperties {
   access: roles.Role;
   trunkAccess?: roles.Role | null;
   forks?: Fork[];
+  // Why edits are refused, whatever the access above allows.
+  readOnlyReason?: DocReadOnlyReason;
 }
 
 export interface Fork {
@@ -243,6 +310,8 @@ export interface UserOptions {
   // Locale selected by the user. Defaults to 'en' if unset.
   locale?: string;
   ssoExtraInfo?: Record<string, any>; // Extra fields from the user profile, e.g. from OIDC.
+  // The first time the user logged in using getgrist.com auth. Only set in Grist SaaS.
+  firstOAuthLoginAt?: Date;
 }
 
 export interface PermissionDelta {
@@ -260,6 +329,9 @@ export interface PermissionData {
   public?: boolean;
   maxInheritedRole?: roles.BasicRole | null;
   users: UserAccessData[];
+  // For documents, and only for owners: set if Editors can bypass access rules, as last
+  // seen by the doc worker.
+  editorsBypassRules?: true;
 }
 
 // A structure for modifying managers of a billing account.
@@ -317,6 +389,17 @@ export function getUserRoleText(user: UserAccessData) {
   return roleNames[user.access!] || user.access || "no access";
 }
 
+// Ignores case and accents, so that names differing only by those are ordered by email.
+const usersCollator = new Intl.Collator(defaultLocale, { sensitivity: "base" });
+
+/**
+ * Compares users for display in lists: by name, or by email for users without a name (as that's
+ * what gets shown instead), then by email to break ties.
+ */
+export function compareUsersForDisplay(a: { name: string, email: string }, b: { name: string, email: string }) {
+  return usersCollator.compare(a.name || a.email, b.name || b.email) || usersCollator.compare(a.email, b.email);
+}
+
 export interface ExtendedUser extends FullUser {
   helpScoutSignature?: string;
   isInstallAdmin?: boolean;     // Set if user is allowed to manage this installation.
@@ -331,6 +414,17 @@ export interface ActiveSessionInfo {
 export interface OrgError {
   error: string;
   status: number;
+}
+
+export interface AddOrUpdateRowsOptions {
+  /** Permit inserting a record. Defaults to true. */
+  add?: boolean;
+  /** Permit updating a record. Defaults to true. */
+  update?: boolean;
+  /** Whether to update none, one, or all matching records. Defaults to "first". */
+  onMany?: "none" | "first" | "all";
+  /** Allow "wildcard" operation where empty `require` matches all records. Defaults to false. */
+  allowEmptyRequire?: boolean;
 }
 
 /**
@@ -373,7 +467,7 @@ export interface DocSnapshots {
 }
 
 export interface CopyDocOptions {
-  documentName: string;
+  documentName?: string;
   asTemplate?: boolean;
 }
 
@@ -402,6 +496,7 @@ export interface UserAPI {
   renameWorkspace(workspaceId: number, name: string): Promise<void>;
   renameDoc(docId: string, name: string, options?: RenameDocOptions): Promise<void>;
   updateOrg(orgId: number | string, props: Partial<OrganizationProperties>): Promise<void>;
+  checkDomain(domain: string): Promise<{ valid: boolean; available: boolean }>;
   updateDoc(docId: string, props: Partial<DocumentProperties>): Promise<void>;
   deleteOrg(orgId: number | string): Promise<void>;
   deleteWorkspace(workspaceId: number): Promise<void>;     // delete workspace permanently
@@ -421,31 +516,31 @@ export interface UserAPI {
   pinDoc(docId: string): Promise<void>;
   unpinDoc(docId: string): Promise<void>;
   moveDoc(docId: string, workspaceId: number): Promise<void>;
-  getUserProfile(): Promise<FullUser>;
+  getUserProfile(): Promise<AccountInfo>;
   updateUserName(name: string): Promise<void>;
   updateUserLocale(locale: string | null): Promise<void>;
   updateAllowGoogleLogin(allowGoogleLogin: boolean): Promise<void>;
-  disableUser(userId: number): Promise<void>;
+  // A blank or omitted reason clears the reason previously recorded, if any.
+  disableUser(userId: number, reason?: string): Promise<void>;
   enableUser(userId: number): Promise<void>;
   updateIsConsultant(userId: number, isConsultant: boolean): Promise<void>;
   getWorker(key: string): Promise<string>;
   getWorkerFull(key: string): Promise<PublicDocWorkerUrlInfo>;
   getWorkerAPI(key: string): Promise<DocWorkerAPI>;
   getBillingAPI(): BillingAPI;
-  getDocAPI(docId: string): DocAPI;
+  getDocAPI(docId: string, options?: IOptions): DocAPI;
   fetchApiKey(): Promise<string>;
   createApiKey(): Promise<string>;
   deleteApiKey(): Promise<void>;
   getTable(docId: string, tableName: string): Promise<TableColValues>;
   applyUserActions(docId: string, actions: UserAction[]): Promise<ApplyUAResult>;
-  importUnsavedDoc(material: UploadType, options?: {
-    filename?: string,
-    timezone?: string,
-    onUploadProgress?: (ev: AxiosProgressEvent) => void,
-  }): Promise<string>;
+  importUnsavedDoc(file: FormFile, options?: { timezone?: string } & UploadProgressCallbacks): Promise<string>;
   deleteUser(userId: number, name: string): Promise<void>;
   getBaseUrl(): string;  // Get the prefix for all the endpoints this object wraps.
   forRemoved(): UserAPI; // Get a version of the API that works on removed resources.
+  // Get a version of the API pinned to one site, rather than following the site the page is
+  // on. Needed to reach a resource that lives elsewhere, such as a document on another site.
+  forOrg(orgDomain: string): UserAPI;
   getWidgets(): Promise<ICustomWidget[]>;
   /**
    * Deletes account and personal org with all documents. Note: deleteUser doesn't clear documents, and this method
@@ -480,6 +575,17 @@ export interface AttachmentsArchiveParams {
   format?: CreatableArchiveFormats,
 }
 
+export interface AttachmentDownloadParams {
+  // If truthy, sends Content-Disposition: inline (HTML is still forced to attachment server-side).
+  inline?: boolean;
+  // Overrides the download filename. If omitted, server derives it from the attachment record.
+  name?: string;
+  // Cell-scoped access check; all three fields required together.
+  cell?: SingleCell;
+  // True if the attId may refer to a recent pre-save upload not yet stored in the doc.
+  maybeNew?: boolean;
+}
+
 export interface ArchiveUploadResult {
   added: number;
   errored: number;
@@ -489,6 +595,7 @@ export interface ArchiveUploadResult {
 interface GetRowsParams {
   filters?: QueryFilters;
   immediate?: boolean;
+  hidden?: boolean;
 }
 
 interface SqlResult extends TableRecordValuesWithoutIds {
@@ -500,14 +607,64 @@ export const DocAttachmentsLocation = StringUnion(
 );
 export type DocAttachmentsLocation = typeof DocAttachmentsLocation.type;
 
+export const ExpandTableOption = StringUnion("column", "rowCount");
+export type ExpandTableOption = typeof ExpandTableOption.type;
+
+interface GetTablesParams {
+  expand?: ExpandTableOption[];
+  hidden?: boolean;
+}
+
 /**
  * Collect endpoints related to the content of a single document that we've been thinking
  * of as the (restful) "Doc API".  A few endpoints that could be here are not, for historical
  * reasons, such as downloads.
  */
+/** A single entry in the trigger delivery log. */
+export interface TriggerDeliveryRecord {
+  id: number;
+  fields: {
+    timestamp: number;
+    actionId: string;
+    actionType: string;
+    triggerName: string;
+    tableName: string;
+    destination: string;
+    rowIds: number[];
+    status: "success" | "failed" | "rejected";
+    httpStatus: number | null;
+    errorMessage: string;
+  };
+}
+
+/** A pending item in the trigger queue (webhook or email). */
+export interface TriggerPendingRecord {
+  id: number;
+  fields: {
+    actionId: string;
+    actionType: string;
+    triggerName: string;
+    tableName: string;
+    rowId: number;
+    destination: string;
+    status: string;
+    lastResult: string;
+  };
+}
+
+/** Response from the trigger monitor endpoint. */
+export interface TriggerMonitorResponse {
+  delivered: TriggerDeliveryRecord[];
+  pending: TriggerPendingRecord[];
+}
+
+// How the last run of a sync ended. "stopped": the source refused it, or is gone.
+export type SyncRunStatus = "idle" | "success" | "stopped";
+
 export interface DocAPI {
   readonly options: IOptions;
   getBaseUrl(): string;
+  getTables(options?: GetTablesParams): Promise<TablesGet>;
   // Immediate flag is a currently not-advertised feature, allowing a query to proceed without
   // waiting for a document to be initialized. This is useful if the calculations done when
   // opening a document are irrelevant.
@@ -516,6 +673,9 @@ export interface DocAPI {
   sql(sql: string, args?: any[]): Promise<SqlResult>;
   updateRows(tableId: string, changes: TableColValues): Promise<number[]>;
   addRows(tableId: string, additions: BulkColValues): Promise<number[]>;
+  addOrUpdateRows(
+    tableId: string, records: AddOrUpdateRecord[], options?: AddOrUpdateRowsOptions
+  ): Promise<BulkAddOrUpdateRecordResult>;
   removeRows(tableId: string, removals: number[]): Promise<number[]>;
   fork(): Promise<ForkResult>;
   replace(source: DocReplacementOptions): Promise<void>;
@@ -528,6 +688,8 @@ export interface DocAPI {
   getStates(): Promise<DocStates>;
   forceReload(): Promise<void>;
   recover(recoveryMode: boolean): Promise<void>;
+  runSync(syncId: string): Promise<void>;
+  copyDoc(workspaceId: number | undefined, options?: CopyDocOptions): Promise<string>;
   // Compare two documents, optionally including details of the changes.
   compareDoc(
     remoteDocId: string,
@@ -545,6 +707,8 @@ export interface DocAPI {
   getDownloadDsvUrl(params: DownloadDocParams): string;
   getDownloadTableSchemaUrl(params: DownloadDocParams): string;
   getDownloadAttachmentsArchiveUrl(params: AttachmentsArchiveParams): string;
+  getAttachmentDownloadUrl(attId: number, params?: AttachmentDownloadParams): string;
+  download(params?: DownloadDocParams, format?: "" | "xlsx" | "csv" | "tsv" | "dsv"): Promise<Response>;
 
   /**
    * Exports current document to the Google Drive as a spreadsheet file. To invoke this method, first
@@ -557,17 +721,35 @@ export interface DocAPI {
   // The arguments are passed to FormData.append.
   uploadAttachment(value: string | Blob, filename?: string): Promise<number>;
   uploadAttachmentArchive(archive: string | Blob, filename?: string): Promise<ArchiveUploadResult>;
+  // Register an upload on the doc-owning worker and return its uploadId.
+  // uploadId can only be used for API requests to the same worker (i.e. for as long as that worker owns that doc).
+  upload(
+    files: FormFile | FormFile[],
+    options?: UploadProgressCallbacks,
+  ): Promise<UploadResult>;
 
   // Get users that are worth proposing to "View As" for access control purposes.
   getUsersForViewAs(): Promise<PermissionDataWithExtraUsers>;
 
+  // New trigger API methods
+  getTriggers(): Promise<TriggerListResponse>;
+  addTriggers(request: TriggerAddRequest): Promise<TriggerAddResponse>;
+  updateTriggers(request: TriggerUpdateRequest): Promise<void>;
+  removeTriggers(request: TriggerDeletionRequest): Promise<void>;
+
+  // Old webhook specific methods, all considred legacy and subject to removal once the new trigger
+  // API is fully in place.
   getWebhooks(): Promise<WebhookSummaryCollection>;
   addWebhook(webhook: WebhookFields): Promise<{ webhookId: string }>;
   removeWebhook(webhookId: string, tableId: string): Promise<void>;
-  // Update webhook
   updateWebhook(webhook: WebhookUpdate): Promise<void>;
+
+  // Methods for webhook queue management, not deprecated.
   flushWebhooks(): Promise<void>;
   flushWebhook(webhookId: string): Promise<void>;
+
+  // Monitoring endpoint for trigger delivery history and pending queue.
+  getTriggerMonitor(): Promise<TriggerMonitorResponse>;
 
   getAssistance(params: AssistanceRequest): Promise<AssistanceResponse>;
   /**
@@ -612,7 +794,7 @@ export interface DocAPI {
   getProposals(options?: {
     outgoing?: boolean
   }): Promise<{ proposals: Proposal[] }>;
-  applyProposal(proposalId: number): Promise<Proposal>;
+  applyProposal(proposalId: number): Promise<ApplyProposalResponse>;
 
   applyUserActions(actions: UserAction[]): Promise<ApplyUAResult>;
 }
@@ -620,13 +802,16 @@ export interface DocAPI {
 // Operations that are supported by a doc worker.
 export interface DocWorkerAPI {
   readonly url: string;
-  importDocToWorkspace(uploadId: number, workspaceId: number, settings?: BrowserSettings): Promise<DocCreationInfo>;
+  importDocToWorkspace(
+    files: FormFile[], workspaceId: number, options?: { timezone?: string } & UploadProgressCallbacks
+  ): Promise<DocCreationInfo>;
   upload(material: UploadType, filename?: string): Promise<number>;
-  downloadDoc(docId: string, template?: boolean): Promise<Response>;
-  copyDoc(docId: string, template?: boolean, name?: string): Promise<number>;
 }
 
 export class UserAPIImpl extends BaseAPI implements UserAPI {
+  /** Home URL without a trailing slash */
+  private _urlWithoutOrg = this._homeUrl.replace(/\/+$/, "");
+
   constructor(private _homeUrl: string, private _options: IOptions = {}) {
     super(_options);
   }
@@ -634,6 +819,12 @@ export class UserAPIImpl extends BaseAPI implements UserAPI {
   public forRemoved(): UserAPI {
     const extraParameters = new Map<string, string>([["showRemoved", "1"]]);
     return new UserAPIImpl(this._homeUrl, { ...this._options, extraParameters });
+  }
+
+  public forOrg(orgDomain: string): UserAPI {
+    // An /o/ already in the base is left alone by addCurrentOrgToPath, so this pins the
+    // client to the given site instead of following the site the page is on.
+    return new UserAPIImpl(`${this._urlWithoutOrg}/o/${orgDomain}`, this._options);
   }
 
   public async getSessionActive(): Promise<ActiveSessionInfo> {
@@ -757,6 +948,13 @@ export class UserAPIImpl extends BaseAPI implements UserAPI {
     });
   }
 
+  public async checkDomain(domain: string): Promise<{ valid: boolean; available: boolean }> {
+    return this.requestJson(`${this._urlWithoutOrg}/api/domains/check`, {
+      method: "POST",
+      body: JSON.stringify({ domain }),
+    });
+  }
+
   public async updateDoc(docId: string, props: Partial<DocumentProperties>): Promise<void> {
     await this.request(`${this._url}/api/docs/${docId}`, {
       method: "PATCH",
@@ -852,7 +1050,7 @@ export class UserAPIImpl extends BaseAPI implements UserAPI {
     });
   }
 
-  public async getUserProfile(): Promise<FullUser> {
+  public async getUserProfile(): Promise<AccountInfo> {
     return this.requestJson(`${this._url}/api/profile/user`);
   }
 
@@ -884,9 +1082,10 @@ export class UserAPIImpl extends BaseAPI implements UserAPI {
     });
   }
 
-  public async disableUser(userId: number): Promise<void> {
+  public async disableUser(userId: number, reason?: string): Promise<void> {
     await this.request(`${this._url}/api/users/${userId}/disable`, {
       method: "POST",
+      body: JSON.stringify({ reason }),
     });
   }
 
@@ -915,11 +1114,11 @@ export class UserAPIImpl extends BaseAPI implements UserAPI {
   }
 
   public getBillingAPI(): BillingAPI {
-    return new BillingAPIImpl(this._url, this._options);
+    return new BillingAPIImpl(this._homeUrl, this._options);
   }
 
-  public getDocAPI(docId: string): DocAPI {
-    return new DocAPIImpl(this._url, docId, this._options);
+  public getDocAPI(docId: string, options: IOptions = {}): DocAPI {
+    return new DocAPIImpl(this._url, docId, { ...this._options, ...options });
   }
 
   public async fetchApiKey(): Promise<string> {
@@ -953,24 +1152,14 @@ export class UserAPIImpl extends BaseAPI implements UserAPI {
     });
   }
 
-  public async importUnsavedDoc(material: UploadType, options?: {
-    filename?: string,
-    timezone?: string,
-    onUploadProgress?: (ev: AxiosProgressEvent) => void,
-  }): Promise<string> {
+  public async importUnsavedDoc(
+    file: FormFile, options?: { timezone?: string } & UploadProgressCallbacks,
+  ): Promise<string> {
     options = options || {};
-    const formData = this.newFormData();
-    formData.append("upload", material as any, options.filename);
+    const formData = new FormData();
+    formData.append("upload", file.contents ?? file, file.name);
     if (options.timezone) { formData.append("timezone", options.timezone); }
-    const resp = await this.requestAxios(`${this._url}/api/docs`, {
-      method: "POST",
-      data: formData,
-      onUploadProgress: options.onUploadProgress,
-      // On browser, it is important not to set Content-Type so that the browser takes care
-      // of setting HTTP headers appropriately.  Outside browser, requestAxios has logic
-      // for setting the HTTP headers.
-      headers: { ...this.defaultHeadersWithoutContentType() },
-    });
+    const resp = await this.requestWithFormData(`${this._url}/api/docs`, formData, options);
     return resp.data;
   }
 
@@ -1006,50 +1195,40 @@ export class DocWorkerAPIImpl extends BaseAPI implements DocWorkerAPI {
     super(_options);
   }
 
-  public async importDocToWorkspace(uploadId: number, workspaceId: number, browserSettings?: BrowserSettings):
-  Promise<DocCreationInfo> {
-    return this.requestJson(`${this.url}/api/workspaces/${workspaceId}/import`, {
-      method: "POST",
-      body: JSON.stringify({ uploadId, browserSettings }),
-    });
+  public async importDocToWorkspace(
+    files: FormFile[],
+    workspaceId: number,
+    options?: { timezone?: string } & UploadProgressCallbacks,
+  ): Promise<DocCreationInfo> {
+    const formData = new FormData();
+    for (const file of files) {
+      formData.append("upload", file.contents ?? file, file.name);
+    }
+    if (options?.timezone) {
+      formData.append("timezone", options.timezone);
+    }
+    const response =
+      await this.requestWithFormData(`${this.url}/api/workspaces/${workspaceId}/import`, formData, options);
+    return response.data;
   }
 
   public async upload(material: UploadType, filename?: string): Promise<number> {
-    const formData = this.newFormData();
-    formData.append("upload", material as any, filename);
-    const json = await this.requestJson(`${this.url}/uploads`, {
-      // On browser, it is important not to set Content-Type so that the browser takes care
-      // of setting HTTP headers appropriately.  Outside of browser, node-fetch also appears
-      // to take care of this - https://github.github.io/fetch/#request-body
-      headers: { ...this.defaultHeadersWithoutContentType() },
-      method: "POST",
-      body: formData,
-    });
-    return json.uploadId;
+    const formData = new FormData();
+    formData.append("upload", material, filename);
+    const resp = await this.requestWithFormData(`${this.url}/uploads`, formData);
+    return resp.data.uploadId;
   }
+}
 
-  public async downloadDoc(docId: string, template: boolean = false): Promise<Response> {
-    const extra = template ? "?template=1" : "";
-    const result = await this.request(`${this.url}/api/docs/${docId}/download${extra}`, {
-      method: "GET",
-    });
-    if (!result.ok) { throw new Error(await result.text()); }
-    return result;
+// Browser test hook: when window.testGrist.fakeSlowUploads is set, stall briefly so tests
+// can observe in-flight UI state (progress spinners, upload indicators).
+function maybeFakeSlowUploadsForTests(): Promise<void> {
+  if (typeof window === "undefined") { return Promise.resolve(); }
+  const testState: TestState | undefined = (window as any).testGrist;
+  if (testState?.fakeSlowUploads) {
+    return new Promise(resolve => setTimeout(resolve, 1200));
   }
-
-  public async copyDoc(docId: string, template: boolean = false, name?: string): Promise<number> {
-    const url = new URL(`${this.url}/copy?doc=${docId}`);
-    if (template) {
-      url.searchParams.append("template", "1");
-    }
-    if (name) {
-      url.searchParams.append("name", name);
-    }
-    const json = await this.requestJson(url.href, {
-      method: "POST",
-    });
-    return json.uploadId;
-  }
+  return Promise.resolve();
 }
 
 export class DocAPIImpl extends BaseAPI implements DocAPI {
@@ -1061,6 +1240,17 @@ export class DocAPIImpl extends BaseAPI implements DocAPI {
   }
 
   public getBaseUrl(): string { return this._url; }
+
+  public async getTables(options?: GetTablesParams): Promise<TablesGet> {
+    const url = new URL(`${this._url}/tables`);
+    if (options?.expand) {
+      url.searchParams.set("expand", options.expand.join(","));
+    }
+    if (options?.hidden) {
+      url.searchParams.set("hidden", "true");
+    }
+    return this.requestJson(url.href);
+  }
 
   public async getRows(tableId: string, options?: GetRowsParams): Promise<TableColValues> {
     return this._getRecords(tableId, "data", options);
@@ -1088,10 +1278,39 @@ export class DocAPIImpl extends BaseAPI implements DocAPI {
     });
   }
 
+  /**
+   * Adds rows to a table.
+   *
+   * Example:
+   * ```typescript
+   * const newRowIds = await docApi.addRows("tableId", {
+   *   "Column1": [value1, value2],
+   *   "Column2": [value3, value4],
+   * });
+   * ```
+   * @param tableId Table ID to add rows to.
+   * @param additions JSON object with column values for the new rows.
+   * @returns Array of new row IDs.
+   */
   public async addRows(tableId: string, additions: BulkColValues): Promise<number[]> {
     return this.requestJson(`${this._url}/tables/${tableId}/data`, {
       body: JSON.stringify(additions),
       method: "POST",
+    });
+  }
+
+  public async addOrUpdateRows(
+    tableId: string, records: AddOrUpdateRecord[], options: AddOrUpdateRowsOptions = {},
+  ): Promise<BulkAddOrUpdateRecordResult> {
+    const params = new URLSearchParams();
+    if (options.add === false) { params.set("noadd", "1"); }
+    if (options.update === false) { params.set("noupdate", "1"); }
+    if (options.onMany !== undefined) { params.set("onmany", options.onMany); }
+    if (options.allowEmptyRequire) { params.set("allow_empty_require", "1"); }
+    const query = params.toString() ? `?${params.toString()}` : "";
+    return this.requestJson(`${this._url}/tables/${tableId}/records${query}`, {
+      body: JSON.stringify({ records }),
+      method: "PUT",
     });
   }
 
@@ -1164,10 +1383,39 @@ export class DocAPIImpl extends BaseAPI implements DocAPI {
     });
   }
 
+  public async getTriggers(): Promise<TriggerListResponse> {
+    return this.requestJson(`${this._url}/triggers`);
+  }
+
+  public async addTriggers(request: TriggerAddRequest): Promise<TriggerAddResponse> {
+    return this.requestJson(`${this._url}/triggers`, {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+  }
+
+  public async updateTriggers(request: TriggerUpdateRequest): Promise<void> {
+    return this.requestJson(`${this._url}/triggers`, {
+      method: "PATCH",
+      body: JSON.stringify(request),
+    });
+  }
+
+  public async removeTriggers(request: TriggerDeletionRequest): Promise<void> {
+    return this.requestJson(`${this._url}/triggers/delete`, {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+  }
+
   public async flushWebhooks(): Promise<void> {
     await this.request(`${this._url}/webhooks/queue`, {
       method: "DELETE",
     });
+  }
+
+  public async getTriggerMonitor(): Promise<TriggerMonitorResponse> {
+    return this.requestJson(`${this._url}/triggers/monitor`);
   }
 
   public async flushWebhook(id: string): Promise<void> {
@@ -1185,6 +1433,12 @@ export class DocAPIImpl extends BaseAPI implements DocAPI {
   public async recover(recoveryMode: boolean): Promise<void> {
     await this.request(`${this._url}/recover`, {
       body: JSON.stringify({ recoveryMode }),
+      method: "POST",
+    });
+  }
+
+  public async runSync(syncId: string): Promise<void> {
+    await this.request(`${this._url}/sync/${encodeURIComponent(syncId)}/run`, {
       method: "POST",
     });
   }
@@ -1207,7 +1461,7 @@ export class DocAPIImpl extends BaseAPI implements DocAPI {
     return this.requestJson(url.href);
   }
 
-  public async copyDoc(workspaceId: number, options: CopyDocOptions): Promise<string> {
+  public async copyDoc(workspaceId: number | undefined, options: CopyDocOptions = {}): Promise<string> {
     const { documentName, asTemplate } = options;
     return this.requestJson(`${this._url}/copy`, {
       body: JSON.stringify({ workspaceId, documentName, asTemplate }),
@@ -1223,33 +1477,60 @@ export class DocAPIImpl extends BaseAPI implements DocAPI {
   }
 
   public getDownloadUrl({ template, removeHistory}: { template: boolean, removeHistory: boolean }): string {
-    return this._url + `/download?template=${template}&nohistory=${removeHistory}`;
+    return this._url + "/download?" + encodeQueryParams({
+      ...this.extraParameters,
+      template: String(template),
+      nohistory: String(removeHistory),
+    });
   }
 
-  public getDownloadXlsxUrl(params: DownloadDocParams) {
-    return this._url + "/download/xlsx?" + encodeQueryParams({ ...params });
+  public getDownloadXlsxUrl(params?: DownloadDocParams) {
+    return this._url + "/download/xlsx?" + encodeQueryParams({ ...this.extraParameters, ...params });
   }
 
   public getDownloadCsvUrl(params: DownloadDocParams) {
     // We spread `params` to work around TypeScript being overly cautious.
-    return this._url + "/download/csv?" + encodeQueryParams({ ...params });
+    return this._url + "/download/csv?" + encodeQueryParams({ ...this.extraParameters, ...params });
   }
 
   public getDownloadTsvUrl(params: DownloadDocParams) {
-    return this._url + "/download/tsv?" + encodeQueryParams({ ...params });
+    return this._url + "/download/tsv?" + encodeQueryParams({ ...this.extraParameters, ...params });
   }
 
   public getDownloadDsvUrl(params: DownloadDocParams) {
-    return this._url + "/download/dsv?" + encodeQueryParams({ ...params });
+    return this._url + "/download/dsv?" + encodeQueryParams({ ...this.extraParameters, ...params });
   }
 
   public getDownloadTableSchemaUrl(params: DownloadDocParams) {
     // We spread `params` to work around TypeScript being overly cautious.
-    return this._url + "/download/table-schema?" + encodeQueryParams({ ...params });
+    return this._url + "/download/table-schema?" + encodeQueryParams({ ...this.extraParameters, ...params });
+  }
+
+  public async download(
+    params?: DownloadDocParams,
+    format: "" | "xlsx" | "csv" | "tsv" | "dsv" = "",
+  ): Promise<Response> {
+    const formatUrl = format ? `/${format}` : "";
+    return this.request(`${this._url}/download${formatUrl}?${encodeQueryParams({ ...params })}`);
   }
 
   public getDownloadAttachmentsArchiveUrl(params: AttachmentsArchiveParams): string {
-    return this._url + "/attachments/archive?" + encodeQueryParams({ ...params });
+    return this._url + "/attachments/archive?" + encodeQueryParams({ ...this.extraParameters, ...params });
+  }
+
+  public getAttachmentDownloadUrl(attId: number, params: AttachmentDownloadParams = {}): string {
+    // encodeQueryParams stringifies `undefined` as the literal "null", so strip unset keys first;
+    // otherwise `?inline=null` reads as truthy on the server and forces inline mode.
+    // extraParameters (e.g. "View as") come first so previews respect ACLs, not just the owner.
+    const query = omitBy({
+      ...this.extraParameters,
+      ...params.cell,
+      name: params.name,
+      inline: params.inline ? 1 : undefined,
+      maybeNew: params.maybeNew ? 1 : undefined,
+    }, v => v === undefined);
+    const suffix = Object.keys(query).length ? "?" + encodeQueryParams(query) : "";
+    return `${this._url}/attachments/${attId}/download${suffix}`;
   }
 
   public async sendToDrive(code: string, title: string): Promise<{ url: string }> {
@@ -1260,8 +1541,9 @@ export class DocAPIImpl extends BaseAPI implements DocAPI {
   }
 
   public async uploadAttachment(value: string | Blob, filename?: string): Promise<number> {
-    const formData = this.newFormData();
-    formData.append("upload", value, filename);
+    const formData = new FormData();
+    const blob = typeof value === "string" ? new Blob([value]) : value;
+    formData.append("upload", blob, filename);
     const response = await this.requestAxios(`${this._url}/attachments`, {
       method: "POST",
       data: formData,
@@ -1274,8 +1556,9 @@ export class DocAPIImpl extends BaseAPI implements DocAPI {
   }
 
   public async uploadAttachmentArchive(archive: string | Blob, filename?: string): Promise<ArchiveUploadResult> {
-    const formData = this.newFormData();
-    formData.append("upload", archive, filename);
+    const formData = new FormData();
+    const blob = typeof archive === "string" ? new Blob([archive]) : archive;
+    formData.append("upload", blob, filename);
     const response = await this.requestAxios(`${this._url}/attachments/archive`, {
       method: "POST",
       data: formData,
@@ -1287,6 +1570,22 @@ export class DocAPIImpl extends BaseAPI implements DocAPI {
       headers: { ...this.defaultHeadersWithoutContentType() },
     });
     return response.data;
+  }
+
+  public async upload(
+    files: FormFile | FormFile[],
+    options?: UploadProgressCallbacks,
+  ): Promise<UploadResult> {
+    const fileList = Array.isArray(files) ? files : [files];
+    // Ensures any progress bars / spinners / etc are shown before the upload delay in tests.
+    options?.onProgress?.(0);
+    await maybeFakeSlowUploadsForTests();
+    const formData = new FormData();
+    for (const file of fileList) {
+      formData.append("upload", file.contents ?? file, file.name);
+    }
+    const resp = await this.requestWithFormData(`${this._url}/uploads`, formData, options);
+    return resp.data;
   }
 
   public async getAssistance(
@@ -1342,7 +1641,7 @@ export class DocAPIImpl extends BaseAPI implements DocAPI {
     });
   }
 
-  public async applyProposal(proposalId: number) {
+  public async applyProposal(proposalId: number): Promise<ApplyProposalResponse> {
     return this.requestJson(`${this._url}/proposals/${proposalId}/apply`, {
       method: "POST",
     });
@@ -1371,6 +1670,9 @@ export class DocAPIImpl extends BaseAPI implements DocAPI {
     }
     if (options?.immediate) {
       url.searchParams.append("immediate", "true");
+    }
+    if (options?.hidden) {
+      url.searchParams.append("hidden", "true");
     }
     return this.requestJson(url.href);
   }

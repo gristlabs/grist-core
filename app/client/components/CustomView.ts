@@ -13,11 +13,11 @@ import {
   ThemeNotifier,
   WidgetAPIImpl,
   WidgetFrame,
+  WidgetFrameOptions,
 } from "app/client/components/WidgetFrame";
 import { CustomSectionElement, ViewProcess } from "app/client/lib/CustomSectionElement";
-import dom from "app/client/lib/dom";
+import { testId as oldTestId } from "app/client/lib/dom";
 import { makeTestId } from "app/client/lib/domUtils";
-import * as kd from "app/client/lib/koDom";
 import { makeT } from "app/client/lib/localization";
 import { ViewSectionRec } from "app/client/models/DocModel";
 import { CustomViewSectionDef } from "app/client/models/entities/ViewSectionRec";
@@ -27,8 +27,10 @@ import { AccessLevel } from "app/common/CustomWidget";
 import { defaultLocale } from "app/common/gutil";
 import { PluginInstance } from "app/common/PluginInstance";
 
-import { dom as grains } from "grainjs";
+import { dom } from "grainjs";
 import * as ko from "knockout";
+
+import type { IPrintsItself } from "app/client/components/Printing";
 
 const t = makeT("CustomView");
 const testId = makeTestId("test-custom-widget-");
@@ -42,6 +44,7 @@ const testId = makeTestId("test-custom-widget-");
  */
 export interface CustomViewSettings {
   widgetId?: string;
+  pluginId?: string;
   accessLevel?: AccessLevel;
 }
 
@@ -53,7 +56,7 @@ export interface CustomViewSettings {
  * the view config tab in the side pane. In "plugin" mode, shows notification if either the plugin
  * of the section could not be found.
  */
-export class CustomView extends BaseView {
+export class CustomView extends BaseView implements IPrintsItself {
   // Commands enabled only when the custom view is the actually user-focused region.
   private static _focusedCommands = {
     async viewAsCard(event: Event) {
@@ -75,12 +78,10 @@ export class CustomView extends BaseView {
       if (!this.isDisposed() && !this._frame?.isDisposed()) {
         try {
           await this._frame.editOptions();
-        }
-        catch (err) {
+        } catch (err) {
           if (err.message === "Unknown interface") {
             throw new UserError("Custom widget doesn't expose configuration screen.");
-          }
-          else {
+          } else {
             throw err;
           }
         }
@@ -167,7 +168,7 @@ export class CustomView extends BaseView {
 
   public async triggerPrint() {
     if (!this.isDisposed() && this._frame) {
-      return await this._frame.callRemote("print");
+      return await this._frame.print();
     }
   }
 
@@ -185,8 +186,7 @@ export class CustomView extends BaseView {
 
     if (this._pluginInstance) {
       this._foundPlugin(true);
-    }
-    else {
+    } else {
       this._foundPlugin(false);
       this._foundSection(false);
     }
@@ -207,8 +207,7 @@ export class CustomView extends BaseView {
       const el = this._customSection.element;
       el.classList.add("flexitem");
       this._foundSection(true);
-    }
-    else {
+    } else {
       this._foundSection(false);
     }
   }
@@ -241,19 +240,19 @@ export class CustomView extends BaseView {
       dom.autoDispose(showSectionNotification),
       dom.autoDispose(showPluginContent),
 
-      kd.maybe(this._hasUnmappedColumns, () => dom("div.custom_view_no_mapping",
+      dom.maybe(this._hasUnmappedColumns, () => dom("div.custom_view_no_mapping",
         testId("not-mapped"),
         dom("img", { src: "img/empty-widget.svg" }),
 
-        kd.maybe(this._hasAclHiddenColumns, () => [
-          dom("h1", kd.text(t("Some required columns are hidden by access rules"))),
+        dom.maybe(this._hasAclHiddenColumns, () => [
+          dom("h1", t("Some required columns are hidden by access rules")),
           dom("p",
             t("To use this widget, all mapped columns must be visible. \
 Please contact document owner or modify access rules."),
           ),
         ]),
-        kd.maybe(() => !this._hasAclHiddenColumns(), () => [
-          dom("h1", kd.text(t("Some required columns aren't mapped"))),
+        dom.maybe(use => !use(this._hasAclHiddenColumns), () => [
+          dom("h1", t("Some required columns aren't mapped")),
           dom("p",
             t("To use this widget, please map all non-optional columns from the creator panel on the right."),
           ),
@@ -261,123 +260,113 @@ Please contact document owner or modify access rules."),
       )),
       // todo: should display content in webview when running electron
       // prefer widgetId; spelunk in widgetDef for older docs
-      kd.scope(() => [
-        this._hasUnmappedColumns(), mode(), url(), access(), widgetId() || widgetDef()?.widgetId || "", pluginId(),
-      ], ([_hide, _mode, _url, _access, _widgetId, _pluginId]: string[]) =>
+      dom.domComputed(use => [
+        use(this._hasUnmappedColumns), use(mode), use(url), use(access),
+        use(widgetId) || use(widgetDef)?.widgetId || "", use(pluginId),
+      ] as const, ([_hide, _mode, _url, _access, _widgetId, _pluginId]) =>
         _mode === "url" ?
           dom("div.flexauto.custom_view_content",
-            kd.style("display", _hide ? "none" : "flex"),
+            dom.style("display", _hide ? "none" : "flex"),
             this._buildIFrame({
-              baseUrl: _url,
+              url: _url,
               access: builtInSettings.accessLevel || (_access as AccessLevel || AccessLevel.none),
               showAfterReady: showAfterReady(),
               widgetId: builtInSettings.widgetId || _widgetId,
-              pluginId: _pluginId,
+              pluginId: builtInSettings.pluginId || _pluginId,
             }),
           ) :
           null,
       ),
-      kd.maybe(showPluginNotification, () => buildNotification("Plugin ",
-        dom("strong", kd.text(this.customDef.pluginId)), " was not found",
-        dom.testId("customView_notification_plugin"),
+      dom.maybe(showPluginNotification, () => buildNotification("Plugin ",
+        dom("strong", dom.text(this.customDef.pluginId)), " was not found",
+        oldTestId("customView_notification_plugin"),
       )),
-      kd.maybe(showSectionNotification, () => buildNotification("Section ",
-        dom("strong", kd.text(this.customDef.sectionId)), " was not found in plugin ",
-        dom("strong", kd.text(this.customDef.pluginId)),
-        dom.testId("customView_notification_section"),
+      dom.maybe(showSectionNotification, () => buildNotification("Section ",
+        dom("strong", dom.text(this.customDef.sectionId)), " was not found in plugin ",
+        dom("strong", dom.text(this.customDef.pluginId)),
+        oldTestId("customView_notification_section"),
       )),
       // When showPluginContent() is true then _foundSection() is also and _customSection is not
       // undefined (invariant).
-      kd.maybe(showPluginContent, () => this._customSection!.element),
+      dom.maybe(showPluginContent, () => this._customSection!.element),
     );
   }
 
-  private _promptAccess(access: AccessLevel) {
-    if (this.gristDoc.isReadonly.get()) {
-      return;
-    }
-    this.viewSection.desiredAccessLevel(access);
-  }
-
-  private _buildIFrame(options: {
-    baseUrl: string | null,
-    access: AccessLevel,
-    showAfterReady?: boolean,
-    widgetId?: string | null,
-    pluginId?: string
-  }) {
-    const { baseUrl, access, showAfterReady, widgetId, pluginId } = options;
-    const documentSettings = this.gristDoc.docData.docSettings();
-    const readonly = this.gristDoc.isReadonly.get();
-    const widgetFrame = WidgetFrame.create(null,  {
-      url: baseUrl,
-      widgetId,
-      pluginId,
-      access,
-      preferences:
-      {
-        culture: documentSettings.locale ?? defaultLocale,
-        language: this.gristDoc.appModel.currentUser?.locale ?? defaultLocale,
-        timeZone: this.gristDoc.docInfo.timezone() ?? "UTC",
-        currency: documentSettings.currency ?? "USD",
-      },
-      readonly,
-      showAfterReady,
-      configure: (frame) => {
-        this._frame = frame;
-        // Need to cast myself to a BaseView
-        const view: BaseView = this;
-        frame.exposeAPI(
-          "GristDocAPI",
-          new GristDocAPIImpl(this.gristDoc),
-          GristDocAPIImpl.defaultAccess);
-        frame.exposeAPI(
-          "GristView",
-          new GristViewImpl(view, access), new MinimumLevel(AccessLevel.read_table));
-        frame.exposeAPI(
-          "CustomSectionAPI",
-          new CustomSectionAPIImpl(
-            this.viewSection,
-            access,
-            this._promptAccess.bind(this)),
-          new MinimumLevel(AccessLevel.none));
-        frame.exposeAPI(
-          "CommandAPI",
-          new CommandAPI(access),
-          new MinimumLevel(AccessLevel.none));
-        frame.useEvents(RecordNotifier.create(frame, view), new MinimumLevel(AccessLevel.read_table));
-        frame.useEvents(TableNotifier.create(frame, view), new MinimumLevel(AccessLevel.read_table));
-        frame.exposeAPI(
-          "WidgetAPI",
-          new WidgetAPIImpl(this.viewSection),
-          new MinimumLevel(AccessLevel.none)); // none access is enough
-        frame.useEvents(
-          ConfigNotifier.create(frame, this.viewSection, {
-            access,
-          }),
-          new MinimumLevel(AccessLevel.none)); // none access is enough
-        frame.useEvents(
-          ThemeNotifier.create(frame),
-          new MinimumLevel(AccessLevel.none));
-      },
-      onElem: iframe => onFrameFocus(iframe, () => {
-        if (this.isDisposed()) { return; }
-        if (!this.viewSection.isDisposed() && !this.viewSection.hasFocus()) {
-          this.viewSection.hasFocus(true);
-        }
-        // allow menus to close if any
-        closeRegisteredMenu();
-      }),
-      gristDoc: this.gristDoc,
-    });
+  private _buildIFrame(options: CustomWidgetFrameOptions) {
+    const widgetFrame = createCustomWidgetFrame(this, options);
+    this._frame = widgetFrame;
 
     // Can't use dom.create() because it seems buggy in this context. This dom will be detached
     // and attached several times, and dom.create() doesn't seem to handle that well as it returns an
     // array of nodes (comment, node, comment) and it somehow breaks the dispose order. Collapsed widgets
-    // relay on a correct order of dispose, and are detaching nodes just before they are disposed, so if
+    // rely on a correct order of dispose, and are detaching nodes just before they are disposed, so if
     // the order is wrong, the node is disposed without being detached first.
-    return grains.update(widgetFrame.buildDom(), dom.autoDispose(widgetFrame));
+    return dom.update(widgetFrame.buildDom(), dom.autoDispose(widgetFrame));
   }
+}
+
+export type CustomWidgetFrameOptions = Pick<WidgetFrameOptions,
+  "url" | "srcdoc" | "onWidgetError" | "widgetId" | "pluginId" | "access" | "showAfterReady">;
+
+/**
+ * Creates the frame of a custom widget in `view`, with the APIs and events of Grist that the
+ * widget can use at its access level. The caller owns the frame and must dispose it.
+ */
+export function createCustomWidgetFrame(view: BaseView, options: CustomWidgetFrameOptions): WidgetFrame {
+  const { gristDoc, viewSection } = view;
+  const { access } = options;
+  const documentSettings = gristDoc.docData.docSettings();
+  return WidgetFrame.create(null, {
+    ...options,
+    preferences:
+    {
+      culture: documentSettings.locale ?? defaultLocale,
+      language: gristDoc.appModel.currentUser?.locale ?? defaultLocale,
+      timeZone: gristDoc.docInfo.timezone() ?? "UTC",
+      currency: documentSettings.currency ?? "USD",
+    },
+    readonly: gristDoc.isReadonly.get(),
+    configure: (frame) => {
+      frame.exposeAPI(
+        "GristDocAPI",
+        new GristDocAPIImpl(gristDoc),
+        GristDocAPIImpl.defaultAccess);
+      frame.exposeAPI(
+        "GristView",
+        new GristViewImpl(view, access), new MinimumLevel(AccessLevel.read_table));
+      frame.exposeAPI(
+        "CustomSectionAPI",
+        new CustomSectionAPIImpl(viewSection, access, (level) => {
+          if (!gristDoc.isReadonly.get()) { viewSection.desiredAccessLevel(level); }
+        }),
+        new MinimumLevel(AccessLevel.none));
+      frame.exposeAPI(
+        "CommandAPI",
+        new CommandAPI(access),
+        new MinimumLevel(AccessLevel.none));
+      frame.useEvents(RecordNotifier.create(frame, view), new MinimumLevel(AccessLevel.read_table));
+      frame.useEvents(TableNotifier.create(frame, view), new MinimumLevel(AccessLevel.read_table));
+      frame.exposeAPI(
+        "WidgetAPI",
+        new WidgetAPIImpl(viewSection),
+        new MinimumLevel(AccessLevel.none)); // none access is enough
+      frame.useEvents(
+        ConfigNotifier.create(frame, viewSection, { access }),
+        new MinimumLevel(AccessLevel.none)); // none access is enough
+      frame.useEvents(
+        ThemeNotifier.create(frame),
+        new MinimumLevel(AccessLevel.none));
+    },
+    onElem: iframe => onFrameFocus(iframe, () => {
+      if (view.isDisposed()) { return; }
+      if (!viewSection.isDisposed() && !viewSection.hasFocus()) {
+        viewSection.hasFocus(true);
+      }
+      // allow menus to close if any
+      closeRegisteredMenu();
+    }),
+    gristDoc,
+  });
 }
 
 // helper to build the notification's frame.
@@ -406,8 +395,8 @@ function onFrameFocus(frame: HTMLIFrameElement, handler: () => void) {
       timer = null;
     }
   }
-  return grains.update(frame,
-    grains.on("mouseenter", () => {
+  return dom.update(frame,
+    dom.on("mouseenter", () => {
       // Make sure we weren't dispose (should not happen)
       if (disposed) { return; }
       // If frame already has focus, do nothing.
@@ -419,16 +408,15 @@ function onFrameFocus(frame: HTMLIFrameElement, handler: () => void) {
         if (document.activeElement === frame) {
           try {
             handler();
-          }
-          finally {
+          } finally {
             // Stop checking, we will start again after next mouseenter.
             stop();
           }
         }
       }, 70); // 70 is enough to make it look like a click.
     }),
-    grains.on("mouseleave", stop),
-    grains.onDispose(() => {
+    dom.on("mouseleave", stop),
+    dom.onDispose(() => {
       stop();
       disposed = true;
     }),

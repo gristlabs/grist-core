@@ -72,8 +72,7 @@ export function hasValue(formData: FormData, nameOrPrefix: string): boolean {
   if (nameOrPrefix.endsWith("*")) {
     const prefix = nameOrPrefix.slice(0, -1);
     return [...formData.keys()].filter(k => k.startsWith(prefix)).some(k => formData.get(k));
-  }
-  else {
+  } else {
     return Boolean(formData.get(nameOrPrefix));
   }
 }
@@ -163,5 +162,5 @@ const cssTextBox = styled("input", `
   }
 `);
 
-const form = cssForm.bind(null, { tabIndex: "-1" });
-const textBox = cssTextBox.bind(null, { type: "text" });
+const form = cssForm.bind(null, { tabIndex: "-1" }) as typeof cssForm;
+const textBox = cssTextBox.bind(null, { type: "text" }) as typeof cssTextBox;

@@ -150,8 +150,41 @@ export function createUnsubscribedPage(
         docName: dom("b", docName),
       },
     );
-  }
-  else if (mode === "full") {
+  } else if (notification === "rowChanges") {
+    message = t(
+      "You will no longer receive email notifications about {{automations}} in {{docName}} at {{email}}.",
+      {
+        automations: dom("b", t("automations")),
+        docName: dom("b", docName),
+        email: dom("b", email || t("your email")),
+      },
+    );
+
+    description = t(
+      "You have been unsubscribed from automation notifications for {{docName}}. You can update " +
+      "your preferences anytime in the document settings.",
+      {
+        docName: dom("b", docName),
+      },
+    );
+  } else if (notification === "suggestions") {
+    message = t(
+      "You will no longer receive email notifications about {{suggestions}} in {{docName}} at {{email}}.",
+      {
+        suggestions: dom("b", t("suggestions")),
+        docName: dom("b", docName),
+        email: dom("b", email || t("your email")),
+      },
+    );
+
+    description = t(
+      "You have been unsubscribed from notifications about suggestions to {{docName}}. You can update " +
+      "your preferences anytime in the document settings.",
+      {
+        docName: dom("b", docName),
+      },
+    );
+  } else if (mode === "full") {
     message = t(
       "You will no longer receive email notifications about {{comments}} in {{docName}} at {{email}}.",
       {
@@ -168,8 +201,7 @@ export function createUnsubscribedPage(
         docName: dom("b", docName),
       },
     );
-  }
-  else {
+  } else {
     message = t(
       "You will no longer receive email notifications about {{comments}} in {{docName}} at {{email}}.",
       {

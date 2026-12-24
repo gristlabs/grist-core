@@ -1,5 +1,6 @@
 import { ActionGroup } from "app/common/ActionGroup";
 import { VisibleUserProfile } from "app/common/ActiveDocAPI";
+import { AssistanceTraceEvent } from "app/common/Assistance";
 import { DocAction } from "app/common/DocActions";
 import { FilteredDocUsageSummary } from "app/common/DocUsage";
 import { Product } from "app/common/Features";
@@ -112,6 +113,12 @@ export interface CommDocChatter extends CommMessageBase {
       status: "active" | "disabled";
     },
     attachmentTransfer?: AttachmentTransferStatus;
+    trigger?: {
+      triggerId: number;
+      rows: { rowId: number; data: Record<string, any> }[];
+      actions: { id: string; type: string; blocked?: string }[];
+    };
+    assistant?: AssistanceTraceEvent;
   };
 }
 
@@ -173,6 +180,15 @@ export interface CommClientConnect extends CommMessageBase {
 
   // Array of serialized messages missed from the server while disconnected.
   missedMessages?: string[];
+
+  // The last reqId the server read from this client, or "none" if it read none. Present only when
+  // the server is resuming the session, so absent and "none" say different things: absent is "not
+  // resuming", "none" is "resuming, and nothing you sent reached me".
+  //
+  // The client acts on both. Absent, a sent request is rejected, since we cannot tell what became
+  // of it. "none", it cannot have arrived, so it is sent again. Defaulting one to the other would
+  // silently turn rejects into re-sends.
+  lastReceivedReqId?: number | "none";
 
   // Which version the server reports for itself.
   serverVersion?: string;

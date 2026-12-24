@@ -134,6 +134,8 @@ export class FloatingPopup extends Disposable {
     this._addPopupToDom();
   }
 
+  public get hidden(): Observable<boolean> { return this._isHidden; }
+
   public showPopup() {
     this._isHidden.set(false);
     this._repositionPopup();
@@ -144,8 +146,7 @@ export class FloatingPopup extends Disposable {
 
     if (this._closeBehavior === "close") {
       this._disposePopup();
-    }
-    else {
+    } else {
       this._hidePopup();
     }
   }
@@ -426,8 +427,7 @@ export class FloatingPopup extends Disposable {
           ($(elem)).resizable({
             disabled: true,
           });
-        }
-        else {
+        } else {
           ($(elem)).resizable({
             disabled: false,
             handles: "all",

@@ -110,6 +110,8 @@ declare module "app/client/models/modelUtil" {
     setAndSaveOrRevert(value: T): Promise<void>;
   }
 
+  type KoReactive<T> = ko.Observable<T> | ko.Computed<T>;
+
   type KoSaveableObservable<T> = ko.Observable<T> & SaveInterface<T>;
   type KoSaveableComputed<T> = ko.Computed<T> & SaveInterface<T>;
 
@@ -176,6 +178,7 @@ declare module "app/client/models/TableModel" {
     public getRowGrouping(groupByCol: string): RowGrouping<CellValue>;
     public sendTableActions(actions: UserAction[], optDesc?: string): Promise<any[]>;
     public sendTableAction(action: UserAction, optDesc?: string): Promise<any> | undefined;
+    public getExtraRows?(): ExtraRows;
   }
   export = TableModel;
 }

@@ -1,12 +1,15 @@
 import { allCommands } from "app/client/components/commands";
 import { showUndoDiscardNotification } from "app/client/components/Drafts";
 import { GristDoc } from "app/client/components/GristDoc";
-import { domDispatch, domOnCustom, makeTestId } from "app/client/lib/domUtils";
+import { ariaDisabled, domDispatch, domOnCustom, makeTestId } from "app/client/lib/domUtils";
+import { FocusLayer } from "app/client/lib/FocusLayer";
+import { lockFocusUntilRemoved } from "app/client/lib/focusUtils";
 import { createObsArray } from "app/client/lib/koArrayWrap";
 import { makeT } from "app/client/lib/localization";
 import { localStorageBoolObs } from "app/client/lib/localStorageObs";
 import { CellRec, ViewSectionRec } from "app/client/models/DocModel";
 import { reportError } from "app/client/models/errors";
+import { getCurrentDocUrl, urlState } from "app/client/models/gristUrlState";
 import { INotification } from "app/client/models/NotifyModel";
 import { RowSource, RowWatcher } from "app/client/models/rowset";
 import { renderCellMarkdown } from "app/client/ui/MarkdownCellRenderer";
@@ -15,7 +18,8 @@ import { basicButton, primaryButton, textButton } from "app/client/ui2018/button
 import { labeledSquareCheckbox } from "app/client/ui2018/checkbox";
 import { theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
-import { menu, menuItem } from "app/client/ui2018/menus";
+import { handleGristLinkClick } from "app/client/ui2018/links";
+import { menu, menuItem, menuItemCheckbox } from "app/client/ui2018/menus";
 import { cssMarkdown } from "app/client/widgets/MarkdownTextBox";
 import { buildMentionTextBox, CommentWithMentions } from "app/client/widgets/MentionTextBox";
 import { CommentContent } from "app/common/DocComments";
@@ -135,6 +139,11 @@ export class DiscussionModelImpl extends Disposable implements DiscussionModel {
     const rowId = Number(pos.rowId);
     const tableRef = section.table.peek().id.peek();
     const author = commentAuthor(this.gristDoc);
+    const hashForSection = this.gristDoc.currentView.get()?.getAnchorLinkForSection(pos.sectionId);
+    const commentsHash = { hash: { ...hashForSection?.hash, comments: true } };
+    const fullUrl = hashForSection ? urlState().makeUrl(commentsHash) : undefined;
+    // Anchor link has a format: /p/1#anchor-link, so it also includes the page we are expected to land.
+    const anchorLink = fullUrl ? fullUrl.replace(getCurrentDocUrl(), "") : undefined;
     await this.gristDoc.docData.sendActions([[
       "AddRecord",
       "_grist_Cells",
@@ -147,7 +156,7 @@ export class DiscussionModelImpl extends Disposable implements DiscussionModel {
         root: true,
         content: JSON.stringify({
           userName: author?.name ?? "",
-          sectionId: pos.sectionId,
+          anchorLink,
           ...commentText,
         } as CommentContent),
       },
@@ -168,6 +177,7 @@ export class DiscussionModelImpl extends Disposable implements DiscussionModel {
           content: JSON.stringify({
             userName: author?.name ?? "",
             sectionId: comment.sectionId.peek(),
+            anchorLink: comment.anchorLink.peek(),
             ...commentText,
           } as CommentContent),
           tableRef: comment.tableRef.peek(),
@@ -233,6 +243,7 @@ export class CommentPopup extends Disposable {
         }
       });
       return cssCommentPopup(
+        lockFocusUntilRemoved(ctl),
         testId("popup"),
         dom.domComputed(this._props.cell.isEmpty, (empty) => {
           if (!empty) {
@@ -244,8 +255,7 @@ export class CommentPopup extends Disposable {
               closeClicked: _props.closeClicked,
               cursorPos: _props.cursorPos,
             });
-          }
-          else {
+          } else {
             return dom.create(EmptyThread, {
               access,
               text: this._newText,
@@ -479,11 +489,9 @@ class SingleThread extends Disposable implements IDomComponent {
       }
       await this.props.cell.reply(list[list.length - 1], md);
       this._entry.clear();
-    }
-    catch (err) {
+    } catch (err) {
       return reportError(err);
-    }
-    finally {
+    } finally {
       this._commentList.scrollTo(0, 10000);
     }
   }
@@ -696,6 +704,7 @@ class Comment extends Disposable {
               );
             }
             return cssRenderedCommentMarkdown(
+              dom.onMatch("a", "click", (ev, el) => handleGristLinkClick(ev as MouseEvent, el as HTMLAnchorElement)),
               dom.domComputed(comment.text, (text?: string) => text && renderCellMarkdown(text)),
               testId("comment-text"),
             );
@@ -756,8 +765,7 @@ class Comment extends Disposable {
               dom.on("click", withStop(() => this.replying.set(true))),
               dom.style("margin-left", use2 => use2(this._hasReplies) ? "16px" : "0px"),
             );
-          }
-          else {
+          } else {
             return dom.create(CommentEntry, {
               text: Observable.create(null, new CommentWithMentions()),
               args: [dom.style("margin-top", "8px"), testId("editor-reply")],
@@ -806,8 +814,7 @@ class Comment extends Disposable {
     this._isEditing.set(editing);
     if (editing) {
       domDispatch(this._bodyDom, Comment.EDIT, this);
-    }
-    else {
+    } else {
       domDispatch(this._bodyDom, Comment.CANCEL, this);
     }
   }
@@ -840,18 +847,22 @@ class Comment extends Disposable {
         menuItem(
           () => this.props.cell.resolve(comment),
           t("Resolve"),
-          dom.cls("disabled", (use) => {
+          ariaDisabled((use) => {
             // Thread author or owner can resolve
-            return use(this.props.gristDoc.isReadonly) || (use(this._start.userRef) !== currentUser && !isDocOwner);
+            return (
+              use(this.props.gristDoc.isReadonly) || (use(this._start.userRef) !== currentUser && !isDocOwner)
+            );
           }),
         ),
       !openVisible ? null :
         menuItem(
           () => this.props.cell.open(comment),
           t("Open"),
-          dom.cls("disabled", (use) => {
+          ariaDisabled((use) => {
             // Thread author or owner can open
-            return use(this.props.gristDoc.isReadonly) || (use(this._start.userRef) !== currentUser && !isDocOwner);
+            return (
+              use(this.props.gristDoc.isReadonly) || (use(this._start.userRef) !== currentUser && !isDocOwner)
+            );
           }),
         ),
       menuItem(
@@ -859,16 +870,18 @@ class Comment extends Disposable {
           return this.props.cell.remove(comment);
         },
         comment.root.peek() ? t("Remove thread") : t("Remove"),
-        dom.cls("disabled", (use) => {
+        ariaDisabled((use) => {
           // Comment author or owner can delete
-          return (currentUser !== use(comment.userRef) && !isDocOwner) || use(this.props.gristDoc.isReadonly);
+          return (
+            (currentUser !== use(comment.userRef) && !isDocOwner) || use(this.props.gristDoc.isReadonly)
+          );
         }),
       ),
       // If comment is resolved, we can't edit it.
       !editVisible ? null : menuItem(
         () => this.setEditing(true),
         t("Edit"),
-        dom.cls("disabled", (use) => {
+        ariaDisabled((use) => {
           // Only comment author can edit
           return currentUser !== use(comment.userRef) || use(this.props.gristDoc.isReadonly);
         }),
@@ -903,8 +916,7 @@ class CommentEntry extends Disposable {
     const clickBuilder = (button: string) => dom.on("click", () => {
       if (button === t("Cancel")) {
         this.props.onCancel?.();
-      }
-      else {
+      } else {
         this.props.onClick?.(button);
       }
     });
@@ -922,6 +934,7 @@ class CommentEntry extends Disposable {
       this._editableDiv = buildMentionTextBox(
         this.props.text,
         this.props.access,
+        { tabindex: "0" },
         cssCommentEntryText.cls(""),
         cssContentEditable.cls(`-${this.props.mode}`),
         dom.onKeyDown({
@@ -998,8 +1011,7 @@ export class DiscussionPanel extends Disposable implements IDomComponent {
       // Filter out those tables that are not available by ACL.
       if (use(this._currentPageKo)) {
         return [...new Set(use(viewSections).map(vs => use(vs.table)).filter(tb => use(tb.tableId)))];
-      }
-      else {
+      } else {
         return use(this._grist.docModel.visibleTables.getObservable()).filter(tb => use(tb.tableId));
       }
     });
@@ -1014,8 +1026,7 @@ export class DiscussionPanel extends Disposable implements IDomComponent {
         return (ds: CellRec) => {
           return fieldSet.has(use(ds.colRef));
         };
-      }
-      else {
+      } else {
         return () => true;
       }
     });
@@ -1046,8 +1057,7 @@ export class DiscussionPanel extends Disposable implements IDomComponent {
         watcher.clear();
         if (list) {
           list.forEach(source => watcher.subscribeTo(source));
-        }
-        else {
+        } else {
           // Page
           watcher.rowFilter.set(() => true);
         }
@@ -1117,12 +1127,23 @@ export class DiscussionPanel extends Disposable implements IDomComponent {
       cssIconButtonMenu(
         icon("Dots"),
         testId("panel-menu"),
-        menu(() => {
-          return [cssDropdownMenu(
-            labeledSquareCheckbox(this._onlyMine, t("Only my threads"), testId("my-threads")),
-            labeledSquareCheckbox(this._currentPage, t("Only current page"), testId("only-page")),
-            labeledSquareCheckbox(this._resolved, t("Show resolved comments"), testId("show-resolved")),
-          )];
+        menu((ctl) => {
+          return [
+            // Create a FocusLayer to prevent grist-specific shortcuts to interfere (like pressing Space)
+            (elem) => { FocusLayer.create(ctl, { defaultFocusElem: elem, pauseMousetrap: true }); },
+            menuItemCheckbox(
+              this._onlyMine,
+              labeledSquareCheckbox(this._onlyMine, t("Only my threads"), testId("my-threads")),
+            ),
+            menuItemCheckbox(
+              this._currentPage,
+              labeledSquareCheckbox(this._currentPage, t("Only current page"), testId("only-page")),
+            ),
+            menuItemCheckbox(
+              this._resolved,
+              labeledSquareCheckbox(this._resolved, t("Show resolved comments"), testId("show-resolved")),
+            ),
+          ];
         }, { placement: "bottom-start" }),
         dom.on("click", stopPropagation),
       ),
@@ -1162,8 +1183,7 @@ export class DiscussionPanel extends Disposable implements IDomComponent {
           break;
         }
       }
-    }
-    else {
+    } else {
       sectionId = section.sectionId!;
       fieldIndex = section.fieldIndex;
     }
@@ -1241,8 +1261,7 @@ function commentAuthor(grist: GristDoc, userRef?: string, userName?: string): Fu
       throw new Error("User reference is not set");
     }
     return loggedInUser;
-  }
-  else {
+  } else {
     if (typeof userName !== "string") {
       return null;
     }
@@ -1298,15 +1317,6 @@ const cssPanelHeader = styled("div", `
   flex: 1;
   align-items: center;
   justify-content: space-between;
-`);
-
-const cssDropdownMenu = styled("div", `
-  display: flex;
-  padding: 12px;
-  padding-left: 16px;
-  padding-right: 16px;
-  gap: 10px;
-  flex-direction: column;
 `);
 
 const cssReplyBox = styled(cssCommonPadding, `

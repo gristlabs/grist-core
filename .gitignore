@@ -1,10 +1,12 @@
 /node_modules/
 /_build/
+/app/common/version.ts
 /static/*.bundle.js
 /static/*.bundle.js.map
 /static/grist-plugin-api*
 /static/bundle.css
 /static/browser-check.js
+/static/locales
 /static/*.bundle.js.*.txt
 /grist-sessions.db
 /landing.db
@@ -58,6 +60,7 @@ build/Release
 
 # Dependency directories
 /node_modules/
+/sandbox/pyodide/**/node_modules/
 jspm_packages/
 /docs
 
@@ -93,7 +96,7 @@ xunit.xml
 # Docker compose examples - persistent values and secrets
 /docker-compose-examples/*/persist
 /docker-compose-examples/*/secrets
-/docker-compose-examples/grist-traefik-oidc-auth/.env
+/docker-compose-examples/*/.env
 
 # Sample grist documents
 /samples/
@@ -101,3 +104,9 @@ xunit.xml
 /test/assistant/data/cache/
 /test/assistant/data/results/
 /test/assistant/data/templates/
+
+# Storybook
+/storybook-static/
+
+# Installed edition written by the post-install hook (install_edition.sh).
+/grist-edition

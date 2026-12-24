@@ -6,7 +6,7 @@ import * as t from "ts-interface-checker";
 
 export const SnapshotWindow = t.iface([], {
   "count": "number",
-  "unit": t.union(t.lit('days'), t.lit('month'), t.lit('year')),
+  "unit": t.union(t.lit("days"), t.lit("month"), t.lit("year")),
 });
 
 export const Product = t.iface([], {
@@ -24,6 +24,7 @@ export const Features = t.iface([], {
   "maxSharesPerWorkspace": t.opt("number"),
   "maxDocsPerOrg": t.opt("number"),
   "maxWorkspacesPerOrg": t.opt("number"),
+  "maxUsersPerOrg": t.opt("number"),
   "readOnlyDocs": t.opt("boolean"),
   "snapshotWindow": t.opt("SnapshotWindow"),
   "baseMaxRowsPerDocument": t.opt("number"),
@@ -31,14 +32,18 @@ export const Features = t.iface([], {
   "baseMaxDataSizePerDocument": t.opt("number"),
   "baseMaxAttachmentsBytesPerDocument": t.opt("number"),
   "maxAttachmentsBytesPerOrg": t.opt("number"),
+  "maxApiCallsPerOrgMonth": t.opt("number"),
   "gracePeriodDays": t.opt("number"),
   "noGraceBanner": t.opt("boolean"),
   "baseMaxAssistantCalls": t.opt("number"),
   "minimumUnits": t.opt("number"),
   "meteredSeats": t.opt("boolean"),
   "teamAuditLogs": t.opt("boolean"),
+  "automations": t.opt("boolean"),
+  "importFromGrist": t.opt("boolean"),
   "maxNewUserInvitesPerOrg": t.opt("number"),
   "installationEnabled": t.opt("boolean"),
+  "installationFleet": t.opt("boolean"),
   "installationSeats": t.opt("number"),
   "installationReadOnly": t.opt("boolean"),
   "installationGracePeriodDays": t.opt("number"),

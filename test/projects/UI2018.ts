@@ -1,4 +1,4 @@
-import { server, setupTestSuite } from "test/projects/testUtils";
+import { openFixture, setupTestSuite } from "test/projects/testUtils";
 
 import { assert, driver, Key, stackWrapFunc, WebElement } from "mocha-webdriver";
 
@@ -10,7 +10,7 @@ describe("UI2018", () => {
 
   before(async function() {
     this.timeout(1200000);      // Set a longer default timeout.
-    await driver.get(`${server.getHost()}/UI2018`);
+    await openFixture("UI2018");
     actionText = await driver.find("#action-text");
     actionReset = await driver.find("#action-reset");
   });
@@ -237,6 +237,7 @@ describe("UI2018", () => {
       await driver.find("#menus .test-multi-select").click();
 
       // Check that the correct available options are shown.
+      await driver.findWait(".test-multi-select-menu .test-multi-select-menu-option-text", 500);
       const availableOptions = await driver.findAll(
         ".test-multi-select-menu .test-multi-select-menu-option-text",
         el => el.getText(),
@@ -321,13 +322,15 @@ describe("UI2018", () => {
 
       // Open the menu and check 2 more option, triggering the error observable from the fixture to be true.
       await driver.find("#menus .test-multi-select").click();
-      await driver.findContent(
+      await driver.findContentWait(
         ".test-multi-select-menu .test-multi-select-menu-option",
         /Text/,
+        1000,
       ).click();
-      await driver.findContent(
+      await driver.findContentWait(
         ".test-multi-select-menu .test-multi-select-menu-option",
         /Date/,
+        1000,
       ).click();
 
       // Check that the outline is now red.

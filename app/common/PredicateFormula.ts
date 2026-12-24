@@ -8,6 +8,7 @@
  * This module includes typings for the nodes, and the compilePredicateFormula() function that
  * turns such trees into actual predicate functions.
  */
+import { PermissionSet } from "app/common/ACLPermissions";
 import { CellValue, RowRecord } from "app/common/DocActions";
 import { ErrorWithCode } from "app/common/ErrorWithCode";
 import { InfoView } from "app/common/RecordView";
@@ -27,10 +28,28 @@ export type ParsedPredicateFormula = [string, ...(ParsedPredicateFormula | Primi
  */
 export interface PredicateFormulaInput {
   user?: UserInfo;
+  /**
+   * Used in:
+   * - ACL formulas, depending on the action user is taking, it may represent
+   *   - new version, if user is creating a row
+   *   - old version, if user is changing the row
+   * - Dropdown conditions, where it represents the current version of the record.
+   * - Trigger conditions, where it represents the new version of the record (might be empty row for deleted rows).
+   */
   rec?: RowRecord | InfoView;
+  /**
+   * Used only in ACL formulas, represents the new version of the record when user is proposing a change
+   * to an existing row.
+   */
   newRec?: InfoView;
+  /**
+   * Used only in trigger conditions, always represents the old version of the record (might be empty row
+   * for new rows).
+   */
+  oldRec?: RowRecord | InfoView;
   docId?: string;
   choice?: string | RowRecord | InfoView;
+  mask?: PermissionSet;   // Maximum value for any permission.
 }
 
 /**
@@ -52,7 +71,7 @@ type IntermediatePredicateFormula = (input: PredicateFormulaInput) => any;
 
 export interface CompilePredicateFormulaOptions {
   /** Defaults to `'acl'`. */
-  variant?: "acl" | "dropdown-condition";
+  variant?: "acl" | "dropdown-condition" | "trigger";
 }
 
 /**
@@ -100,6 +119,10 @@ export function compilePredicateFormula(
           }
           case "dropdown-condition": {
             validNames = ["rec", "choice", "user"];
+            break;
+          }
+          case "trigger": {
+            validNames = ["rec", "oldRec"];
             break;
           }
         }
@@ -182,11 +205,9 @@ function includes(haystack: unknown, needle: unknown) {
 function describeNode(node: ParsedPredicateFormula): string {
   if (node[0] === "Name") {
     return node[1] as string;
-  }
-  else if (node[0] === "Attr") {
+  } else if (node[0] === "Attr") {
     return describeNode(node[1] as ParsedPredicateFormula) + "." + (node[2] as string);
-  }
-  else {
+  } else {
     return "value";
   }
 }
@@ -201,11 +222,9 @@ function getAttr(value: any, attrName: string, valueNode: ParsedPredicateFormula
   }
   if (typeof value.get === "function") {
     return decodeObject(value.get(attrName));  // InfoView
-  }
-  else if (typeof value === "string") {
+  } else if (typeof value === "string") {
     return getStringMethod(value, attrName);
-  }
-  else if (value !== null && typeof value === "object" &&
+  } else if (value !== null && typeof value === "object" &&
     !Array.isArray(value) &&            // We don't support attribute lookups on arrays.
     value.hasOwnProperty(attrName)) {
     // Check value and attrName more carefully to reduce the risk of shenanigans.
@@ -252,14 +271,14 @@ export function getPredicateFormulaProperties(
   };
 }
 
-function isRecOrNewRec(formula: ParsedPredicateFormula | PrimitiveCellValue): boolean {
+function isAnyRec(formula: ParsedPredicateFormula | PrimitiveCellValue): boolean {
   return Array.isArray(formula) &&
     formula[0] === "Name" &&
-    (formula[1] === "rec" || formula[1] === "newRec");
+    (formula[1] === "rec" || formula[1] === "newRec" || formula[1] === "oldRec");
 }
 
 function getRecColIds(formula: ParsedPredicateFormula): string[] {
-  return [...new Set(collectColIds(formula, isRecOrNewRec))];
+  return [...new Set(collectColIds(formula, isAnyRec))];
 }
 
 function isChoice(formula: ParsedPredicateFormula | PrimitiveCellValue): boolean {
@@ -307,11 +326,11 @@ export function typeCheckFormula(
       SessionID: "",
       ShareRef: 0,
       Type: "login",
+      IsLoggedIn: true,
     };
     const sampleInput: PredicateFormulaInput = { user: sampleUser, rec: sampleRecord, newRec: sampleRecord };
     compiledFormula(sampleInput);
-  }
-  catch (e) {
+  } catch (e) {
     return e.message;
   }
   return false;

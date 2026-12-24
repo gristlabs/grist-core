@@ -1,21 +1,33 @@
-import { ApiError } from "app/common/ApiError";
+import { ApiError, ApiErrorDetails } from "app/common/ApiError";
 import {
   ConfigKey,
   ConfigKeyChecker,
   ConfigValue,
   ConfigValueCheckers,
 } from "app/common/Config";
-import { InstallProperties } from "app/common/InstallAPI";
+import { GristEdition } from "app/common/gristUrls";
+import { InstallPrefs } from "app/common/Install";
+import { PermissionsStatus, PrefSource } from "app/common/InstallAPI";
 import { getOrgKey } from "app/gen-server/ApiServer";
 import { Config } from "app/gen-server/entity/Config";
 import {
   PreviousAndCurrent,
   QueryResult,
 } from "app/gen-server/lib/homedb/Interfaces";
+import { canRestart, makeAdminPageConfig } from "app/server/lib/adminPageConfig";
+import { appSettings } from "app/server/lib/AppSettings";
 import { RequestWithLogin } from "app/server/lib/Authorizer";
+import { getBootKeySessionId } from "app/server/lib/Boot";
 import { BootProbes } from "app/server/lib/BootProbes";
 import { expressWrap } from "app/server/lib/expressWrap";
 import { GristServer } from "app/server/lib/GristServer";
+import {
+  getAnonPlaygroundEnabled, getAnonPlaygroundEnabledSource,
+  getCanAnyoneCreateOrgs, getCanAnyoneCreateOrgsSource,
+  getForceLogin, getForceLoginSource,
+  getPersonalOrgsEnabled, getPersonalOrgsEnabledSource,
+  invalidateReloadableSettings,
+} from "app/server/lib/gristSettings";
 import log from "app/server/lib/log";
 import {
   getScope,
@@ -23,6 +35,7 @@ import {
   sendReply,
   stringParam,
 } from "app/server/lib/requestUtils";
+import { attachSetupRequestsEndpoints } from "app/server/lib/SetupRequestsEndpoints";
 import { getTelemetryPrefs } from "app/server/lib/Telemetry";
 import { updateGristServerLatestVersion } from "app/server/lib/updateChecker";
 
@@ -34,6 +47,7 @@ import {
   RequestHandler,
   Response,
 } from "express";
+import isEmpty from "lodash/isEmpty";
 import pick from "lodash/pick";
 
 export interface AttachOptions {
@@ -69,7 +83,7 @@ export function attachEarlyEndpoints(options: AttachOptions) {
       return gristServer.sendAppPage(req, res, {
         path: "app.html",
         status: 200,
-        config: { adminControls: gristServer.create.areAdminControlsAvailable() },
+        config: await makeAdminPageConfig(req, gristServer),
       });
     }),
   );
@@ -85,6 +99,9 @@ export function attachEarlyEndpoints(options: AttachOptions) {
   const probes = new BootProbes(app, gristServer, "/api", adminMiddleware);
   probes.addEndpoints();
 
+  // Setup requests rely on the /api/admin gate just registered for their admin half.
+  attachSetupRequestsEndpoints(app, gristServer);
+
   app.post(
     "/api/admin/restart",
     expressWrap(async (req, res) => {
@@ -94,23 +111,24 @@ export function attachEarlyEndpoints(options: AttachOptions) {
         path: mreq.path,
         email: mreq.user?.loginEmail,
       };
-      log.rawDebug(`Restart[${mreq.method}] starting:`, meta);
+      log.rawInfo(`Restart[${mreq.method}] starting:`, meta);
       res.on("finish", () => {
         // If we have IPC with parent process (e.g. when running under
         // Docker) tell the parent that we have a new environment so it
         // can restart us.
-        log.rawDebug(`Restart[${mreq.method}] finishing:`, meta);
-        if (process.send && process.env.GRIST_RUNNING_UNDER_SUPERVISOR) {
-          log.rawDebug(`Restart[${mreq.method}] requesting supervisor to restart home server:`, meta);
+        log.rawInfo(`Restart[${mreq.method}] finishing:`, meta);
+        if (process.send && canRestart()) {
+          log.rawInfo(`Restart[${mreq.method}] requesting restart:`, meta);
           process.send({ action: "restart" });
         }
       });
-      if (!process.env.GRIST_RUNNING_UNDER_SUPERVISOR) {
+      if (!canRestart()) {
         // On the topic of http response codes, thus spake MDN:
         // "409: This response is sent when a request conflicts with the current state of the server."
         return res.status(409).send({
           error:
             "Cannot automatically restart the Grist server to enact changes. Please restart server manually.",
+          details: { code: "RestartUnavailable" } satisfies ApiErrorDetails,
         });
       }
       // We're going down, so we're no longer ready to serve requests.
@@ -123,15 +141,42 @@ export function attachEarlyEndpoints(options: AttachOptions) {
   app.get(
     "/api/install/prefs",
     expressWrap(async (_req, res) => {
-      const activation = await gristServer.getActivations().current();
-      const telemetryPrefs = await getTelemetryPrefs(
-        gristServer.getHomeDBManager(),
-        activation,
-      );
-      return sendOkReply(null, res, {
-        telemetry: telemetryPrefs,
-        checkForLatestVersion: activation.prefs?.checkForLatestVersion ?? true,
-      });
+      const prefs = await gristServer.getActivations().getPrefsWithSources();
+      return sendOkReply(null, res, prefs);
+    }),
+  );
+
+  // Returns current default permission settings with their sources.
+  app.get(
+    "/api/install/permissions",
+    expressWrap(async (_req, res) => {
+      const toPrefSource = (s: "env" | "db" | undefined): PrefSource | undefined =>
+        s === "env" ? "environment-variable" : s === "db" ? "preferences" : undefined;
+      const telemetryPrefs = await getTelemetryPrefs(gristServer.getHomeDBManager());
+      const status: PermissionsStatus = {
+        orgCreationAnyone: { value: getCanAnyoneCreateOrgs(), source: toPrefSource(getCanAnyoneCreateOrgsSource()) },
+        personalOrgs: { value: getPersonalOrgsEnabled(), source: toPrefSource(getPersonalOrgsEnabledSource()) },
+        forceLogin: { value: getForceLogin(), source: toPrefSource(getForceLoginSource()) },
+        anonPlayground: { value: getAnonPlaygroundEnabled(), source: toPrefSource(getAnonPlaygroundEnabledSource()) },
+        telemetry: {
+          value: telemetryPrefs.telemetryLevel.value !== "off",
+          source: telemetryPrefs.telemetryLevel.source,
+        },
+      };
+      return sendOkReply(null, res, status);
+    }),
+  );
+
+  // Used by the "Change admin user" modal to flag the case where a Replace
+  // would later fail at restart because a user with the new admin email
+  // already exists (the rename can't satisfy the unique constraint on
+  // logins.email).
+  app.get(
+    "/api/install/users/exists",
+    expressWrap(async (req, res) => {
+      const email = stringParam(req.query.email, "email");
+      const user = await gristServer.getHomeDBManager().getExistingUserByLogin(email);
+      return sendOkReply(req, res, { exists: Boolean(user) });
     }),
   );
 
@@ -139,17 +184,41 @@ export function attachEarlyEndpoints(options: AttachOptions) {
     "/api/install/prefs",
     json({ limit: "1mb" }),
     expressWrap(async (req, res) => {
-      const props = { prefs: req.body };
-      const activation = await gristServer.getActivations().current();
-      activation.checkProperties(props);
-      activation.updateFromProperties(props);
-      await activation.save();
+      const prefs = req.body as InstallPrefs;
+      const { telemetry, envVars } = prefs;
 
-      if ((props as Partial<InstallProperties>).prefs?.telemetry) {
+      // Which session survives a session clear is the server's decision alone, so drop any
+      // value the client sent and derive it here.
+      delete prefs.onRestartKeepSessionId;
+      if (prefs.onRestartClearSessions) {
+        // Keeping the boot-key session protects the operator mid-setup. Going live ends
+        // the setup, so nothing is kept from that point on.
+        const goingLive = envVars?.GRIST_IN_SERVICE === "true";
+        prefs.onRestartKeepSessionId = goingLive ?
+          null :
+          (await getBootKeySessionId(req, gristServer)) ?? null;
+      }
+
+      if (envVars && typeof envVars === "object" && "GRIST_SERVER_EDITION" in envVars) {
+        const edition = envVars.GRIST_SERVER_EDITION;
+        if (!GristEdition.guard(edition)) {
+          throw new ApiError(`Invalid GRIST_SERVER_EDITION value: ${edition}`, 400);
+        }
+      }
+
+      await gristServer.getActivations().updatePrefs(prefs);
+
+      if (telemetry) {
         // Make sure the Telemetry singleton picks up the changes to telemetry preferences.
         // TODO: if there are multiple home server instances, notify them all of changes to
         // preferences (via Redis Pub/Sub).
         await gristServer.getTelemetry().fetchTelemetryPrefs();
+      }
+
+      if (!isEmpty(envVars)) {
+        // TODO: Similar to above, we need to notify other servers of updates to env vars.
+        appSettings.setEnvVars((await gristServer.getActivations().current()).prefs?.envVars || {});
+        invalidateReloadableSettings(...Object.keys(envVars!));
       }
 
       return res.status(200).send();
@@ -163,13 +232,11 @@ export function attachEarlyEndpoints(options: AttachOptions) {
       try {
         const updateData = await updateGristServerLatestVersion(gristServer, true);
         res.json(updateData);
-      }
-      catch (error) {
+      } catch (error) {
         res.status(error.status);
         if (typeof error.details === "object") {
           res.json(error.details);
-        }
-        else {
+        } else {
           res.send(error.details);
         }
       }
@@ -304,8 +371,7 @@ export function attachEarlyEndpoints(options: AttachOptions) {
           },
         },
       });
-    }
-    else {
+    } else {
       gristServer.getAuditLogger().logEvent(mreq, {
         action: "config.create",
         context: {
@@ -366,8 +432,7 @@ function hasValidConfig(req: Request, _res: Response, next: NextFunction) {
   try {
     assertValidConfig(req);
     next();
-  }
-  catch (e) {
+  } catch (e) {
     next(e);
   }
 }
@@ -376,8 +441,7 @@ function hasValidConfigKey(req: Request, _res: Response, next: NextFunction) {
   try {
     assertValidConfigKey(req);
     next();
-  }
-  catch (e) {
+  } catch (e) {
     next(e);
   }
 }
@@ -387,8 +451,7 @@ function assertValidConfig(req: Request) {
   const key = stringParam(req.params.key, "key") as ConfigKey;
   try {
     ConfigValueCheckers[key].check(req.body);
-  }
-  catch (err) {
+  } catch (err) {
     log.warn(
       `Error during API call to ${req.path}: invalid config value (${String(
         err,
@@ -401,8 +464,7 @@ function assertValidConfig(req: Request) {
 function assertValidConfigKey(req: Request) {
   try {
     ConfigKeyChecker.check(req.params.key);
-  }
-  catch (err) {
+  } catch (err) {
     log.warn(
       `Error during API call to ${req.path}: invalid config key (${String(
         err,

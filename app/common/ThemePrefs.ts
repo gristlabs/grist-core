@@ -71,6 +71,9 @@ export const tokensCssMapping = {
   bgSecondary: "bg-secondary",
   bgTertiary: "bg-tertiary",
   bgEmphasis: "bg-emphasis",
+  bgWarningSubtle: "bg-warning-subtle",
+
+  borderWarningSubtle: "border-warning-subtle",
 
   decoration: "decoration",
   decorationSecondary: "decoration-secondary",
@@ -99,6 +102,7 @@ export const tokensCssMapping = {
 
   fontFamily: "font-family",
   fontFamilyData: "font-family-data",
+  fontFamilyMono: "font-family-mono",
 
   xxsmallFontSize: "xx-small-font-size",
   xsmallFontSize: "x-small-font-size",
@@ -284,6 +288,7 @@ export const componentsCssMapping = {
   controlDisabledFg: "control-disabled-fg",
   controlDisabledBg: "control-disabled-bg",
   controlBorder: "control-border",
+  controlDangerFg: "control-danger-fg",
   checkboxBg: "checkbox-bg",
   checkboxSelectedFg: "checkbox-selected-bg",
   checkboxDisabledBg: "checkbox-disabled-bg",
@@ -763,6 +768,10 @@ export interface SpecificThemeTokens {
    */
   bgEmphasis: Token;
 
+  bgWarningSubtle: Token;
+
+  borderWarningSubtle: Token;
+
   /**
    * main decoration color, mostly used on borders
    */
@@ -1006,6 +1015,7 @@ export interface BaseThemeTokens {
 
   fontFamily: Token;
   fontFamilyData: Token;
+  fontFamilyMono: Token;
 
   xxsmallFontSize: Token;
   xsmallFontSize: Token;
@@ -1129,6 +1139,7 @@ export interface BaseThemeTokens {
     controlSecondaryDisabledFg: Token;
     controlSecondaryHoverFg: Token;
     controlSecondaryHoverBg: Token;
+    controlDangerFg: Token;
     checkboxBg: Token;
     checkboxSelectedFg: Token;
     checkboxDisabledBg: Token;

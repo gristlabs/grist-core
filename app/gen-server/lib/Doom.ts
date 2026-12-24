@@ -69,8 +69,7 @@ export class Doom {
           const info = await result.json().catch(e => null);
           throw new ApiError(`failed to delete document ${doc.id}: ${result.status} ${JSON.stringify(info)}`, 500);
         }
-      }
-      finally {
+      } finally {
         await this._permitStore.removePermit(permitKey);
       }
     }
@@ -159,8 +158,9 @@ export class Doom {
 
   // List the sites a user has access to.
   private async _getOrgs(userId: number) {
-    const orgs = this._dbManager.unwrapQueryResult(await this._dbManager.getOrgs(userId, null,
-      { ignoreEveryoneShares: true }));
+    const orgs = this._dbManager.unwrapQueryResult(await this._dbManager.getOrgs({ userId }, {
+      ignoreEveryoneShares: true,
+    }));
     return orgs;
   }
 
@@ -202,8 +202,7 @@ export class Doom {
         const info = await result.json().catch(e => null);
         throw new ApiError(`failed to delete customer: ${result.status} ${JSON.stringify(info)}`, result.status);
       }
-    }
-    finally {
+    } finally {
       await this._permitStore.removePermit(permitKey);
     }
     await this._dbManager.updateBillingAccount(

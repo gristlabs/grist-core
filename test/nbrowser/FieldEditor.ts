@@ -28,6 +28,7 @@ describe("FieldEditor", function() {
     await (await gu.openRowMenu(1)).findContent("li", /Insert row above/).click();
     await gu.waitForServer();
     await gu.getCell(0, 1).click();
+    await gu.waitAppFocus();
     await gu.sendKeys(Key.ENTER);
     await gu.checkTextEditor(gu.exactMatch(""));
     await gu.getCell(2, 1).click(); // Click away to save
@@ -46,7 +47,7 @@ describe("FieldEditor", function() {
     // Open a cell in 'add-row' for editing, and start typing.
     await driver.find("body").sendKeys(Key.chord(await gu.modKey(), Key.DOWN));
     assert.deepEqual(await gu.getCursorPosition(), { rowNum: 7, col: 0 });
-    await driver.sendKeys("FieldEditor1");
+    await gu.enterCell(["FieldEditor1"], { validate: false });
     assert.equal(await driver.find(".cell_editor").isDisplayed(), true);
 
     // Click another page.
@@ -85,6 +86,7 @@ describe("FieldEditor", function() {
     await driver.findContent(".test-treeview-itemHeader", /Friends/).doClick();
     assert.equal(await gu.getCell({ rowNum: 1, col: 0 }).getText(), "Roger");
     await gu.getCell({ rowNum: 1, col: 0 }).click();
+    await gu.waitAppFocus();
     await gu.sendKeys("FieldEditor2");
     assert.equal(await driver.find(".cell_editor").isDisplayed(), true);
 
@@ -107,7 +109,7 @@ describe("FieldEditor", function() {
     assert.equal(await gu.getCell({ rowNum: 1, col: 0 }).getText(), "Toy Story");
     await gu.getCell({ rowNum: 1, col: 0 }).click();
 
-    await gu.sendKeys("FieldEditor3");
+    await gu.enterCell(["FieldEditor3"], { validate: false });
     assert.equal(await driver.find(".cell_editor").isPresent(), true);
 
     // Navigating away, we should get a prompt. Dismiss it to stay on the page.
@@ -121,7 +123,7 @@ describe("FieldEditor", function() {
     assert.equal(await driver.find(".cell_editor").isPresent(), false);
 
     // Navigate back to see the value saved.
-    await driver.navigate().back();
+    await gu.goBack();
     await gu.waitForDocToLoad();
     assert.equal(await gu.getCell({ rowNum: 1, col: 0 }).getText(), "FieldEditor3");
   });
@@ -155,12 +157,15 @@ describe("FieldEditor", function() {
         await gu.getCell(0, 1, "TABLE1").click();
         // Scroll
         await gu.scrollActiveView(0, 23 * rowCount); // 23 is row height.
-        await driver.sendKeys(sampleText);
+        await gu.enterCell([sampleText], { validate: false });
         await gu.checkTextEditor(gu.exactMatch(sampleText));
         await driver.sendKeys(Key.ESCAPE);
         await gu.waitAppFocus(true);
+        // Ensure the grid scrolls back to the cursor. The scrollToCursor() in the `input`
+        // command is fire-and-forget; pressing UP at row 0 triggers scrollPaneTop().
+        await gu.sendKeys(Key.UP);
         // Second cell should be clickable - this means view was scrolled to the active record.
-        await gu.getCell(1, 1).click();
+        await gu.waitToPass(async () => gu.getCell(1, 1).click());
         await gu.waitForServer();
         await gu.checkForErrors();
       });
@@ -169,7 +174,7 @@ describe("FieldEditor", function() {
         await gu.getDetailCell("A", 1, "TABLE1 Card List").click();
         // Scroll (for CardList it will not scroll exactly, but close enough for the test).
         await gu.scrollActiveView(0, 100 * rowCount); // 100 is card height.
-        await driver.sendKeys(sampleText);
+        await gu.enterCell([sampleText], { validate: false });
         await gu.checkTextEditor(gu.exactMatch(sampleText));
         await driver.sendKeys(Key.ESCAPE);
         await gu.waitAppFocus(true);

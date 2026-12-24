@@ -41,16 +41,16 @@ export function numericSpinner(
   const getDefaultValue = () => {
     if (defaultValue === undefined) {
       return 0;
-    }
-    else if (typeof defaultValue === "number") {
+    } else if (typeof defaultValue === "number") {
       return defaultValue;
-    }
-    else {
+    } else {
       return defaultValue.get();
     }
   };
 
   let inputElement: HTMLInputElement;
+  let avoidSaveOnNextBlur = false;
+  let valueOnFocus: number | "" = value.get();
 
   const shiftValue = async (delta: 1 | -1, opts: { saveValue?: boolean } = {}) => {
     const { saveValue } = opts;
@@ -74,16 +74,29 @@ export function numericSpinner(
         ArrowUp: async (_ev, elem) => { elem.value = String(await incrementValue()); },
         ArrowDown: async (_ev, elem) => { elem.value = String(await decrementValue()); },
         Enter$: async (_ev, elem) => save && elem.blur(),
+        Escape$: (_ev, elem) => {
+          if (setValueOnInput) { value.set(valueOnFocus); }
+          elem.value = String(valueOnFocus);
+          avoidSaveOnNextBlur = true;
+          elem.blur();
+        },
       }),
       !setValueOnInput ? null : dom.on("input", (_ev, elem) => {
         value.set(Number.parseFloat(elem.value));
       }),
       !save ? null : dom.on("blur", async () => {
+        if (avoidSaveOnNextBlur) {
+          avoidSaveOnNextBlur = false;
+          return;
+        }
         let newValue = numberOrDefault(inputElement.value, undefined);
         if (newValue !== undefined) { newValue = clamp(newValue, minValue, maxValue); }
         await save(newValue);
       }),
-      dom.on("focus", (_ev, elem) => elem.select()),
+      dom.on("focus", (_ev, elem) => {
+        valueOnFocus = value.get();
+        elem.select();
+      }),
       ...inputArgs,
     ),
     cssSpinner(
@@ -118,13 +131,14 @@ const cssNumericSpinner = styled("div", `
 `);
 
 const cssNumLabel = styled("div", `
+  position: absolute;
+  left: 8px;
   color: ${theme.lightText};
-  flex-shrink: 0;
-  padding-left: 8px;
-  pointer-events: none;
 `);
 
+// Positioned to stack the input over the label, so that a click on the label lands on the input.
 const cssNumInput = styled("input", `
+  position: relative;
   flex-grow: 1;
   padding: 4px 32px 4px 8px;
   width: 100%;

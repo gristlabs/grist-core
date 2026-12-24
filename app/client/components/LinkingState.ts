@@ -9,6 +9,7 @@ import { LinkConfig } from "app/client/ui/LinkConfig";
 import { FilterColValues, QueryOperation } from "app/common/ActiveDocAPI";
 import { isList, isListType, isRefListType } from "app/common/gristTypes";
 import * as gutil from "app/common/gutil";
+import { LinkType } from "app/plugin/CustomSectionAPI";
 import { UIRowId } from "app/plugin/GristAPI";
 import { CellValue } from "app/plugin/GristData";
 import { encodeObject } from "app/plugin/objtypes";
@@ -20,19 +21,9 @@ import merge from "lodash/merge";
 import pick from "lodash/pick";
 import pickBy from "lodash/pickBy";
 
-// Descriptive string enum for each case of linking
-// Currently used for rendering user-facing link info
 // TODO JV: Eventually, switching the main block of linking logic in LinkingState constructor to be a big
 //          switch(linkType){} would make things cleaner.
 // TODO JV: also should add "Custom-widget-linked" to this, but holding off until Jarek's changes land
-type LinkType = "Filter:Summary-Group" |
-  "Filter:Col->Col" |
-  "Filter:Row->Col" |
-  "Summary" |
-  "Show-Referenced-Records" |
-  "Cursor:Same-Table" |
-  "Cursor:Reference" |
-  "Error:Invalid";
 
 // If this LinkingState represents a filter link, it will set its filterState to this object
 // The filterColValues portion is just the data needed for filtering (same as manual filtering), and is passed
@@ -104,24 +95,21 @@ export class LinkingState extends Disposable {
 
       if (srcSection.table().summarySourceTable() && srcColId === "group") {
         return "Filter:Summary-Group"; // implemented as col->col, but special-cased in select-by
-      }
-      else if (srcColId && tgtColId) {
+      } else if (srcColId && tgtColId) {
         return "Filter:Col->Col";
-      }
-      else if (!srcColId && tgtColId) {
+      } else if (!srcColId && tgtColId) {
         return "Filter:Row->Col";
-      }
-      else if (srcColId && !tgtColId) { // Col->Row, i.e. show a ref
+      } else if (srcColId && !tgtColId) { // Col->Row, i.e. show a ref
         if (isRefListType(srcCol.type())) { // TODO: fix this once ref-links are unified, both could be show-ref-rec
           return "Show-Referenced-Records";
+        } else { return "Cursor:Reference"; }
+      } else if (!srcColId && !tgtColId) { // Either same-table cursor link OR summary link
+        if (isSummaryOf(srcSection.table(), tgtSection.table())) {
+          return "Summary";
+        } else {
+          return "Cursor:Same-Table";
         }
-        else { return "Cursor:Reference"; }
-      }
-      else if (!srcColId && !tgtColId) { // Either same-table cursor link OR summary link
-        if (isSummaryOf(srcSection.table(), tgtSection.table())) { return "Summary"; }
-        else { return "Cursor:Same-Table"; }
-      }
-      else { // This case shouldn't happen, but just check to be safe
+      } else { // This case shouldn't happen, but just check to be safe
         return "Error:Invalid";
       }
     }));
@@ -129,21 +117,18 @@ export class LinkingState extends Disposable {
     if (srcSection.selectedRowsActive()) { // old, special-cased custom filter
       const operation = (tgtColId && isRefListType(tgtCol.type())) ? "intersects" : "in";
       this.filterState = this._srcCustomFilter(tgtCol, operation); // works whether tgtCol is the empty col or not
-    }
-    else if (tgtColId) { // Standard filter link
+    } else if (tgtColId) { // Standard filter link
       // If srcCol is the empty col, is a row->col filter (i.e. id -> tgtCol)
       // else is a col->col filter (srcCol -> tgtCol)
       // MakeFilterObs handles it either way
       this.filterState = this._makeFilterObs(srcCol, tgtCol);
-    }
-    else if (srcColId && isRefListType(srcCol.type())) {  // "Show Referenced Records" link
+    } else if (srcColId && isRefListType(srcCol.type())) {  // "Show Referenced Records" link
       // tgtCol is the emptycol (i.e. the id col)
       // srcCol must be a reference to the tgt table
       // Link will filter tgt section to show exactly the set of rowIds referenced by the srcCol
       // (NOTE: currently we only do this for reflists, single refs handled as cursor links for now)
       this.filterState = this._makeFilterObs(srcCol, undefined);
-    }
-    else if (!srcColId && isSummaryOf(srcSection.table(), tgtSection.table())) { // Summary linking
+    } else if (!srcColId && isSummaryOf(srcSection.table(), tgtSection.table())) { // Summary linking
       // We do summary filtering if no cols specified and summary section is linked to a more detailed summary
       // (or to the summarySource table)
       // Implemented as multiple column filters, one for each groupByCol of the src table
@@ -199,8 +184,7 @@ export class LinkingState extends Disposable {
       _update();
 
       // ================ CURSOR LINKS: =================
-    }
-    else { // !tgtCol && !summary-link && (!lookup-link || !reflist),
+    } else { // !tgtCol && !summary-link && (!lookup-link || !reflist),
       //        either same-table cursor-link (!srcCol && !tgtCol, so do activeRowId -> cursorPos)
       //        or cursor-link by reference   ( srcCol && !tgtCol, so do srcCol -> cursorPos)
 
@@ -454,20 +438,19 @@ export class LinkingState extends Disposable {
       if (!isSrcRefList) {
         filterValues = [selectorCellVal];
         displayValues = [displayCellVal];
-      }
-      else if (isSrcRefList && isList(selectorCellVal)) { // Reflists are: ["L", ref1, ref2, ...], slice off the L
+      } else if (isSrcRefList && isList(selectorCellVal)) { // Reflists are: ["L", ref1, ref2, ...], slice off the L
         filterValues = selectorCellVal.slice(1);
 
         // selectorValue and displayValue might not match up? Shouldn't happen, but let's yell loudly if it does
         if (isList(displayCellVal) && displayCellVal.length === selectorCellVal.length) {
           displayValues = displayCellVal.slice(1);
-        }
-        else {
+        } else {
           console.warn("Error in LinkingState: displayVal list doesn't match selectorVal list ");
           displayValues = filterValues; // fallback to unformatted values
         }
-      }
-      else { // isSrcRefList && !isList(val), probably null. Happens with blank reflists, or if cursor on the 'new' row
+      } else { // isSrcRefList && !isList(val), probably null.
+        // Happens with blank reflists, or if cursor on the 'new' row
+
         filterValues = [];
         displayValues = [];
         if (selectorCellVal !== null) { // should be null, but let's warn if it's not
@@ -484,9 +467,13 @@ export class LinkingState extends Disposable {
       // This is the default behavior for single-ref -> single-ref links
       // However, if tgtCol is a list and the selectorVal is blank/empty, the default behavior ([] intersects tgtlist)
       //    doesn't work, we need to explicitly specify the operation to be 'empty', to select empty cells
-      if (tgtCol?.type() === "ChoiceList" && !isSrcRefList && selectorCellVal === "")    { operation = "empty"; }
-      else if (isTgtRefList               && !isSrcRefList && selectorCellVal === 0)     { operation = "empty"; }
-      else if (isTgtRefList               &&  isSrcRefList && filterValues.length === 0) { operation = "empty"; }
+      if (tgtCol?.type() === "ChoiceList" && !isSrcRefList && selectorCellVal === "") {
+        operation = "empty";
+      } else if (isTgtRefList && !isSrcRefList && selectorCellVal === 0) {
+        operation = "empty";
+      } else if (isTgtRefList &&  isSrcRefList && filterValues.length === 0) {
+        operation = "empty";
+      } // eslint-disable-line @stylistic/brace-style
       // Note, we check each case separately since they have different "blank" values"
       // Other types can have different falsey values when non-blank (e.g. a Ref=0 is a blank cell, but for numbers,
       //      0 would be a valid value, and to check for an empty number-cell you'd check for null)
@@ -616,8 +603,7 @@ function summaryGetCorrespondingCol(srcGBCol: ColumnRec, tgtTable: TableRec): Co
 
   if (tgtTable.summarySourceTable() === 0) { // if direct summary
     return srcGBCol.summarySource();
-  }
-  else { // else summary->summary, match by colId
+  } else { // else summary->summary, match by colId
     const srcColId = srcGBCol.colId();
     const retVal = tgtTable.groupByColumns().find(tgtCol => tgtCol.colId() === srcColId); // should always exist
     if (!retVal) { throw Error("ERROR in LinkingState summaryGetCorrespondingCol: summary table lacks groupby col"); }

@@ -9,6 +9,7 @@
 
 import { getReferencedTableId } from "app/common/gristTypes";
 import * as gutil from "app/common/gutil";
+import { isPluginWidget } from "app/common/widgetTypes";
 
 import pick from "lodash/pick";
 
@@ -104,9 +105,9 @@ export function buildLinkNodes(
       let linkedSection: LinkNodeSection | undefined;
       if (linkedSectionId) {
         linkedSection = getSectionById(linkedSectionId);
-        const sourceColumn = linkedSection.linkSrcColRef;
-        const targetColumn = linkedSection.linkTargetColRef;
-        const sourceTable = getTableById(linkedSection.parentId);
+        const sourceColumn = currentSection.linkSrcColRef;
+        const targetColumn = currentSection.linkTargetColRef;
+        const sourceTable = getTableById(linkedSection.tableRef);
         isAncestorSameTableCursorLink.push(
           sourceColumn === 0 &&
           targetColumn === 0 &&
@@ -241,7 +242,7 @@ export function isValidLink(source: LinkNode, target: LinkNode) {
     return false;
   }
 
-  if (source.widgetType === "custom") {
+  if (isPluginWidget(source.widgetType)) {
     // custom widget do not support linking by columns
     if (source.tableId !== source.section.tableId) {
       return false;

@@ -1,4 +1,5 @@
 import { GristDoc } from "app/client/components/GristDoc";
+import { ariaDisabled } from "app/client/lib/domUtils";
 import { makeT } from "app/client/lib/localization";
 import { BEHAVIOR, ColumnRec } from "app/client/models/entities/ColumnRec";
 import { buildHighlightedCode, cssCodeBlock } from "app/client/ui/CodeHighlight";
@@ -220,7 +221,7 @@ export function buildFormulaConfig(
   const convertToDataAll = () => selectOption(
     () => convertIsFormula(selectedColumnIds(), { toFormula: false, noRecalc: true }),
     "Convert columns to data", "Database",
-    dom.cls("disabled", isSummaryTable),
+    ariaDisabled(isSummaryTable),
   );
 
   // Menu helper that will show normal menu with some default options
@@ -249,8 +250,7 @@ export function buildFormulaConfig(
       if (commonType === "data") { return t("Data columns", { count: 2 }); }
       if (commonType === "mixed") { return t("Mixed Behavior"); }
       return t("Empty columns", { count: 2 });
-    }
-    else {
+    } else {
       if (type === "formula") { return t("Formula columns", { count: 1 }); }
       if (type === "data") { return t("Data columns", { count: 1 }); }
       return t("Empty columns", { count: 1 });
@@ -280,7 +280,7 @@ export function buildFormulaConfig(
   const convertToDataOption = () => selectOption(
     convertToData,
     t("Convert column to data"), "Database",
-    dom.cls("disabled", isSummaryTable),
+    ariaDisabled(isSummaryTable),
   );
 
   // Clears the column
@@ -331,8 +331,7 @@ export function buildFormulaConfig(
     if (formula && !column.hasTriggerFormula.peek()) {
       // then convert column to a trigger formula column
       await gristDoc.docModel.convertToTrigger(column.id.peek(), formula);
-    }
-    else if (column.hasTriggerFormula.peek()) {
+    } else if (column.hasTriggerFormula.peek()) {
       // else, if it was already a trigger formula column, just update formula.
       await gristDoc.docModel.updateFormula(column.id.peek(), formula);
     }
@@ -471,13 +470,20 @@ function buildFormula(
     { tabIndex: "-1" },
     // Focus event use used by a user to edit an existing formula.
     // It can also be triggered manually to open up the editor.
-    dom.on("focus", (_, refElem) => buildEditor({
-      refElem,
-      editValue: undefined,
-      canDetach,
-      onSave,
-      onCancel,
-    })),
+    dom.on("focus", (_, refElem) => {
+      // Saving the formula sends ModifyColumn, so don't even open the editor.
+      if (disabled.get()) {
+        refElem.blur();
+        return;
+      }
+      buildEditor({
+        refElem,
+        editValue: undefined,
+        canDetach,
+        onSave,
+        onCancel,
+      });
+    }),
     ...args,
   );
 }

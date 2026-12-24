@@ -4,6 +4,10 @@ import { GristDoc } from "app/client/components/GristDoc";
 import { ApiData, VirtualDoc, VirtualSection } from "app/client/components/VirtualDoc";
 import { makeT } from "app/client/lib/localization";
 import { getTimeFromNow } from "app/client/lib/timeUtils";
+import { ColumnRec } from "app/client/models/DocModel";
+// Without this, `reportError` silently resolves to the DOM global of the
+// same name, which raises an error event and shows the user nothing.
+import { reportError, UserError } from "app/client/models/errors";
 import { urlState } from "app/client/models/gristUrlState";
 import { docListHeader } from "app/client/ui/DocMenuCss";
 import { buildOriginalUrlId } from "app/client/ui/ShareMenu";
@@ -14,12 +18,13 @@ import { icon } from "app/client/ui2018/icons";
 import { cssLink } from "app/client/ui2018/links";
 import { loadingSpinner } from "app/client/ui2018/loaders";
 import { rebaseSummary } from "app/common/ActionSummarizer";
-import { TableDataAction } from "app/common/DocActions";
+import { getActionColValues, TableDataAction } from "app/common/DocActions";
 import {
   DocStateComparison,
   DocStateComparisonDetails,
   removeMetadataChangesFromDetails,
 } from "app/common/DocState";
+import { isHiddenCol } from "app/common/gristTypes";
 import { buildUrlId, commonUrls, parseUrlId } from "app/common/gristUrls";
 import { isLongerThan } from "app/common/gutil";
 import { TabularDiff, TabularDiffs } from "app/common/TabularDiff";
@@ -72,8 +77,7 @@ export class ProposedChangesPage extends Disposable {
       dom.maybe(this.isInitialized, (init) => {
         if (init === "slow") {
           return loadingSpinner();
-        }
-        else {
+        } else {
           return this.body.buildDom();
         }
       }),
@@ -208,17 +212,20 @@ and is subject to change and withdrawal.`,
                 ),
                 buildComparisonDetails(this, this.gristDoc, details, proposal.comparison.comparison),
                 proposal.status.status === "dismissed" ? "DISMISSED" : null,
-                isReadOnly ? null : cssDataRow(
+                isReadOnly ? null : cssButtonRow(
                   applied ? null : primaryButton(
                     t("Accept"),
                     dom.on("click", async () => {
                       const outcome = await this.gristDoc.docComm.applyProposal(proposal.shortId);
                       this._updateProposal(proposal, outcome.proposal);
-                      // For the moment, send debug information to console
-                      for (const change of outcome.log.changes) {
-                        if (change.fail) {
-                          reportError(new Error(change.msg));
-                        }
+                      // Nothing was applied, so say why and leave Accept in
+                      // place to try again.
+                      const failure = outcome.log.changes.find(c => c.kind === "error");
+                      if (failure) {
+                        reportError(new UserError(
+                          t("Could not apply this suggestion: {{detail}}", { detail: failure.msg }),
+                          { key: "proposal-apply-failed" },
+                        ));
                       }
                     }),
                     testId("apply"),
@@ -288,7 +295,7 @@ export class ProposedChangesForkPage extends Disposable {
   }
 
   public title() {
-    return t("Suggest Changes");
+    return t("Suggest changes");
   }
 
   /**
@@ -378,7 +385,9 @@ export class ProposedChangesForkPage extends Disposable {
             return dom("p", t("No changes found to suggest. Please make some edits."));
           }),
           cssDataRow(
-            details ? buildComparisonDetails(this, this.gristDoc, details, this._comparison) : null,
+            details ? buildComparisonDetails(
+              this, this.gristDoc, details, this._comparison, { localChanges: true },
+            ) : null,
           ),
           [
             dom("p",
@@ -388,7 +397,7 @@ export class ProposedChangesForkPage extends Disposable {
             this._getProposalRelativeToCurrent(),
             (isReadOnly || !maybeHasChanges) ? null : cssControlRow(
               (hasProposal && !outOfDate) ? null : bigPrimaryButton(
-                hasProposal ? t("Update Suggestion") : t("Suggest Change"),
+                hasProposal ? t("Update suggestion") : t("Suggest change"),
                 dom.on("click", async () => {
                   const urlId = this.gristDoc.docPageModel.currentDocId.get();
                   await this.gristDoc.appModel.api.getDocAPI(urlId!).makeProposal();
@@ -397,7 +406,7 @@ export class ProposedChangesForkPage extends Disposable {
                 testId("propose"),
               ),
               (proposal?.updatedAt && (proposal?.status.status !== "retracted")) ? bigBasicButton(
-                t("Retract Suggestion"),
+                t("Retract suggestion"),
                 dom.on("click", async () => {
                   const urlId = this.gristDoc.docPageModel.currentDocId.get();
                   await this.gristDoc.appModel.api.getDocAPI(urlId!).makeProposal({ retracted: true });
@@ -438,6 +447,7 @@ class ActionLogPartInProposal extends ActionLogPart {
     private _gristDoc: GristDoc,
     private _details: DocStateComparisonDetails,
     private _comparison: DocStateComparison | undefined,
+    private _options?: { localChanges?: boolean },
   ) {
     super(_gristDoc);
   }
@@ -490,15 +500,39 @@ class ActionLogPartInProposal extends ActionLogPart {
       return null;
     }
     const lst = Object.entries(diffs).map(([table, tdiff]: [string, TabularDiff]) => {
-      const data = convertTabularDiffToTableData(table, tdiff);
-      const tableRow = this._gristDoc.docModel.tables.rowModels.find(tr => tr.tableId() === table);
+      const data = convertTabularDiffToTableData(table, tdiff, this._options);
+      // Careful, there can be blank rowModels if tables were removed.
+      const tableRow = this._gristDoc.docModel.tables.rowModels.find(tr => tr?.tableId() === table);
       const columnRows = tableRow ? this._gristDoc.docModel.columns.rowModels.filter(
         cr => cr.parentId() === tableRow.id(),
       ) : null;
-      const types = columnRows ? Object.fromEntries(
+      const colIdToColRecs = columnRows ? Object.fromEntries(
         columnRows.map(cr => [cr.colId(), cr]),
       ) : {};
       const haveId = tdiff.header.includes("id");
+
+      // For references, we may need to handle our columns having
+      // distinct "display columns". If a column has a display column,
+      // we use its type, formatting, and content, but retain the
+      // colId of the original.
+      const displayedColRecs: Record<string, ColumnRec> = {};
+      const colRefToColRecs: Map<number, ColumnRec> = columnRows ? new Map(
+        columnRows.map(cr => [cr.id(), cr]),
+      ) : new Map();
+      for (const [colId, colRec] of Object.entries(colIdToColRecs)) {
+        const displayCol = colRec.displayCol();
+        if (!displayCol) { continue; }
+        const displayColRec = colRefToColRecs.get(displayCol);
+        if (!displayColRec) { continue; }
+        displayedColRecs[colId] = displayColRec;
+        const displayColId = displayColRec.colId();
+        const values = getActionColValues(data);
+        const src = values[displayColId];
+        values[colId] = src;
+        delete values[displayColId];
+        tdiff.header = tdiff.header.filter(colId => colId !== displayColId);
+      }
+
       doc.addTable({
         name: table,
         tableId: table,
@@ -512,19 +546,19 @@ class ActionLogPartInProposal extends ActionLogPart {
           },
           // Add regular columns from the diff
           ...tdiff.header.map((colId) => {
+            const colRec = displayedColRecs[colId] ?? colIdToColRecs[colId];
             return {
               colId,
               label: colId,
-              type: (types[colId]?.pureType.peek() as any) || "Any",
-              widgetOptions: types[colId]?.widgetOptionsJson.peek(),
+              type: (colRec?.pureType.peek() as any) || "Any",
+              widgetOptions: colRec?.widgetOptionsJson.peek(),
             };
-          }),
+          }).filter(col => !isHiddenCol(col.colId)),
         ],
       });
       doc.refreshTableData(table).catch(reportError);
       return dom.create(VirtualSection, doc, {
         tableId: table,
-        sectionId: "list",
         hiddenColumns: ["_gristChangeType"],
         hideViewButtons: true,
         gridOptions: {
@@ -544,7 +578,7 @@ class ActionLogPartInProposal extends ActionLogPart {
               haveId ? testId("collapse") : testId("expand"),
               dom.on("click", () => toggleInfo(table)),
             ),
-          ] : () => ["aaa"],
+          ] : () => [""],
           rowIndexRenderer: (row) => {
             const changeType = row.cells._gristChangeType.peek();
             return dom("div", String(changeType || "?"),
@@ -575,7 +609,9 @@ function getProposalActionSummary(proposal: Proposal | null) {
  * Transforms cell deltas into the appropriate format for display.
  * Also adds a special column '_gristChangeType' to track the type of change.
  */
-function convertTabularDiffToTableData(table: string, tdiff: TabularDiff): TableDataAction {
+function convertTabularDiffToTableData(
+  table: string, tdiff: TabularDiff, options?: { localChanges?: boolean },
+): TableDataAction {
   const data: TableDataAction = ["TableData", table, [], {}];
 
   for (const row of tdiff.cells) {
@@ -589,19 +625,16 @@ function convertTabularDiffToTableData(table: string, tdiff: TabularDiff): Table
       let item;
       if (cell === null) {
         item = "...";
-      }
-      else if (!Array.isArray(cell)) {
+      } else if (!Array.isArray(cell)) {
         item = cell;
-      }
-      else {
+      } else {
         const [pre, post] = cell;
         if (!pre && !post) {
           item = "";
-        }
-        else {
+        } else {
           item = ["V", {
             parent: pre?.[0],
-            remote: post?.[0],
+            [options?.localChanges ? "local" : "remote"]: post?.[0],
           }];
         }
       }
@@ -619,6 +652,7 @@ function buildComparisonDetails(
   gristDoc: GristDoc,
   origDetails: DocStateComparisonDetails,
   origComparison: DocStateComparison | undefined,
+  options?: { localChanges?: boolean },
 ) {
   // The change we want to render is based on a calculation
   // done on the fork document. The calculation treated the
@@ -627,7 +661,7 @@ function buildComparisonDetails(
   const { details, leftHadMetadata } = removeMetadataChangesFromDetails(origDetails);
   // We want to look at the changes from their most recent
   // common ancestor and the current doc.
-  const part = new ActionLogPartInProposal(gristDoc, details, origComparison);
+  const part = new ActionLogPartInProposal(gristDoc, details, origComparison, options);
   owner.autoDispose(part);
 
   return [
@@ -661,6 +695,12 @@ const cssDataRow = styled("div", `
   margin: 16px 0px;
   font-size: ${vars.mediumFontSize};
   color: ${theme.text};
+  & .view_data_pane_container {
+    width: max-content;
+  }
+`);
+
+const cssButtonRow = styled(cssDataRow, `
   width: 360px;
 `);
 

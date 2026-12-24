@@ -100,8 +100,7 @@ class CustomWidgetGallery extends Disposable {
           pluginId,
         });
         return widget ? `${pluginId}:${widgetId}` : null;
-      }
-      else {
+      } else {
         return CUSTOM_URL_WIDGET_ID;
       }
     });
@@ -179,15 +178,13 @@ class CustomWidgetGallery extends Disposable {
     ];
     try {
       const remoteWidgets = await this._gristDoc.appModel.topAppModel.getWidgets();
-      if (this.isDisposed()) { return; }
-
       widgets.push(...remoteWidgets
         .filter(({ published }) => published !== false)
         .sort((a, b) => a.name.localeCompare(b.name)));
-    }
-    catch (e) {
+    } catch (e) {
       reportError(e);
     }
+    if (this.isDisposed()) { return; }
 
     this._widgets.set(widgets.map(w => ({ ...w, cleanText: getWidgetCleanText(w) })));
     this._selectedWidgetId.set(this._savedWidgetId.get());
@@ -201,8 +198,7 @@ class CustomWidgetGallery extends Disposable {
     const searchText = this._searchText.get();
     if (!searchText) {
       this._filteredWidgets.set(widgets);
-    }
-    else {
+    } else {
       const searchTerms = searchText.trim().split(/\s+/);
       const searchPatterns = searchTerms.map(term =>
         new RegExp(`\\b${escapeRegExp(term)}`, "i"));
@@ -217,11 +213,9 @@ class CustomWidgetGallery extends Disposable {
     return dom.domComputed(this._filteredWidgets, (widgets) => {
       if (widgets === null) {
         return cssLoadingSpinner(loadingSpinner());
-      }
-      else if (widgets.length === 0) {
+      } else if (widgets.length === 0) {
         return cssNoMatchingWidgets(t("No matching widgets"));
-      }
-      else {
+      } else {
         return cssWidgets(
           widgets.map((widget) => {
             const { description, authors = [], lastUpdatedAt } = widget;
@@ -322,8 +316,11 @@ class CustomWidgetGallery extends Disposable {
   private async _save() {
     if (this._saveDisabled.get()) { return; }
 
-    if (await this._validateSelectedWidget()) {
-      await this._saveSelectedWidget();
+    // Pass a snapshot of the _selectedWidgetId value, since it may get cleared or disposed if the
+    // user clears the selection or closes the dialog, while the widget is being added.
+    const selectedWidgetId = this._selectedWidgetId.get()!;
+    if (await this._validateSelectedWidget(selectedWidgetId)) {
+      await this._saveSelectedWidget(selectedWidgetId);
       this._ctl.close();
     }
   }
@@ -333,8 +330,8 @@ class CustomWidgetGallery extends Disposable {
    * - it is by default for all widgets
    * - it is for "custom url widgets" if the url input follows url format and the user confirmed the security risk modal
    */
-  private async _validateSelectedWidget() {
-    const isCustomUrlWidget = this._selectedWidgetId.get() === CUSTOM_URL_WIDGET_ID;
+  private async _validateSelectedWidget(selectedWidgetId: string) {
+    const isCustomUrlWidget = selectedWidgetId === CUSTOM_URL_WIDGET_ID;
     if (isCustomUrlWidget) {
       // reportValidity will trigger native browser validation, showing a message to the user if the url is invalid
       const isValidUrl = this._customUrlInput?.reportValidity();
@@ -347,13 +344,12 @@ class CustomWidgetGallery extends Disposable {
   private async _deselectOrClose() {
     if (this._selectedWidgetId.get()) {
       this._selectedWidgetId.set(null);
-    }
-    else {
+    } else {
       this._ctl.close();
     }
   }
 
-  private async _saveSelectedWidget() {
+  private async _saveSelectedWidget(selectedWidgetId: string) {
     await this._gristDoc.docData.bundleActions(
       "Save selected custom widget",
       async () => {
@@ -371,12 +367,10 @@ class CustomWidgetGallery extends Disposable {
           }
           section = newSection;
         }
-        const selectedWidgetId = this._selectedWidgetId.get();
         if (selectedWidgetId === CUSTOM_URL_WIDGET_ID) {
           return this._saveCustomUrlWidget(section);
-        }
-        else {
-          return this._saveRemoteWidget(section);
+        } else {
+          return this._saveRemoteWidget(section, selectedWidgetId);
         }
       },
     );
@@ -399,8 +393,8 @@ class CustomWidgetGallery extends Disposable {
     await section.saveCustomDef();
   }
 
-  private async _saveRemoteWidget(section: ViewSectionRec) {
-    const [pluginId, widgetId] = this._selectedWidgetId.get()!.split(":");
+  private async _saveRemoteWidget(section: ViewSectionRec, selectedWidgetId: string) {
+    const [pluginId, widgetId] = selectedWidgetId.split(":");
     const { customDef } = section;
     if (customDef.pluginId.peek() === pluginId && customDef.widgetId.peek() === widgetId) {
       return;
@@ -408,7 +402,7 @@ class CustomWidgetGallery extends Disposable {
 
     const selectedWidget = matchWidget(this._widgets.get() ?? [], { widgetId, pluginId });
     if (!selectedWidget) {
-      throw new Error(`Widget ${this._selectedWidgetId.get()} not found`);
+      throw new Error(`Widget ${selectedWidgetId} not found`);
     }
 
     bundleChanges(() => {
@@ -451,11 +445,9 @@ export function getWidgetName({ name, source }: ICustomWidget) {
 function getWidgetVariant({ isGristLabsMaintained = false, widgetId }: ICustomWidget): WidgetVariant {
   if (widgetId === CUSTOM_URL_WIDGET_ID) {
     return "custom";
-  }
-  else if (isGristLabsMaintained) {
+  } else if (isGristLabsMaintained) {
     return "grist";
-  }
-  else {
+  } else {
     return "community";
   }
 }
@@ -463,8 +455,7 @@ function getWidgetVariant({ isGristLabsMaintained = false, widgetId }: ICustomWi
 function getWidgetId({ source, widgetId }: ICustomWidget) {
   if (widgetId === CUSTOM_URL_WIDGET_ID) {
     return CUSTOM_URL_WIDGET_ID;
-  }
-  else {
+  } else {
     return `${source?.pluginId ?? ""}:${widgetId}`;
   }
 }

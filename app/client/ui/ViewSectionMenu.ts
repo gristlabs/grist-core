@@ -13,6 +13,7 @@ import { basicButton, primaryButton } from "app/client/ui2018/buttons";
 import { isNarrowScreenObs, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { menu } from "app/client/ui2018/menus";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 
 import { Computed, dom, IDisposableOwner, makeTestId, styled } from "grainjs";
 import { defaultMenuOptions } from "popweasel";
@@ -23,17 +24,19 @@ const t = makeT("ViewSectionMenu");
 // Handler for [Save] button.
 async function doSave(docModel: DocModel, viewSection: ViewSectionRec): Promise<void> {
   await docModel.docData.bundleActions(t("Update Sort&Filter settings"), () => Promise.all([
-    viewSection.activeSortJson.save(),      // Save sort
-    viewSection.saveFilters(),              // Save filter
-    viewSection.activeCustomOptions.save(), // Save widget options
+    viewSection.activeSortJson.save(),            // Save sort
+    viewSection.saveFilters(),                    // Save filter
+    viewSection.activeCustomOptions.save(),       // Save widget options
+    viewSection.activeCalendarPerspective.save(), // Save calendar view
   ]));
 }
 
 // Handler for [Revert] button.
 function doRevert(viewSection: ViewSectionRec) {
-  viewSection.activeSortJson.revert();      // Revert sort
-  viewSection.revertFilters();              // Revert filter
-  viewSection.activeCustomOptions.revert(); // Revert widget options
+  viewSection.activeSortJson.revert();            // Revert sort
+  viewSection.revertFilters();                    // Revert filter
+  viewSection.activeCustomOptions.revert();       // Revert widget options
+  viewSection.activeCalendarPerspective.revert(); // Revert calendar view
 }
 
 // [Filter Icon] - Filter toggle and all the components in the menu.
@@ -51,7 +54,8 @@ export function viewSectionMenu(
   const displaySaveObs: Computed<boolean> = Computed.create(owner, use => (
     use(viewSection.filterSpecChanged) ||
     !use(viewSection.activeSortJson.isSaved) ||
-    !use(viewSection.activeCustomOptions.isSaved)
+    !use(viewSection.activeCustomOptions.isSaved) ||
+    !use(viewSection.activeCalendarPerspective.isSaved)
   ));
 
   const save = () => { doSave(docModel, viewSection).catch(reportError); };
@@ -114,9 +118,12 @@ export function viewSectionMenu(
         makeSortPanel(viewSection, gristDoc),
         // Filter section.
         makeFilterPanel(viewSection),
-        // Widget options
-        dom.maybe(use => use(viewSection.parentKey) === "custom", () =>
+        // Widget options.
+        dom.maybe(use => use(viewSection.effectiveWidgetType) === "custom", () =>
           makeCustomOptions(viewSection),
+        ),
+        dom.maybe(use => use(viewSection.effectiveWidgetType) === "calendar", () =>
+          makeCalendarOptions(viewSection),
         ),
         // [Save] [Revert] buttons
         dom.domComputed(displaySaveObs, displaySave => [
@@ -166,7 +173,7 @@ export function viewSectionMenu(
         cssSmallIcon("Grow"),
         testId("expandSection"),
         dom.on("click", () =>  allCommands.expandSection.run()),
-        hoverTooltip("Expand section", { key: "expandSection" }),
+        hoverTooltip("Expand widget", { key: "expandSection" }),
       ),
     ),
   ];
@@ -201,8 +208,7 @@ function makeCustomOptions(section: ViewSectionRec) {
   const text = Computed.create(null, (use) => {
     if (use(section.activeCustomOptions)) {
       return use(section.activeCustomOptions.isSaved) ? t("(customized)") : t("(modified)");
-    }
-    else {
+    } else {
       return t("(empty)");
     }
   });
@@ -226,9 +232,16 @@ function makeCustomOptions(section: ViewSectionRec) {
   ];
 }
 
+function makeCalendarOptions(section: ViewSectionRec) {
+  return dom.maybe(use => !use(section.activeCalendarPerspective.isSaved), () => [
+    cssMenuInfoHeader(t("Calendar view"), testId("heading-calendar-options")),
+    cssMenuText(t("(modified)"), cssMenuText.cls("-accent"), testId("calendar-options")),
+  ]);
+}
+
 const clsOldUI = styled("div", ``);
 
-export const cssMenu = styled("div", `
+export const cssMenu = styled(unstyledButton, `
   display: flex;
   cursor: pointer;
   border-radius: 3px;
@@ -303,7 +316,7 @@ export const cssDotsIconWrapper = styled(cssIconWrapper, `
   }
 `);
 
-const cssExpandIconWrapper = styled("div", `
+const cssExpandIconWrapper = styled(unstyledButton, `
   display: flex;
   border-radius: 3px;
   align-items: center;

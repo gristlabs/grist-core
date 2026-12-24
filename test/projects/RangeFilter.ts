@@ -1,6 +1,6 @@
 import * as gu from "test/nbrowser/gristUtils";
 import * as fu from "test/projects/filterUtils";
-import { server, setupTestSuite } from "test/projects/testUtils";
+import { openFixture, setupTestSuite } from "test/projects/testUtils";
 
 import { assert, driver } from "mocha-webdriver";
 
@@ -19,7 +19,7 @@ describe("RangeFilter", function() {
   let filterType = "Numeric";
 
   async function refresh() {
-    await driver.get(`${server.getHost()}/ColumnFilterMenu?filterType=${filterType}`);
+    await openFixture(`ColumnFilterMenu?filterType=${filterType}`);
     await gu.waitToPass(async () => {
       assert(await driver.find(".test-filter-menu-search-input").hasFocus());
     });
@@ -111,14 +111,14 @@ describe("RangeFilter", function() {
 
   it("should toggle relative options on click only for date column", async function() {
     await setFilterType("Numeric");
-    assert.equal(await fu.isOptionsVisible(), false);
+    await fu.assertOptionsNotRendered();
     await fu.findBound("min").click();
-    assert.equal(await fu.isOptionsVisible(), false);
+    await fu.assertOptionsNotRendered();
 
     await setFilterType("Date");
-    assert.equal(await fu.isOptionsVisible(), false);
+    await fu.assertOptionsNotRendered();
     await fu.findBound("min").click();
-    assert.equal(await fu.isOptionsVisible(), true);
+    await fu.assertOptionsVisible();
   });
 
   it("should handle Date column correctly", async function() {

@@ -1,14 +1,22 @@
 import * as commands from "app/client/components/commands";
 import { GristDoc } from "app/client/components/GristDoc";
 import { copyToClipboard } from "app/client/lib/clipboardUtils";
-import { makeTestId } from "app/client/lib/domUtils";
+import { ariaDisabled, makeTestId } from "app/client/lib/domUtils";
 import { makeT } from "app/client/lib/localization";
 import { setTestState } from "app/client/lib/testState";
 import { TableRec } from "app/client/models/DocModel";
 import { docListHeader, docMenuTrigger } from "app/client/ui/DocMenuCss";
 import { duplicateTable, DuplicateTableResponse } from "app/client/ui/DuplicateTable";
+import {
+  buildSyncSourceMenuItems,
+  buildSyncTablesButton,
+  buildSyncTargetBadge,
+  buildSyncTargetMenuItems,
+  buildTableSyncInfo,
+} from "app/client/ui/TableSync";
+import { cssAllowed, cssAllowedIcon, cssSyncCell, cssSyncLabel, cssSyncText } from "app/client/ui/TableSyncCss";
 import { hoverTooltip, showTransientTooltip } from "app/client/ui/tooltips";
-import { buildTableName } from "app/client/ui/WidgetTitle";
+import { buildLockedTableIcon, buildTableName } from "app/client/ui/WidgetTitle";
 import * as css from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { loadingDots } from "app/client/ui2018/loaders";
@@ -36,6 +44,13 @@ export class DataTables extends Disposable {
   // TODO: Update this whenever the rest of the UI is internationalized.
   private readonly _rowCountFormatter = new Intl.NumberFormat("en-US");
 
+  // The sync column is only shown when some table allows syncing or is synced.
+  private _hasSyncColumn = Computed.create(this, use =>
+    use(this._gristDoc.docModel.rawDataTables.getObservable()).some(table =>
+      Boolean(use(table.allowSyncing) || use(table.isSynced)),
+    ),
+  );
+
   constructor(private _gristDoc: GristDoc) {
     super();
     this._tables = Computed.create(this, (use) => {
@@ -51,7 +66,11 @@ export class DataTables extends Disposable {
       cssTableList(
         /** *************  List section **********/
         testId("list"),
-        cssHeader(t("Raw Data Tables")),
+        cssHeaderRow(
+          cssHeader(t("Raw Data Tables")),
+          buildSyncTablesButton(this._gristDoc),
+        ),
+        buildTableSyncInfo(this._gristDoc),
         cssList(
           dom.forEach(this._tables, (tableRec) => {
             const isEditingName = observable(false);
@@ -86,6 +105,7 @@ export class DataTables extends Disposable {
                   )),
                 ),
               ),
+              dom.maybe(this._hasSyncColumn, () => this._syncCell(tableRec)),
               this._tableRows(tableRec),
               cssTableButtons(
                 cssRecordCardButton(
@@ -125,6 +145,7 @@ export class DataTables extends Disposable {
                 this._gristDoc.viewModel.activeSectionId(sectionId);
               }),
               cssTable.cls("-readonly", this._gristDoc.isReadonly),
+              cssTable.cls("-sync", this._hasSyncColumn),
             );
           }),
         ),
@@ -137,15 +158,18 @@ export class DataTables extends Disposable {
       const rawViewSectionRef = use(fromKo(table.rawViewSectionRef));
       const isSummaryTable = use(table.summarySourceTable) !== 0;
       const isReadonly = use(this._gristDoc.isReadonly);
-      if (!rawViewSectionRef || isSummaryTable || isReadonly) {
-        // Some very old documents might not have a rawViewSection, and raw summary
-        // tables can't currently be renamed.
+      const isRenameDisabled = use(table.disableRenameTable);
+      // Some very old documents might not have a rawViewSection, and neither raw summary tables
+      // nor locked tables can be renamed.
+      if (!rawViewSectionRef || isReadonly || isRenameDisabled) {
         const tableName = [
           use(table.tableNameDef), isSummaryTable ? use(table.groupDesc) : "",
         ].filter(p => Boolean(p?.trim())).join(" ");
-        return cssTableName(tableName);
-      }
-      else {
+        return [
+          cssTableName(tableName),
+          use(table.locked) ? buildLockedTableIcon(testId("lock")) : null,
+        ];
+      } else {
         return cssFlexRow(
           dom.domComputed(fromKo(table.rawViewSection), vs =>
             buildTableName(vs, { isEditing }, cssRenamableTableName.cls(""), testId("widget-title")),
@@ -169,23 +193,19 @@ export class DataTables extends Disposable {
       menuItem(
         () => { isEditingName.set(true); },
         t("Rename table"),
-        dom.cls("disabled", use => use(isReadonly) || use(table.summarySourceTable) !== 0),
+        ariaDisabled(use => use(isReadonly) || use(table.disableRenameTable)),
         testId("menu-rename-table"),
       ),
       menuItem(
         () => this._duplicateTable(table),
         t("Duplicate table"),
-        dom.cls("disabled", use =>
-          use(isReadonly) ||
-          use(table.isHidden) ||
-          use(table.summarySourceTable) !== 0,
-        ),
+        ariaDisabled(use => use(isReadonly) || use(table.isHidden) || use(table.summarySourceTable) !== 0),
         testId("menu-duplicate-table"),
       ),
       menuItem(
         () => this._removeTable(table),
         t("Remove table"),
-        dom.cls("disabled", use => use(isReadonly) || (
+        ariaDisabled(use => use(isReadonly) || use(table.disableRemoveTable) || (
           // Can't delete last visible table, unless it is a hidden table.
           use(docModel.visibleTables.getObservable()).length <= 1 && !use(table.isHidden)
         )),
@@ -197,7 +217,7 @@ export class DataTables extends Disposable {
           () => this._editRecordCard(table),
           cssMenuItemIcon("TypeCard"),
           t("Edit record card"),
-          dom.cls("disabled", use => use(isReadonly)),
+          ariaDisabled(isReadonly),
           testId("menu-edit-record-card"),
         ),
         dom.domComputed(use => use(use(table.recordCardViewSection).disabled), (isDisabled) => {
@@ -205,17 +225,20 @@ export class DataTables extends Disposable {
             async () => {
               if (isDisabled) {
                 await this._enableRecordCard(table);
-              }
-              else {
+              } else {
                 await this._disableRecordCard(table);
               }
             },
             t("{{action}} Record Card", { action: isDisabled ? "Enable" : "Disable" }),
-            dom.cls("disabled", use => use(isReadonly)),
+            ariaDisabled(isReadonly),
             testId(`menu-${isDisabled ? "enable" : "disable"}-record-card`),
           );
         }),
       ]),
+      // Synced tables are also locked, and only have the target items.
+      ...(table.isSynced.peek() ?
+        buildSyncTargetMenuItems(this._gristDoc, table) :
+        buildSyncSourceMenuItems(this._gristDoc, table)),
       dom.maybe(isReadonly, () => menuText(t("You do not have edit access to this document"))),
     ];
   }
@@ -236,6 +259,17 @@ export class DataTables extends Disposable {
       "Delete {{formattedTableName}} data, and remove it from all pages?",
       { formattedTableName: r.formattedTableName() },
     ), "Delete", doRemove);
+  }
+
+  private _syncCell(table: TableRec) {
+    return cssSyncCell(
+      buildSyncTargetBadge(this._gristDoc, table),
+      dom.maybe(use => Boolean(use(table.allowSyncing)) && !use(table.isSynced), () => [
+        cssSyncLabel(t("Syncing")),
+        cssAllowed(cssAllowedIcon("Share"), cssSyncText(t("Allowed")), testId("table-allowed")),
+      ]),
+      testId("table-sync"),
+    );
   }
 
   private _editRecordCard(r: TableRec) {
@@ -280,7 +314,7 @@ const cssMenuItemIcon = styled(menuIcon, `
     --icon-color: ${css.theme.menuItemSelectedFg};
   }
 
-  .${weasel.cssMenuItem.className}.disabled & {
+  .${weasel.cssMenuItem.className}[aria-disabled="true"] & {
     --icon-color: ${css.theme.menuItemDisabledFg};
   }
 `);
@@ -290,8 +324,16 @@ const container = styled("div", `
   position: relative;
 `);
 
+const cssHeaderRow = styled("div", `
+  display: flex;
+  align-items: center;
+  max-width: 750px;
+  margin-bottom: 24px;
+`);
+
 const cssHeader = styled(docListHeader, `
   display: inline-block;
+  margin-bottom: 0px;
 `);
 
 const cssList = styled("div", `
@@ -318,6 +360,12 @@ const cssTable = styled("div", `
   &-readonly {
     /* Row count column is hidden when document is read-only. */
     grid-template-columns: 16px auto 56px;
+  }
+  &-sync {
+    grid-template-columns: 16px minmax(80px, 1fr) minmax(16px, 260px) minmax(0, 100px) minmax(0, 56px);
+  }
+  &-sync&-readonly {
+    grid-template-columns: 16px minmax(80px, 1fr) minmax(16px, 260px) 56px;
   }
 `);
 

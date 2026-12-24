@@ -67,28 +67,27 @@ describe("NewDocument.ntest", function() {
     await $(".test-notifier-toast-close").click();
     await assert.isPresent($(".test-notifier-toast-message"), false);
 
-    // Try a server command that should fail. We need a reasonble timeout for executeAsyncScript.
-    await driver.manage().setTimeouts({script: 500});
+    // Try a server command that should fail.
     let result = await driver.executeAsyncScript(() => {
       var cb = arguments[arguments.length - 1];
-      window.gristApp.comm.getDocList()
+      window.gristApp.comm.showItemInFolder()
         .then(
           newName => cb("unexpected success"),
           err => { cb(err.toString()); throw err; }
         );
     });
-    assert.match(result, /Unknown method getDocList/);
+    assert.match(result, /Unknown method showItemInFolder/);
 
     // Now make sure the notifications window is open and has the error we expect.
     await assert.isDisplayed($(".test-notifier-toast-message"));
-    assert.match(await $(".test-notifier-toast-message").last().text(), /Unknown method getDocList/);
+    assert.match(await $(".test-notifier-toast-message").last().text(), /Unknown method showItemInFolder/);
 
     // Close the notifications window.
     await $(".test-notifier-toast-close").click();
     await assert.isPresent($(".test-notifier-toast-message"), false);
 
     assert.deepEqual(await driver.executeScript(() => window.getAppErrors()),
-      ["Our fake error", "Unknown method getDocList"]);
+      ["Our fake error", "Unknown method showItemInFolder"]);
     await driver.executeScript(
       "setTimeout(() => window.gristApp.topAppModel.notifier.clearAppErrors())");
   });
@@ -98,10 +97,10 @@ describe("NewDocument.ntest", function() {
     it("should add rows on entering new data", async function() {
       assert.equal(await gu.getGridRowCount(), 1);
       await gu.getCellRC(0, 0).click();
-      await gu.sendKeys("hello", $.ENTER);
+      await gu.enterCell("hello");
       await gu.waitForServer();
       await gu.getCellRC(1, 1).click();
-      await gu.sendKeys("world", $.ENTER);
+      await gu.enterCell("world");
       await gu.waitForServer();
       assert.equal(await gu.getGridRowCount(), 3);
     });
@@ -143,12 +142,10 @@ describe("NewDocument.ntest", function() {
         // should clear a single cell
         var cell_1_a = gu.getCellRC(0, 0);
         await cell_1_a.click();
-        await gu.sendKeys("A1", $.ENTER);
-        await gu.waitForServer();
+        await gu.enterCell(["A1", $.ENTER]);
         assert.equal(await cell_1_a.text(), "A1");
         await cell_1_a.click();
-        await gu.sendKeys(delKey);
-        await gu.waitForServer();
+        await gu.pressKeysOnCell(delKey);
         assert.equal(await cell_1_a.text(), "");
 
         // should clear a selection of cells
@@ -163,7 +160,7 @@ describe("NewDocument.ntest", function() {
         // should clear a selection of cells with a formula column
         await gu.enterGridValues(0, 0, [["A1", "A2"], ["B1", "B2"]]);
         await gu.clickCellRC(0, 2);
-        await gu.sendKeys("=", "$A", $.ENTER);
+        await gu.enterCell(["=", "$A", $.ENTER]);
         await gu.waitForServer();
         assert.deepEqual(await gu.getGridValues({ rowNums: [1, 2], cols: [0, 1, 2] }),
           ["A1", "B1", "A1", "A2", "B2", "A2"]);

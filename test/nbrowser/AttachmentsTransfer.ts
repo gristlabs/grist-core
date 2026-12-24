@@ -49,6 +49,27 @@ describe("AttachmentsTransfer", function() {
       assert.isTrue(await noStoresWarning().isDisplayed());
     });
 
+    it("should not fail when the page is left before stores are listed", async function() {
+      await driver.find(".test-tools-raw").click();
+      await gu.waitForUrl(/data/);
+      // Hold back the list of stores until the settings page is gone.
+      await driver.executeScript(() => {
+        const proto = Object.getPrototypeOf((window as any).gristDocPageModel.gristDoc.get().docApi);
+        const getAttachmentStores = proto.getAttachmentStores;
+        proto.getAttachmentStores = () => new Promise((resolve) => {
+          (window as any).listStores = () => {
+            proto.getAttachmentStores = getAttachmentStores;
+            resolve({ stores: [] });
+          };
+        });
+      });
+      await gu.openDocumentSettings();
+      await driver.find(".test-tools-raw").click();
+      await gu.waitForUrl(/data/);
+      await driver.executeScript(() => (window as any).listStores());
+      await gu.checkForErrors();
+    });
+
     it("should hide section for non owner", async function() {
       // Now login as editor and viewer, and make sure section is hidden.
       const homeApi = session.createHomeApi();
@@ -64,7 +85,7 @@ describe("AttachmentsTransfer", function() {
         await s.loadRelPath(`/doc/${docId}`);
         await gu.openDocumentSettings();
         await driver.findWait(".test-admin-panel-item-timezone", 1000);
-        await waitForNotPresent(attachmentSection);
+        await gu.waitForNotPresent(".test-admin-panel-item-preferredStorage", 4000);
       }
 
       await checkFor("user2");
@@ -158,10 +179,10 @@ describe("AttachmentsTransfer", function() {
       await gu.waitForServer();
 
       // We should see transfer spinner.
-      await waitForDisplay(transferSpinner);
+      await gu.waitForDisplay(SPINNER);
 
       // Wait for the spinner to disappear.
-      await waitForNotPresent(transferSpinner);
+      await gu.waitForNotPresent(SPINNER, 4000);
 
       // We now should have those files transfer.
       assert.lengthOf(files(), 4);
@@ -190,10 +211,28 @@ describe("AttachmentsTransfer", function() {
         assert.equal(downloadUrl.search, idealUrl.search, "wrong search parameters in url");
         // Ensures the page isn't modified / navigated away from by the link, as subsequent tests will fail.
         await driver.find(".test-external-attachments-info a").click();
-      }
-      finally {
+      } finally {
         // Try to close the modal to minimise the chances of other tests failing.
         await driver.findContent("button", "Cancel").click();
+      }
+    });
+
+    it("warns users duplicating the doc that attachments are external", async function() {
+      try {
+        await driver.find(".test-tb-share").click();
+        await driver.findWait(".test-save-copy", 5000).click();
+        const info = await driver.findWait(".test-copy-external-attachments-info", 1000);
+        assert.match(await info.getText(), /not included in the copy/);
+
+        const downloadUrl = new URL(await info.find("a").getAttribute("href"));
+        const idealUrl = new URL(api.getDownloadAttachmentsArchiveUrl({ format: "tar" }));
+        assert.equal(downloadUrl.pathname, idealUrl.pathname, "wrong download link called");
+
+        // A template has no data, so there are no attachments to miss.
+        await driver.find(".test-save-as-template").click();
+        assert.isFalse(await driver.find(".test-copy-external-attachments-info").isPresent());
+      } finally {
+        await driver.find(".test-modal-cancel").click();
       }
     });
 
@@ -233,8 +272,7 @@ describe("AttachmentsTransfer", function() {
         await gu.waitToPass(() => testDownloadLink({ format: "tar" }), 500);
         await selectFormat(/.zip/);
         await gu.waitToPass(() => testDownloadLink({ format: "zip" }), 500);
-      }
-      finally {
+      } finally {
         // Try to close the modal to minimise the chances of other tests failing.
         await driver.findContent("button", "Cancel").click();
       }
@@ -276,10 +314,10 @@ describe("AttachmentsTransfer", function() {
       await startTransferButton().click();
 
       // We should see transfer spinner.
-      assert.isTrue(await transferSpinner(WAIT).isDisplayed());
+      assert.isTrue(await driver.findWait(SPINNER, 500).isDisplayed());
 
       // Wait for the spinner to disappear.
-      await gu.waitToPass(async () => assert.isFalse(await transferSpinner().isPresent()));
+      await gu.waitForNotPresent(SPINNER, 4000);
       await gu.waitForServer();
 
       // We should see that internal storage is selected.
@@ -291,6 +329,8 @@ describe("AttachmentsTransfer", function() {
       // Even after reload.
       await driver.navigate().refresh();
       await storageType.waitForDisplay();
+      // Messages only show once the transfer status and stores are loaded.
+      await gu.waitForServer();
       assert.lengthOf(await messages(), 0);
       assert.equal(await storageType.value(), "Internal");
     });
@@ -321,7 +361,7 @@ describe("AttachmentsTransfer", function() {
       // Set to external again.
       await api.setAttachmentStore("external");
       await storageType.waitForValue("External");
-      await waitForDisplay(startTransferButton);
+      await gu.waitForDisplay(START_BUTTON);
 
       // We are seeing that some files are internal.
       assert.isTrue(await internalCopy().isDisplayed());
@@ -333,16 +373,16 @@ describe("AttachmentsTransfer", function() {
       await api.transferAllAttachments();
 
       // Wait for the spinner to be shown.
-      await waitForDisplay(transferSpinner);
+      await gu.waitForDisplay(SPINNER);
 
       // The internal copy should be changed during the transfer.
       assert.isTrue(await internalCopy().inProgress());
 
       // Wait for the spinner to disappear.
-      await waitForNotPresent(transferSpinner);
+      await gu.waitForNotPresent(SPINNER, 4000);
 
       // Transfer button should also disappear
-      await waitForNotPresent(startTransferButton);
+      await gu.waitForNotPresent(START_BUTTON, 4000);
 
       // And all messages should be gone.
       assert.lengthOf(await messages(), 0);
@@ -354,14 +394,14 @@ describe("AttachmentsTransfer", function() {
       assert.isTrue(await externalCopy().isDisplayed());
       assert.isTrue(await externalCopy().isStatic());
       assert.isTrue(await startTransferButton().isDisplayed());
-      assert.isFalse(await transferSpinner().isPresent());
+      assert.isFalse(await driver.find(SPINNER).isPresent());
 
       // Start transfer and check components.
       await api.transferAllAttachments();
-      await waitForDisplay(transferSpinner);
+      await gu.waitForDisplay(SPINNER);
       assert.isTrue(await externalCopy().inProgress());
-      await waitForNotPresent(transferSpinner);
-      await waitForNotPresent(startTransferButton);
+      await gu.waitForNotPresent(SPINNER, 4000);
+      await gu.waitForNotPresent(START_BUTTON, 4000);
       assert.lengthOf(await messages(), 0);
     });
   });
@@ -393,23 +433,7 @@ const addRow = async () => {
   await gu.waitForServer();
 };
 
-const startTransferButton = () => driver.find(".test-settings-transfer-start-button");
+const START_BUTTON = ".test-settings-transfer-start-button";
+const startTransferButton = () => driver.find(START_BUTTON);
 
-const WAIT = true;
-const transferSpinner = (wait = false) => wait ?
-  driver.findWait(".test-settings-transfer-spinner", 500) :
-  driver.find(".test-settings-transfer-spinner");
-
-async function waitForDisplay(fn: () => WebElementPromise) {
-  await gu.waitToPass(async () => {
-    assert.isTrue(await fn().isDisplayed());
-  });
-}
-
-async function waitForNotPresent(fn: () => WebElementPromise) {
-  await gu.waitToPass(async () => {
-    assert.isFalse(await fn().isPresent());
-  });
-}
-
-const attachmentSection = () => driver.find(".test-admin-panel-item-preferredStorage");
+const SPINNER = ".test-settings-transfer-spinner";

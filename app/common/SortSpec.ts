@@ -14,7 +14,9 @@
  *   Sorting options modifies the sorting algorithm, supported options are:
  *   - orderByChoice: For choice column sorting function will use choice item order
  *                    instead of choice label text.
- *   - emptyLast:     Treat empty values as greater than non empty (default is empty values first).
+ *   - emptyFirst:    Sort empty values before all non-empty ones.
+ *   - emptyLast:     Sort empty values after all non-empty ones. Without either flag, empty
+ *                    values sort according to their type, which differs between column types.
  *   - naturalSort:   For text based columns, sorting function will compare strings with numbers
  *                    taking their numeric value rather then text representation ('a2' before 'a11)
  */
@@ -26,6 +28,7 @@ export namespace Sort {
     colRef: ColRef;
     direction: Direction;
     orderByChoice?: boolean;
+    emptyFirst?: boolean;
     emptyLast?: boolean;
     naturalSort?: boolean;
   }
@@ -57,7 +60,7 @@ export namespace Sort {
       return false;
     }
     const details = typeof colSpec !== "object" ? specToDetails(colSpec) : colSpec;
-    return Boolean(details.emptyLast || details.naturalSort || details.orderByChoice);
+    return Boolean(details.emptyFirst || details.emptyLast || details.naturalSort || details.orderByChoice);
   }
 
   /**
@@ -68,6 +71,8 @@ export namespace Sort {
     const tail = [];
     if (d.emptyLast) {
       tail.push("emptyLast");
+    } else if (d.emptyFirst) {    // This should not appear together with emptyLast.
+      tail.push("emptyFirst");
     }
     if (d.naturalSort) {
       tail.push("naturalSort");
@@ -113,6 +118,7 @@ export namespace Sort {
       colRef: maybeNumber(colRef),
       direction: sign === "-" ? DESC : ASC,
       orderByChoice: flags?.includes("orderByChoice"),
+      emptyFirst: flags?.includes("emptyFirst"),
       emptyLast: flags?.includes("emptyLast"),
       naturalSort: flags?.includes("naturalSort"),
     });
@@ -153,14 +159,11 @@ export namespace Sort {
   export function setColDirection(colSpec: ColSpec, dir: Direction): ColSpec {
     if (typeof colSpec == "number") {
       return Math.abs(colSpec) * dir;
-    }
-    else if (colSpec.startsWith(VirtualId.PREFIX)) {
+    } else if (colSpec.startsWith(VirtualId.PREFIX)) {
       return dir === DESC ? `-${colSpec}` : colSpec;
-    }
-    else if (colSpec.startsWith(`-${VirtualId.PREFIX}`)) {
+    } else if (colSpec.startsWith(`-${VirtualId.PREFIX}`)) {
       return dir === ASC ? colSpec.slice(1) : colSpec;
-    }
-    else {
+    } else {
       return detailsToSpec({ ...parseColSpec(colSpec), direction: dir });
     }
   }
@@ -171,8 +174,7 @@ export namespace Sort {
   export function createColSpec(colRef: ColRef, dir: Direction): ColSpec {
     if (typeof colRef === "number") {
       return colRef * dir;
-    }
-    else {
+    } else {
       return dir === ASC ? colRef : `-${colRef}`;
     }
   }
@@ -215,10 +217,7 @@ export namespace Sort {
    */
   export function swapColRef(colSpec: ColSpec, colRef: ColRef): ColSpec {
     if (typeof colSpec === "number") {
-      // FIXME: This eslint rule should probably be reenabled. But we need to understand
-      // how this function is expected to be called.
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-unary-minus
-      return colSpec >= 0 ? colRef : -colRef;
+      return createColSpec(colRef, colSpec >= 0 ? ASC : DESC);
     }
     const spec = parseColSpec(colSpec);
     return detailsToSpec({ ...spec, colRef });
@@ -296,8 +295,7 @@ export namespace Sort {
   export function parseSortColRefs(sortColRefs: string): SortSpec {
     try {
       return JSON.parse(sortColRefs);
-    }
-    catch (err) {
+    } catch (err) {
       return [];
     }
   }
@@ -343,11 +341,9 @@ export namespace Sort {
         if (![...colIdToRef.values()].includes(colRef)) {
           throw new Error(`invalid column id ${key}`);
         }
-      }
-      else if (!colIdToRef.has(key)) {
+      } else if (!colIdToRef.has(key)) {
         throw new Error(`unknown key ${key}`);
-      }
-      else {
+      } else {
         colRef = colIdToRef.get(key)!;
       }
       return `${sign || ""}${colRef}${options ?? ""}`;
@@ -369,12 +365,10 @@ export function VirtualId(symbol = "") {
       const generated = `${VirtualId.PREFIX}${_virtualIdCounter++}`;
       _virtualSymbols.set(symbol, generated);
       return generated;
-    }
-    else {
+    } else {
       return _virtualSymbols.get(symbol)!;
     }
-  }
-  else {
+  } else {
     return `${VirtualId.PREFIX}${_virtualIdCounter++}`;
   }
 }

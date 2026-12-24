@@ -53,6 +53,7 @@ describe("TwoWayReference", function() {
     // Change Rex owner to Alice.
     await gu.selectSectionByTitle("PETS");
     await gu.getCell("Owner", 1).click();
+    await gu.waitAppFocus();
     await gu.sendKeys("Alice", Key.ENTER);
     await gu.waitForServer();
     await gu.selectSectionByTitle("OWNERS");
@@ -130,6 +131,7 @@ describe("TwoWayReference", function() {
     // Now reasign Azor to Bob using Owners table.
     await gu.selectSectionByTitle("OWNERS");
     await gu.getCell("Pets", 2).click();
+    await gu.waitAppFocus();
     await gu.sendKeys(Key.ENTER, "Azor", Key.ENTER, Key.ENTER);
     await gu.waitForServer();
 
@@ -160,7 +162,7 @@ describe("TwoWayReference", function() {
     await driver.find(".test-tools-raw").click();
     const removeTable = async (tableId: string) => {
       await driver.findWait(`.test-raw-data-table-menu-${tableId}`, 1000).click();
-      await driver.find(".test-raw-data-menu-remove-table").click();
+      await driver.findWait(".test-raw-data-menu-remove-table", 1000).click();
       await driver.find(".test-modal-confirm").click();
       await gu.waitForServer();
     };
@@ -183,6 +185,7 @@ describe("TwoWayReference", function() {
 
     await gu.selectSectionByTitle("Pets");
     await gu.getCell("Owner", 1).click();
+    await gu.waitAppFocus();
     await gu.sendKeys(Key.DELETE);
     await gu.waitForServer();
 
@@ -593,6 +596,7 @@ describe("TwoWayReference", function() {
 
     await gu.selectSectionByTitle("People");
     await gu.getCell("Projects", 1).click();
+    await gu.waitAppFocus();
     await gu.sendKeys("Backend");
     await gu.sendKeys(Key.ENTER);
     await gu.sendKeys(Key.ENTER);

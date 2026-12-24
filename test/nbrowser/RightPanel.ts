@@ -256,7 +256,7 @@ describe("RightPanel", function() {
     await driver.find(".test-pwc-editDataSelection").click();
 
     // remove link
-    await driver.find(".test-wselect-selectby").doClick();
+    await driver.findWait(".test-wselect-selectby", 1000).doClick();
     await driver.findContent(".test-wselect-selectby option", /Select widget/).doClick();
 
     // click save
@@ -275,7 +275,7 @@ describe("RightPanel", function() {
     // re-set the link
     await gu.getSection("CITY").click();
     await driver.find(".test-pwc-editDataSelection").click();
-    await driver.find(".test-wselect-selectby").click();
+    await driver.findWait(".test-wselect-selectby", 1000).click();
     await driver.findContent(".test-wselect-selectby option", /Country$/).click();
     await driver.find(".test-wselect-addBtn").doClick();
     await gu.waitForServer();
@@ -413,8 +413,8 @@ describe("RightPanel", function() {
 
     // click on the first cell on the grid: make sure keyboard nav is reset
     await gu.getCell({ col: 0, rowNum: 1 }).click();
-    await gu.sendKeys(Key.TAB);
     await gu.waitAppFocus();
+    await gu.sendKeys(Key.TAB);
   });
 
   it("should not disable tabbing in active widget when clicking on tabs", async function() {

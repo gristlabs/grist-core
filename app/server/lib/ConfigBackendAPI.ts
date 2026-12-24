@@ -1,21 +1,25 @@
+import { ApiError } from "app/common/ApiError";
 import { AuthProvider } from "app/common/ConfigAPI";
+import { FALLBACK_PROVIDER_KEY, GETGRIST_COM_PROVIDER_KEY } from "app/common/loginProviders";
 import { ActivationsManager } from "app/gen-server/lib/ActivationsManager";
 import { appSettings, AppSettings } from "app/server/lib/AppSettings";
+import { getBootKeySessionId } from "app/server/lib/Boot";
 import { expressWrap } from "app/server/lib/expressWrap";
-import { getGlobalConfig } from "app/server/lib/globalConfig";
-import log from "app/server/lib/log";
+import { getGetGristComHost, readGetGristComConfigFromSettings } from "app/server/lib/GetGristComConfig";
+import { GristServer } from "app/server/lib/GristServer";
 import {
   getActiveLoginSystemType,
   getActiveLoginSystemTypeSource,
   NotConfiguredError,
 } from "app/server/lib/loginSystemHelpers";
 import { LOGIN_SYSTEMS } from "app/server/lib/loginSystems";
-import { sendOkReply } from "app/server/lib/requestUtils";
+import { OIDCConfig } from "app/server/lib/OIDCConfig";
+import { sendOkReply, stringParam } from "app/server/lib/requestUtils";
 
 import * as express from "express";
 
 export class ConfigBackendAPI {
-  constructor(private _activations: ActivationsManager) {
+  constructor(private _activations: ActivationsManager, private _gristServer: GristServer) {
   }
 
   public addEndpoints(app: express.Express, requireInstallAdmin: express.RequestHandler) {
@@ -35,45 +39,85 @@ export class ConfigBackendAPI {
         return;
       }
 
-      // Get current providers to validate
+      // Validate: must be a known provider or the fallback (minimal/boot-key).
       const providers = await this._buildProviderList();
-      const provider = providers.find((p: AuthProvider) => p.key === providerKey);
-      if (!provider) {
+      const isKnownProvider = providers.some((p: AuthProvider) => p.key === providerKey);
+      if (!isKnownProvider && providerKey !== FALLBACK_PROVIDER_KEY) {
         resp.status(404).send({ error: "Provider not found" });
         return;
       }
 
-      await this._activations.updateAppEnvFile({ GRIST_LOGIN_SYSTEM_TYPE: providerKey });
+      await this._activations.updateEnvVars({ GRIST_LOGIN_SYSTEM_TYPE: providerKey });
+
+      await this._clearSessionsOnRestart(req);
 
       return sendOkReply(req, resp, { msg: "ok" });
     }));
 
-    app.get("/api/config/:key", requireInstallAdmin, expressWrap((req, resp) => {
-      log.debug("config: requesting configuration", req.params);
+    // PATCH /api/config/auth-providers?provider=...
+    app.patch("/api/config/auth-providers", requireInstallAdmin, expressWrap(async (req, resp) => {
+      stringParam(req.query.provider, "provider", { allowed: [GETGRIST_COM_PROVIDER_KEY] });
 
-      // Only one key is valid for now
-      if (req.params.key === "edition") {
-        resp.send({ value: getGlobalConfig().edition.get() });
+      const gristComSecret = "GRIST_GETGRISTCOM_SECRET";
+
+      // And expect just a secret key in the body.
+      const key = req.body[gristComSecret]?.split(/\s+/).join("");
+      if (!key) {
+        throw new ApiError("Request doesn't contain valid getgrist.com configuration parameter", 400);
       }
-      else {
-        resp.status(404).send({ error: "Configuration key not found." });
+      const newSettings = new AppSettings("grist");
+      const currentEnvVars = (await this._activations.current()).prefs?.envVars || {};
+      const newEnvVars = { ...currentEnvVars, [gristComSecret]: key };
+      newSettings.setEnvVars(newEnvVars);
+      // Check configuration, we now expect that this is enough to configure the provider.
+      try {
+        readGetGristComConfigFromSettings(newSettings);
+      } catch (e) {
+        // If still not configured, something is wrong with the provided key, but we don't know what exactly,
+        // as the check function thinks nothing is configured, if the key was invalid it would have thrown earlier.
+        throw new ApiError("Error configuring provider with the provided key.", 400);
       }
+      await this._activations.updateEnvVars({ [gristComSecret]: key });
+      // TODO: Restart may not always be required. When this endpoint evolves to support other
+      // providers, be more nuanced about setting this.
+      await this._clearSessionsOnRestart(req);
+      return sendOkReply(req, resp, { msg: "ok" });
     }));
 
-    app.patch("/api/config", requireInstallAdmin, expressWrap(async (req, resp) => {
-      const config = req.body.config;
-      log.debug("config: received new configuration item", config);
-
-      // Only one key is valid for now
-      if (config.edition !== undefined) {
-        await getGlobalConfig().edition.set(config.edition);
-
-        resp.send({ msg: "ok" });
+    // Returns the getgrist.com host for the current configuration, needed for initial handshake.
+    // Notice: while the code is using current settings to determine the host, the secret key doesn't contain
+    // the GRIST_GETGRISTCOM_SP_HOST variable. It can be only set via env var. We still read from the current
+    // settings for consistency and future use.
+    // GET /api/config/auth-providers/config?provider=getgrist.com
+    app.get("/api/config/auth-providers/config", requireInstallAdmin, expressWrap(async (req, resp) => {
+      stringParam(req.query.provider, "provider", { allowed: [GETGRIST_COM_PROVIDER_KEY] });
+      let config: OIDCConfig | undefined;
+      try {
+        config = readGetGristComConfigFromSettings(appSettings);
+      } catch (e) {
+        // Don't throw if provider not configured - just omit extra config info
+        if (!(e instanceof NotConfiguredError)) {
+          throw e;
+        }
       }
-      else {
-        resp.status(400).send({ error: "Invalid configuration key" });
-      }
+      return sendOkReply(req, resp, {
+        GRIST_GETGRISTCOM_SP_HOST: getGetGristComHost(appSettings),
+        ...(config ? { oidcClientId: config.clientId } : {}),
+      });
     }));
+  }
+
+  /**
+   * Ask for sessions to be cleared on the next restart, because an auth change
+   * invalidates logins made through the previous configuration. The requester's own
+   * boot-key session is kept, so an admin setting auth up for the first time is not
+   * signed out half-way through.
+   */
+  private async _clearSessionsOnRestart(req: express.Request) {
+    await this._activations.updatePrefs({
+      onRestartClearSessions: true,
+      onRestartKeepSessionId: (await getBootKeySessionId(req, this._gristServer)) ?? null,
+    });
   }
 
   /**
@@ -86,20 +130,19 @@ export class ConfigBackendAPI {
 
     // Now build the list of providers and check their configuration status.
     const providers: AuthProvider[] = [];
-    for (const { key, name, reader: configuredCheck } of LOGIN_SYSTEMS) {
+    for (const { key, name, reader: configuredCheck, metadataReader } of LOGIN_SYSTEMS) {
       const record: AuthProvider = {
         name,
         key,
       };
       try {
         configuredCheck(newSettings);
+        record.metadata = metadataReader?.(newSettings) ?? {};
         record.isConfigured = true;
-      }
-      catch (e) {
+      } catch (e) {
         if (e instanceof NotConfiguredError) {
           record.isConfigured = false;
-        }
-        else {
+        } else {
           record.configError = (e as Error).message;
         }
       }

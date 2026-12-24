@@ -4,7 +4,7 @@
 import * as t from "ts-interface-checker";
 // tslint:disable:object-literal-key-quotes
 
-export const UIRowId = t.union("number", t.lit('new'));
+export const UIRowId = t.union("number", t.lit("new"));
 
 export const CursorPos = t.iface([], {
   "rowId": t.opt("UIRowId"),
@@ -31,11 +31,14 @@ export const GristDocAPI = t.iface([], {
   "getAccessToken": t.func("AccessTokenResult", t.param("options", "AccessTokenOptions")),
 });
 
+export const CellFormatType = t.union(t.lit("normal"), t.lit("typed"));
+
 export const FetchSelectedOptions = t.iface([], {
   "keepEncoded": t.opt("boolean"),
-  "format": t.opt(t.union(t.lit('rows'), t.lit('columns'))),
-  "includeColumns": t.opt(t.union(t.lit('shown'), t.lit('normal'), t.lit('all'))),
+  "format": t.opt(t.union(t.lit("rows"), t.lit("columns"))),
+  "includeColumns": t.opt(t.union(t.lit("shown"), t.lit("normal"), t.lit("all"))),
   "expandRefs": t.opt("boolean"),
+  "cellFormat": t.opt("CellFormatType"),
 });
 
 export const GristView = t.iface([], {
@@ -48,6 +51,11 @@ export const GristView = t.iface([], {
 
 export const AccessTokenOptions = t.iface([], {
   "readOnly": t.opt("boolean"),
+  "route": t.opt(t.iface([], {
+    "path": "string",
+    "queryParams": t.array(t.tuple("string", "string")),
+    "method": t.lit("GET"),
+  })),
 });
 
 export const AccessTokenResult = t.iface([], {
@@ -62,6 +70,7 @@ const exportedTypeSuite: t.ITypeSuite = {
   ComponentKind,
   GristAPI,
   GristDocAPI,
+  CellFormatType,
   FetchSelectedOptions,
   GristView,
   AccessTokenOptions,

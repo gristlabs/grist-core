@@ -4,30 +4,27 @@
  * By default, starts up on port 8484.
  */
 
+import "app/server/lib/lockdown";
+
+import { normalizeEmail } from "app/common/emails";
 import { commonUrls } from "app/common/gristUrls";
-import { isAffirmative } from "app/common/gutil";
+import { ActivationsManager } from "app/gen-server/lib/ActivationsManager";
 import { HomeDBManager } from "app/gen-server/lib/homedb/HomeDBManager";
+import { appSettings } from "app/server/lib/AppSettings";
+import { maybeManageFullEdition, resolveFullEditionWorker } from "app/server/lib/bootstrapFullEdition";
 import { updateDb } from "app/server/lib/dbUtils";
-import { MergedServer, parseServerTypes } from "app/server/MergedServer";
+import { getAdminEmail, getHomeUrl, invalidateReloadableSettings } from "app/server/lib/gristSettings";
+import { initializeAppSettings } from "app/server/lib/initializeAppSettings";
+import { getDefaultEmail } from "app/server/lib/InstallAdmin";
+import log, { logLevel } from "app/server/lib/log";
 import { runPrometheusExporter } from "app/server/prometheus-exporter";
 
 import * as fse from "fs-extra";
-
-const debugging = isAffirmative(process.env.DEBUG) || isAffirmative(process.env.VERBOSE);
-
-// Set log levels before importing anything.
-if (!debugging) {
-  // Be a lot less noisy by default.
-  setDefaultEnv("GRIST_LOG_LEVEL", "error");
-}
 
 // Use a distinct cookie.  Bump version to 2.
 setDefaultEnv("GRIST_SESSION_COOKIE", "grist_core2");
 
 setDefaultEnv("GRIST_SERVE_SAME_ORIGIN", "true");
-if (!process.env.DOC_WORKER_COUNT) {
-  setDefaultEnv("GRIST_SINGLE_PORT", "true");
-}
 setDefaultEnv("GRIST_DEFAULT_PRODUCT", "Free");
 
 if (!process.env.GRIST_SINGLE_ORG) {
@@ -37,8 +34,20 @@ if (!process.env.GRIST_SINGLE_ORG) {
 }
 
 setDefaultEnv("GRIST_UI_FEATURES",
-  "helpCenter,billing,templates,multiSite,multiAccounts,sendToDrive,createSite,supportGrist,themes");
+  "helpCenter,billing,templates,multiSite,multiAccounts,importFromAirtable,sendToDrive,createSite,supportGrist,themes");
 setDefaultEnv("GRIST_WIDGET_LIST_URL", commonUrls.gristLabsWidgetRepository);
+
+// It's important that this comes after the setDefaultEnv calls above. MergedServer reads
+// some env vars at import time, including GRIST_WIDGET_LIST_URL.
+// TODO: Fix this reliance on side effects during import.
+/* eslint-disable @import-x/order */
+import { MergedServer, parseServerTypes } from "app/server/MergedServer";
+import { canRestart } from "app/server/lib/adminPageConfig";
+import { runRestartShell, shouldRunAsRestartShell } from "app/server/lib/RestartShell";
+import {
+  createRestartShellWorkerServer, isUnderRestartShell, signalRestartShellBusy, signalRestartShellReady,
+} from "app/server/lib/RestartShellWorker";
+/* eslint-enable @import-x/order */
 
 const G = {
   port: parseInt(process.env.PORT!, 10) || 8484,
@@ -51,20 +60,82 @@ function setDefaultEnv(name: string, value: string) {
   }
 }
 
-async function setupDb() {
+/**
+ * Creates the database if needed and applies pending migrations.
+ */
+async function createOrUpdateDb() {
   // Make a blank db if needed.
   if (process.env.TEST_CLEAN_DATABASE) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { createInitialDb } = require("test/gen-server/seed");
     await createInitialDb();
-  }
-  else {
+  } else {
     await updateDb();
   }
-  const db = new HomeDBManager();
-  await db.connect();
-  await db.initializeSpecialIds({ skipWorkspaces: true });
+}
 
+/**
+ * Sets `GRIST_ADMIN_EMAIL` if `onRestartSetDefaultEmail` or `onRestartReplaceEmailWithAdmin`
+ * are found in the `prefs` column of the `activations` table.
+ *
+ * This function is only intended for self-managed flavors of Grist (grist-core, grist-ee).
+ * In the version of Grist hosted on getgrist.com, we use a different server entrypoint
+ * and this file is unused. This is intentional, as we currently only want the preferences
+ * above to take effect in self-managed flavors of Grist.
+ */
+async function setUpAdminEmail(db: HomeDBManager) {
+  try {
+    await db.runInTransaction(undefined, async (manager) => {
+      const activations = new ActivationsManager(db);
+      const { onRestartSetAdminEmail, onRestartReplaceEmailWithAdmin } = await activations.deletePrefs(
+        ["onRestartSetAdminEmail", "onRestartReplaceEmailWithAdmin"],
+        { transaction: manager },
+      );
+
+      if (onRestartSetAdminEmail) {
+        log.info(`Setting GRIST_ADMIN_EMAIL to "${onRestartSetAdminEmail}".`);
+        const envVars = (await activations.current(manager)).prefs?.envVars || {};
+        const newEnvVars = { ...envVars, GRIST_ADMIN_EMAIL: onRestartSetAdminEmail };
+        await activations.updateEnvVars(newEnvVars, manager);
+        appSettings.setEnvVars(newEnvVars);
+        invalidateReloadableSettings("GRIST_ADMIN_EMAIL");
+        log.info(`Successfully set GRIST_ADMIN_EMAIL to "${onRestartSetAdminEmail}".`);
+      }
+
+      if (onRestartReplaceEmailWithAdmin) {
+        const adminEmail = getAdminEmail() || getDefaultEmail();
+        if (!adminEmail) {
+          // We can reach this if GRIST_DEFAULT_EMAIL is set to "". The `setDefaultEnv`
+          // call that sets "you@example.com" as the default value for GRIST_DEFAULT_EMAIL
+          // is one place that lets such a value through. We can and probably should tighten
+          // things up to treat empty string as undefined, but need to check expectations
+          // elsewhere in code (e.g. an`AdminPanel` browser test sets it to "").
+          //
+          // TODO: Check implications of defaulting "" to "you@example.com".
+          throw new Error("GRIST_ADMIN_EMAIL and GRIST_DEFAULT_EMAIL are not set");
+        }
+
+        if (normalizeEmail(onRestartReplaceEmailWithAdmin) === normalizeEmail(adminEmail)) {
+          return;
+        }
+
+        log.info(`Replacing "${onRestartReplaceEmailWithAdmin}" with GRIST_ADMIN_EMAIL ("${adminEmail}").`);
+        await db.updateUserEmail(onRestartReplaceEmailWithAdmin, adminEmail, manager);
+        log.info(`Successfully replaced "${onRestartReplaceEmailWithAdmin}" with GRIST_ADMIN_EMAIL ("${adminEmail}").`);
+      }
+    });
+  } catch (err) {
+    // Don't re-throw so we don't disrupt the rest of the startup process.
+    log.error("Failed to set up admin email:", err);
+  }
+}
+
+/**
+ * If `GRIST_SINGLE_ORG` is set to a value other than `"docs"`, checks that the org
+ * exists and creates it if needed (with `GRIST_ADMIN_EMAIL` or `GRIST_DEFAULT_EMAIL`
+ * as the owner).
+ */
+async function setUpSingleOrg(db: HomeDBManager) {
   // If a team/organization is specified, make sure it exists.
   const org = process.env.GRIST_SINGLE_ORG;
   if (org && org !== "docs") {
@@ -73,14 +144,13 @@ async function setupDb() {
         userId: db.getPreviewerUserId(),
         includeSupport: false,
       }, org));
-    }
-    catch (e) {
+    } catch (e) {
       if (!String(e).match(/organization not found/)) {
         throw e;
       }
-      const email = process.env.GRIST_DEFAULT_EMAIL;
+      const email = getAdminEmail() || getDefaultEmail();
       if (!email) {
-        throw new Error("need GRIST_DEFAULT_EMAIL to create site");
+        throw new Error("need GRIST_ADMIN_EMAIL or GRIST_DEFAULT_EMAIL to create site");
       }
       const profile = { email, name: email };
       const user = await db.getUserByLogin(email, { profile });
@@ -96,24 +166,35 @@ async function setupDb() {
 }
 
 export async function main() {
-  console.log("Welcome to Grist.");
-  if (!debugging) {
-    console.log(`In quiet mode, see http://localhost:${G.port} to use.`);
-    console.log("For full logs, re-run with DEBUG=1");
+  if (shouldRunAsRestartShell()) {
+    // Shell owns the socket and manages a forked worker. Returns the
+    // RestartShell handle instead of a FlexServer.
+    return runRestartShell({
+      publicPort: G.port,
+      childEntryPoint: (ctx) => {
+        const ext = resolveFullEditionWorker();
+        return ext && !ctx.hasSpawnFailed(ext.key) ? ext : { entryPoint: __filename };
+      },
+    });
   }
+
+  // Under a RestartShell, this prints in the worker, so that it repeats after
+  // every restart and is not duplicated by the shell process.
+  console.log("Welcome to Grist.");
+  console.log(`Logging at level "${logLevel}" (set GRIST_LOG_LEVEL to change)`);
 
   if (process.env.GRIST_PROMCLIENT_PORT) {
     runPrometheusExporter(parseInt(process.env.GRIST_PROMCLIENT_PORT, 10));
   }
 
-  // If SAML is not configured, there's no login system, so provide a default email address.
+  // If auth is not configured, there's no login system, so provide a default email address.
   setDefaultEnv("GRIST_DEFAULT_EMAIL", "you@example.com");
   // Set directory for uploaded documents.
   setDefaultEnv("GRIST_DATA_DIR", "docs");
   setDefaultEnv("GRIST_SERVERS", "home,docs,static");
   if (process.env.GRIST_SERVERS?.includes("home")) {
     // By default, we will now start an untrusted port alongside a
-    // home server, for bundled custom widgets.
+    // home server, for custom widgets served from plugins.
     // Suppress with GRIST_UNTRUSTED_PORT=''
     setDefaultEnv("GRIST_UNTRUSTED_PORT", "0");
   }
@@ -122,19 +203,68 @@ export async function main() {
   await fse.mkdirp(process.env.GRIST_DATA_DIR!);
 
   if (serverTypes.includes("home")) {
-    console.log("Setting up database...");
-    await setupDb();
-    console.log("Database setup complete.");
+    log.info("Setting up database...");
+    await createOrUpdateDb();
   }
 
-  // Launch single-port, self-contained version of Grist.
-  const mergedServer = await MergedServer.create(G.port, serverTypes);
+  // TODO: This and code below create throwaway HomeDBManager instances. See if there's a sensible
+  // way to pass down dependencies like HomeDBManager to MergedServer, so we only have one instance
+  // to keep track of.
+  await initializeAppSettings();
+
+  let fullEditionRestartRequested = false;
+  if (serverTypes.includes("home") && isUnderRestartShell()) {
+    const busyHeartbeat = setInterval(signalRestartShellBusy, 5000);
+    try {
+      ({ restartRequested: fullEditionRestartRequested } = await maybeManageFullEdition());
+    } finally {
+      clearInterval(busyHeartbeat);
+    }
+  }
+
+  if (serverTypes.includes("home")) {
+    const db = new HomeDBManager();
+    await db.connect();
+    await db.initializeSpecialIds({ skipWorkspaces: true });
+    await setUpAdminEmail(db);
+    await setUpSingleOrg(db);
+    log.info("Database setup complete.");
+  }
+
+  // Under a RestartShell parent we receive connections via IPC;
+  // otherwise MergedServer creates its own http.Server and listens.
+  const serverOpts = isUnderRestartShell() ?
+    { server: createRestartShellWorkerServer() } :
+    {};
+  const mergedServer = await MergedServer.create(G.port, serverTypes, serverOpts);
   await mergedServer.run();
   if (process.env.GRIST_TESTING_SOCKET) {
     await mergedServer.flexServer.addTestingHooks();
   }
   if (process.env.GRIST_SERVE_PLUGINS_PORT) {
-    await mergedServer.flexServer.startCopy("pluginServer", parseInt(process.env.GRIST_SERVE_PLUGINS_PORT, 10));
+    await mergedServer.flexServer.startCopy(
+      "pluginServer",
+      parseInt(process.env.GRIST_SERVE_PLUGINS_PORT, 10),
+      { disableProxy: true, disableComm: true },
+    );
+  }
+  if (isUnderRestartShell()) {
+    await signalRestartShellReady();
+  }
+
+  // Print via console.log to stay visible in quiet mode; the bind host is not
+  // a usable destination, so without a configured URL fall back to localhost.
+  console.log(`Grist is available at ${getHomeUrl() || `http://localhost:${G.port}`}`);
+
+  if (fullEditionRestartRequested) {
+    if (process.send && canRestart()) {
+      log.info("bootstrapFullEdition: requesting restart to apply full edition change");
+      mergedServer.flexServer.setReady(false);
+      process.send({ action: "restart" });
+    } else {
+      log.warn("bootstrapFullEdition: full edition change staged but cannot self-restart; " +
+        "please restart the server manually to apply");
+    }
   }
 
   return mergedServer.flexServer;
@@ -142,6 +272,7 @@ export async function main() {
 
 if (require.main === module) {
   main().catch((err) => {
-    console.error(err);
+    log.error(err);
+    process.exit(1);
   });
 }

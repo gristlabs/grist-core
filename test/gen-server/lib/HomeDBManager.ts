@@ -2,9 +2,11 @@ import { FREE_PLAN, STUB_PLAN, TEAM_PLAN } from "app/common/Features";
 import { SHARE_KEY_PREFIX } from "app/common/gristUrls";
 import { UserProfile } from "app/common/LoginSessionAPI";
 import { NEW_DOCUMENT_CODE } from "app/common/UserAPI";
+import { Document } from "app/gen-server/entity/Document";
 import { getAnonymousFeatures, Product } from "app/gen-server/entity/Product";
 import { Share } from "app/gen-server/entity/Share";
 import { HomeDBManager } from "app/gen-server/lib/homedb/HomeDBManager";
+import { Resource, ResourceFilter } from "app/gen-server/lib/homedb/Interfaces";
 import { TestServer } from "test/gen-server/apiUtils";
 import * as testUtils from "test/server/testUtils";
 
@@ -44,7 +46,7 @@ describe("HomeDBManager", function() {
     const profile = { email: "unseen@getgrist.com", name: "Unseen" };
     const user = await home.getUserByLogin("unseen@getgrist.com", { profile });
     assert.equal(user.name, "Unseen");
-    const orgs = await home.getOrgs(user.id, null);
+    const orgs = await home.getOrgs({ userId: user.id });
     assert.isAtLeast(orgs.data!.length, 1);
     assert.equal(orgs.data![0].name, "Personal");
     assert.equal(orgs.data![0].owner.name, "Unseen");
@@ -130,8 +132,7 @@ describe("HomeDBManager", function() {
       org = await home.getOrg({ userId: user.id }, orgId);
       assert.equal(org.data!.billingAccount.product.name, STUB_PLAN);
       await home.deleteOrg({ userId: user.id }, orgId);
-    }
-    finally {
+    } finally {
       oldEnv.restore();
     }
   });
@@ -222,9 +223,10 @@ describe("HomeDBManager", function() {
   });
 
   it("can pool orgs for two users", async function() {
-    const charonOrgs = (await home.getOrgs([charonProfile], null)).data!;
-    const kiwiOrgs = (await home.getOrgs([kiwiProfile], null)).data!;
-    const pooledOrgs = (await home.getOrgs([charonProfile, kiwiProfile], null)).data!;
+    const userId = await home.testGetId("Chimpy") as number;
+    const charonOrgs = (await home.getOrgs({ userId, users: [charonProfile] })).data!;
+    const kiwiOrgs = (await home.getOrgs({ userId, users: [kiwiProfile] })).data!;
+    const pooledOrgs = (await home.getOrgs({ userId, users: [charonProfile, kiwiProfile] })).data!;
     // test there is some overlap
     assert.isAbove(pooledOrgs.length, charonOrgs.length);
     assert.isAbove(pooledOrgs.length, kiwiOrgs.length);
@@ -238,12 +240,14 @@ describe("HomeDBManager", function() {
       ["Abyss", "Fish", "Flightless", "NASA", "Primately", "Charonland", "Chimpyland", "Kiwiland"]);
 
     // make sure if there are no profiles that we get no orgs
-    const emptyOrgs = (await home.getOrgs([], null)).data!;
+    const emptyOrgs = (await home.getOrgs({ userId, users: [] })).data!;
     assert.lengthOf(emptyOrgs, 0);
   });
 
   it("can pool orgs for three users", async function() {
-    const pooledOrgs = (await home.getOrgs([charonProfile, chimpyProfile, kiwiProfile], null)).data!;
+    const userId = await home.testGetId("Chimpy") as number;
+    const scope = { userId, users: [charonProfile, chimpyProfile, kiwiProfile] };
+    const pooledOrgs = (await home.getOrgs(scope)).data!;
     assert.sameDeepMembers(pooledOrgs.map(org => org.name), [
       "Abyss",
       "EmptyOrg",
@@ -255,6 +259,7 @@ describe("HomeDBManager", function() {
       "Primately",
       "TestAuditLogs",
       "TestDailyApiLimit",
+      "TestHighDailyApiLimit",
       "TestMaxNewUserInvites",
       "Charonland",
       "Chimpyland",
@@ -263,11 +268,12 @@ describe("HomeDBManager", function() {
   });
 
   it("can pool orgs for multiple users with non-normalized emails", async function() {
-    const refOrgs = (await home.getOrgs([charonProfile, kiwiProfile], null)).data!;
+    const userId = await home.testGetId("Chimpy") as number;
+    const refOrgs = (await home.getOrgs({ userId, users: [charonProfile, kiwiProfile] })).data!;
     // Profiles in sessions can have email addresses with arbitrary capitalization.
     const oddCharonProfile = { email: "CharON@getgrist.COM", name: "charON" };
     const oddKiwiProfile = { email: "KIWI@getgrist.COM", name: "KIwi" };
-    const orgs = (await home.getOrgs([oddCharonProfile, kiwiProfile, oddKiwiProfile], null)).data!;
+    const orgs = (await home.getOrgs({ userId, users: [oddCharonProfile, kiwiProfile, oddKiwiProfile] })).data!;
     assert.deepEqual(refOrgs, orgs);
   });
 
@@ -348,6 +354,34 @@ describe("HomeDBManager", function() {
     });
   });
 
+  it("getDoc respects scope.filter", async function() {
+    const urlId = "sampledocid_6";
+    const userId = await home.testGetId("Chimpy") as number;
+    const scope = { userId, urlId };
+
+    const keepAll: ResourceFilter = <T extends Resource>(entities: T[]): T[] => entities;
+    const dropAll: ResourceFilter = () => [];
+    const onlyDocs = (ids: string[]): ResourceFilter =>
+      <T extends Resource>(entities: T[]): T[] =>
+        entities.filter(entity => entity instanceof Document && ids.includes(entity.id));
+
+    const unfiltered = await home.getDoc(scope);
+    assert.equal(unfiltered.id, urlId);
+    assert.equal((await home.getDoc({ ...scope, filter: keepAll })).id, urlId);
+    assert.equal((await home.getDoc({ ...scope, filter: onlyDocs([urlId]) })).id, urlId);
+
+    await assert.isRejected(home.getDoc({ ...scope, filter: dropAll }), /document not found/);
+    await assert.isRejected(home.getDoc({ ...scope, filter: onlyDocs(["sampledocid_5"]) }),
+      /document not found/);
+
+    home.flushDocAuthCache();
+    await assert.isRejected(home.getDoc({ ...scope, filter: dropAll }), /document not found/);
+    const cached = await home.getDocAuthCached({ urlId, userId, org: undefined });
+    assert.equal(cached.docId, urlId);
+    assert.isUndefined(cached.error);
+    assert.equal(cached.access, unfiltered.access);
+  });
+
   it("reads proper features for a doc", async function() {
     // Add new product with a feature.
     const product = new Product();
@@ -371,7 +405,7 @@ describe("HomeDBManager", function() {
     const readDoc = await home.getDoc({ userId, urlId: addedDoc.urlId! });
 
     // Check that the doc has the expected features.
-    assert.equal(readDoc.workspace.org.billingAccount.getFeatures().maxDocsPerOrg, 2);
+    assert.equal(readDoc.workspace.org.billingAccount.getEffectiveFeatures().maxDocsPerOrg, 2);
 
     // Add an override on the billing account level.
     await home.updateBillingAccount({ userId }, orgId, async (ba, tx) => {
@@ -380,20 +414,20 @@ describe("HomeDBManager", function() {
 
     // Reread the doc and check that it has the updated features.
     const updatedDoc = await home.getDoc({ userId, urlId: addedDoc.urlId! });
-    assert.equal(updatedDoc.workspace.org.billingAccount.getFeatures().maxDocsPerOrg, 3);
+    assert.equal(updatedDoc.workspace.org.billingAccount.getEffectiveFeatures().maxDocsPerOrg, 3);
 
     // Now open this document as fork.
     const forkId = `${addedDoc.id}~${uuidv4()}~${userId}`;
     const forkedRead = await home.getDoc({ userId, urlId: forkId });
 
     // Check that the forked document has the same features as the original.
-    assert.equal(forkedRead.workspace.org.billingAccount.getFeatures().maxDocsPerOrg, 3);
+    assert.equal(forkedRead.workspace.org.billingAccount.getEffectiveFeatures().maxDocsPerOrg, 3);
 
     // Create a new document using the NEW_DOCUMENT_CODE
     const newId = `${NEW_DOCUMENT_CODE}~${uuidv4()}~${userId}`;
     const newRead = await home.getDoc({ userId, urlId: newId });
     // Check that the new document has the same features as the original.
-    assert.deepEqual(newRead.workspace.org.billingAccount.getFeatures(), getAnonymousFeatures());
+    assert.deepEqual(newRead.workspace.org.billingAccount.getEffectiveFeatures(), getAnonymousFeatures());
 
     // Open document using share key.
     const share = new Share();
@@ -405,7 +439,7 @@ describe("HomeDBManager", function() {
 
     const shareRead = await home.getDoc({ userId, urlId: `${SHARE_KEY_PREFIX}${share.key}` });
     // Check that the share document has the same features as the original.
-    assert.equal(shareRead.workspace.org.billingAccount.getFeatures().maxDocsPerOrg, 3);
+    assert.equal(shareRead.workspace.org.billingAccount.getEffectiveFeatures().maxDocsPerOrg, 3);
 
     // Remove the override.
     await home.updateBillingAccount({ userId }, orgId, async (ba, tx) => {
@@ -414,7 +448,46 @@ describe("HomeDBManager", function() {
 
     // Reread the doc and check that it has the original features.
     const finalDoc = await home.getDoc({ userId, urlId: addedDoc.urlId! });
-    assert.equal(finalDoc.workspace.org.billingAccount.getFeatures().maxDocsPerOrg, 2);
+    assert.equal(finalDoc.workspace.org.billingAccount.getEffectiveFeatures().maxDocsPerOrg, 2);
+  });
+
+  it("isUserOnPaidPlan counts only non-guest members of paid orgs", async function() {
+    const newUser = (name: string) => home.getUserByLogin(`${name}@getgrist.com`,
+      { profile: { email: `${name}@getgrist.com`, name } });
+    const owner = await newUser("paidowner");
+    const other = await newUser("paidother");
+    const orgId = (await home.addOrg(owner, { name: "paidorg", domain: "paidorg" },
+      teamOptions)).data!.id;
+
+    // Owning a team org is not enough without an active subscription.
+    assert.equal(await home.isUserOnPaidPlan(owner.id), false, "unpaid org owner");
+    await home.updateBillingAccount({ userId: owner.id }, orgId, async (ba) => {
+      ba.stripeSubscriptionId = "sub_paidorg";
+    });
+    assert.equal(await home.isUserOnPaidPlan(owner.id), true, "paid org owner");
+
+    // A fresh user, with only a free personal org, is not on a paid plan.
+    assert.equal(await home.isUserOnPaidPlan(other.id), false, "fresh user");
+
+    // Being a guest of the paid org (guests are free to add in unlimited numbers -
+    // anyone shared on a single doc becomes one) must not confer the entitlement.
+    const ws = home.unwrapQueryResult(await home.getOrgWorkspaces({ userId: owner.id }, orgId))[0];
+    const doc = (await home.addDocument({ userId: owner.id }, ws.id, { name: "Doc" })).data!;
+    await home.updateDocPermissions({ userId: owner.id, urlId: doc.id },
+      { users: { "paidother@getgrist.com": "editors" } });
+    assert.equal(await home.isUserOnPaidPlan(other.id), false, "org guest");
+
+    // Nor must an org-level share with everyone@ (support-only to set up).
+    await home.updateOrgPermissions({ userId: owner.id }, orgId,
+      { users: { "support@getgrist.com": "owners" } });
+    await home.updateOrgPermissions({ userId: home.getSupportUserId() }, orgId,
+      { users: { "everyone@getgrist.com": "viewers" } });
+    assert.equal(await home.isUserOnPaidPlan(other.id), false, "everyone-share");
+
+    // Org membership in any non-guest role, even viewer, does qualify.
+    await home.updateOrgPermissions({ userId: owner.id }, orgId,
+      { users: { "paidother@getgrist.com": "viewers" } });
+    assert.equal(await home.isUserOnPaidPlan(other.id), true, "org viewer");
   });
 
   it("can fork docs", async function() {

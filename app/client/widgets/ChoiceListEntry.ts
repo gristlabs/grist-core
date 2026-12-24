@@ -1,8 +1,9 @@
+import { onceAttached } from "app/client/lib/domUtils";
 import { makeT } from "app/client/lib/localization";
 import { IToken, TokenField } from "app/client/lib/TokenField";
 import { cssBlockedCursor } from "app/client/ui/RightPanelStyles";
 import { basicButton, primaryButton } from "app/client/ui2018/buttons";
-import { colorButton, ColorOption } from "app/client/ui2018/ColorSelect";
+import { COLOR_OPTION_NONE_TEXTS, colorButton, ColorOption } from "app/client/ui2018/ColorSelect";
 import { testId, theme } from "app/client/ui2018/cssVars";
 import { editableLabel } from "app/client/ui2018/editableLabel";
 import { icon } from "app/client/ui2018/icons";
@@ -201,8 +202,7 @@ export class ChoiceListEntry extends Disposable {
           dom.onKeyDown({ Escape: () => this._cancel() }),
           dom.onKeyDown({ Enter: () => this._save() }),
         );
-      }
-      else {
+      } else {
         const holder = new MultiHolder();
         const someValues = Computed.create(holder, this._values, (_use, values) =>
           values.length <= maxRows ? values : values.slice(0, maxRows - 1));
@@ -304,8 +304,7 @@ export class ChoiceListEntry extends Disposable {
       !isEqual(this._choiceOptionsByName.get(), newOptions)) {
       // Because of the listener on this._values, editing will stop if values are updated.
       this._onSave(newValues, newOptions, new RenameMap(newTokens));
-    }
-    else {
+    } else {
       this._cancel();
     }
   }
@@ -315,7 +314,7 @@ export class ChoiceListEntry extends Disposable {
   }
 
   private _focusOnOpen(elem: HTMLInputElement): void {
-    setTimeout(() => focus(elem), 0);
+    onceAttached(elem, () => focus(elem));
   }
 
   private _renderToken(token: ChoiceItem) {
@@ -335,8 +334,7 @@ export class ChoiceListEntry extends Disposable {
       // If user removed the label, revert back to original one.
       if (!to) {
         choiceText.set(token.label);
-      }
-      else {
+      } else {
         tokenField.replaceToken(token.label, ChoiceItem.from(token).rename(to));
         // We don't need to update choiceText, since it will be replaced (rerendered).
       }
@@ -360,8 +358,12 @@ export class ChoiceListEntry extends Disposable {
         {
           styleOptions: {
             textColor: new ColorOption({ color: textColorObs, defaultColor: "#000000" }),
-            fillColor: new ColorOption(
-              { color: fillColorObs, allowsNone: true, noneText: "none", defaultColor: "#FFFFFF" }),
+            fillColor: new ColorOption({
+              color: fillColorObs,
+              allowsNone: true,
+              noneText: COLOR_OPTION_NONE_TEXTS.none(),
+              defaultColor: "#FFFFFF",
+            }),
             fontBold: fontBoldObs,
             fontItalic: fontItalicObs,
             fontUnderline: fontUnderlineObs,
@@ -476,8 +478,7 @@ function isJSON(string: string) {
   try {
     JSON.parse(string);
     return true;
-  }
-  catch {
+  } catch {
     return false;
   }
 }
@@ -586,6 +587,9 @@ const cssTokenInput = styled("input", `
   -moz-appearance: none;
   border: none;
   outline: none;
+  &::-webkit-search-cancel-button {
+    display: none;
+  }
 `);
 
 const cssInputWrapper = styled("div", `

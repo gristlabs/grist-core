@@ -19,6 +19,11 @@ describe("WebhookOverflow", function() {
   before(async function() {
     oldEnv = new EnvironmentSnapshot();
     process.env.ALLOWED_WEBHOOK_DOMAINS = "*";
+    // The webhook target is a loopback URL that intentionally fails. Internal addresses
+    // are blocked by default, and that block has to be lifted so the failure stays a
+    // connection error, which is retried and fills the queue, rather than a terminal
+    // "invalid" drop.
+    process.env.GRIST_EGRESS_ALLOWED_INTERNAL_IPS = "127.0.0.1,::1";
     process.env.GRIST_MAX_QUEUE_SIZE = "4";
     await server.restart();
     session = await gu.session().teamSite.login();
@@ -66,7 +71,8 @@ describe("WebhookOverflow", function() {
     await gu.openPage("Table2");
     await gu.getCell("A", 1).click();
     await gu.enterCell(new Date().toString());
-    await gu.getCell("B", 1).click();
+    const cell = await gu.getCell("B", 1).doClick();
+    await gu.waitCellFocus(cell);
     await enterCellWithoutWaitingOnServer(new Date().toString());
     await gu.waitToPass(async () => {
       const toast = await gu.getToasts();
@@ -117,10 +123,10 @@ async function openWebhookPageWithoutWaitForServer() {
 
 async function waitForWebhookPage() {
   await driver.findContentWait("button", /Clear queue/, 3000);
+  // Until the webhooks load, the list shows only the blank row for adding one.
+  await gu.waitForViewLoads();
   // No section, so no easy utility for setting focus. Click on a random cell.
-  await gu.waitToPass(async () => {
-    await gu.getDetailCell({ col: "Webhook Id", rowNum: 1 }).click();
-  });
+  await gu.getDetailCell({ col: "Webhook Id", rowNum: 1 }).click();
 }
 
 export async function openAccountMenu() {

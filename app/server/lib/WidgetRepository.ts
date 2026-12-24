@@ -1,7 +1,7 @@
 import { ApiError } from "app/common/ApiError";
 import { AsyncCreate } from "app/common/AsyncCreate";
 import { ICustomWidget } from "app/common/CustomWidget";
-import { isAffirmative, removeTrailingSlash } from "app/common/gutil";
+import { isAffirmative, isNonNullish, removeTrailingSlash } from "app/common/gutil";
 import { GristServer } from "app/server/lib/GristServer";
 import log from "app/server/lib/log";
 import { agents } from "app/server/lib/ProxyAgent";
@@ -65,7 +65,7 @@ export class DiskWidgetRepository implements IWidgetRepository {
  * until the first call to getWidgets().
  *
  */
-export class DelayedWidgetRepository implements IWidgetRepository {
+class DelayedWidgetRepository implements IWidgetRepository {
   private _repo: AsyncCreate<IWidgetRepository | undefined>;
 
   constructor(_makeRepo: () => Promise<IWidgetRepository | undefined>) {
@@ -85,7 +85,7 @@ export class DelayedWidgetRepository implements IWidgetRepository {
  * their results.
  *
  */
-export class CombinedWidgetRepository implements IWidgetRepository {
+class CombinedWidgetRepository implements IWidgetRepository {
   constructor(private _repos: IWidgetRepository[]) {}
 
   public async getWidgets(): Promise<ICustomWidget[]> {
@@ -100,7 +100,7 @@ export class CombinedWidgetRepository implements IWidgetRepository {
 /**
  * Repository that gets a list of widgets from a URL.
  */
-export class UrlWidgetRepository implements IWidgetRepository {
+class UrlWidgetRepository implements IWidgetRepository {
   constructor(private _staticUrl = Deps.STATIC_URL,
     private _required: boolean = true) {}
 
@@ -118,8 +118,7 @@ export class UrlWidgetRepository implements IWidgetRepository {
       if (!response.ok) {
         if (response.status === 404) {
           throw new ApiError("WidgetRepository: Remote widget list not found", 404);
-        }
-        else {
+        } else {
           const body = await response.text().catch(() => "");
           throw new ApiError(
             `WidgetRepository: Remote server returned an error: ${body || response.statusText}`, response.status,
@@ -132,15 +131,13 @@ export class UrlWidgetRepository implements IWidgetRepository {
       }
       fixUrls(widgets, this._staticUrl);
       return widgets;
-    }
-    catch (err) {
+    } catch (err) {
       if (this._required) {
         if (!(err instanceof ApiError)) {
           throw new ApiError(String(err), 500);
         }
         throw err;
-      }
-      else {
+      } else {
         log.error("WidgetRepository: Error fetching widget list - " +
           String(err));
         return [];
@@ -156,7 +153,7 @@ export class UrlWidgetRepository implements IWidgetRepository {
 export class WidgetRepositoryImpl implements IWidgetRepository {
   protected _staticUrl: string | undefined;
   private _diskWidgets?: IWidgetRepository;
-  private _urlWidgets: UrlWidgetRepository;
+  private _urlWidgets?: UrlWidgetRepository;
   private _combinedWidgets: CombinedWidgetRepository;
 
   constructor(_options: {
@@ -189,20 +186,24 @@ export class WidgetRepositoryImpl implements IWidgetRepository {
   }
 
   public testSetUrl(overrideUrl: string | undefined) {
-    const repos: IWidgetRepository[] = [];
     this._staticUrl = overrideUrl ?? Deps.STATIC_URL;
     if (this._staticUrl) {
       const optional = isAffirmative(process.env.GRIST_WIDGET_LIST_URL_OPTIONAL);
       this._urlWidgets = new UrlWidgetRepository(this._staticUrl,
         !optional);
-      repos.push(this._urlWidgets);
+    } else {
+      this._urlWidgets = undefined;
     }
-    if (this._diskWidgets) { repos.push(this._diskWidgets); }
-    this._combinedWidgets = new CombinedWidgetRepository(repos);
+    this._refreshCombinedWidgetRepository();
   }
 
   public async getWidgets(): Promise<ICustomWidget[]> {
     return this._combinedWidgets.getWidgets();
+  }
+
+  private _refreshCombinedWidgetRepository() {
+    const repos = [this._diskWidgets, this._urlWidgets].filter(isNonNullish);
+    this._combinedWidgets = new CombinedWidgetRepository(repos);
   }
 }
 

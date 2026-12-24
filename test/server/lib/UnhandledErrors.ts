@@ -25,7 +25,7 @@ describe("UnhandledErrors", function() {
   before(async function() {
     oldEnv = new testUtils.EnvironmentSnapshot();
     testDir = await createTestDir("UnhandledErrors");
-    await prepareDatabase(testDir);
+    await prepareDatabase(testDir, oldEnv);
   });
 
   after(function() {
@@ -55,8 +55,7 @@ describe("UnhandledErrors", function() {
         // We expect the server to be dead now.
         // Error message depends a little on node version.
         await assert.isRejected(fetch(`${server.serverUrl}/status`), /(request.*failed)|(ECONNREFUSED)/);
-      }
-      finally {
+      } finally {
         await server.stop();
       }
     });

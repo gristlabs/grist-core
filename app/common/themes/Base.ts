@@ -39,6 +39,8 @@ export const Base: BaseThemeTokens = {
    */
   fontFamilyData:
     `Liberation Sans,Helvetica,Arial,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol`,
+  fontFamilyMono:
+    `'Monaco','Menlo','Ubuntu Mono','Consolas','source-code-pro',monospace`,
 
   xxsmallFontSize: "8px",
   xsmallFontSize: "10px",
@@ -215,6 +217,7 @@ export const Base: BaseThemeTokens = {
     controlSecondaryDisabledFg: tokens.decoration,
     controlSecondaryHoverFg: tokens.body,
     controlSecondaryHoverBg: tokens.decorationSecondary,
+    controlDangerFg: tokens.error,
 
     /* Checkboxes */
     checkboxBg: tokens.bg,

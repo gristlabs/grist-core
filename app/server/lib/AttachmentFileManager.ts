@@ -1,3 +1,4 @@
+import { ApiError } from "app/common/ApiError";
 import { AttachmentTransferStatus, DocAttachmentsLocation } from "app/common/UserAPI";
 import {
   AttachmentFile,
@@ -206,8 +207,7 @@ export class AttachmentFileManager extends EventEmitter {
         await destinationStore.delete(this._getDocPoolId(), fileIdent);
         throw new MismatchedFileHashError(fileIdent, fileHash);
       }
-    }
-    else {
+    } else {
       const hashStream = new HashPassthroughStream();
       const bufferStream = new MemoryWritableStream();
       await stream.promises.pipeline(fileData, hashStream, bufferStream);
@@ -385,12 +385,10 @@ export class AttachmentFileManager extends EventEmitter {
               await new Promise(resolve => setTimeout(resolve, Number(process.env.GRIST_TEST_TRANSFER_DELAY)));
             }
             this._successes++;
-          }
-          catch (e) {
+          } catch (e) {
             this._failures++;
             this._log.warn({ fileIdent, storeId: targetStoreId }, `transfer failed: ${e.message}`);
-          }
-          finally {
+          } finally {
             // If a transfer request comes in mid-transfer, it will need re-running.
             if (this._pendingFileTransfers.get(fileIdent) === targetStoreId) {
               this._pendingFileTransfers.delete(fileIdent);
@@ -398,8 +396,7 @@ export class AttachmentFileManager extends EventEmitter {
           }
         }
       }
-    }
-    finally {
+    } finally {
       if (!this._loopAbort.aborted) {
         await this._docStorage.requestVacuum();
         await this._notifyAboutEnd();
@@ -444,10 +441,6 @@ export class AttachmentFileManager extends EventEmitter {
     fileIdent: string,
     fileData: Buffer,
   ): Promise<AddFileResult> {
-    this._log.info({
-      fileIdent,
-    }, `adding file to document storage`);
-
     const fileInfoNoData = await this._docStorage.getFileInfoNoData(fileIdent);
     const fileExists = fileInfoNoData !== null;
 
@@ -482,11 +475,6 @@ export class AttachmentFileManager extends EventEmitter {
     fileIdent: string,
     fileData: stream.Readable,
   ): Promise<AddFileResult> {
-    this._log.info({
-      fileIdent,
-      storeId: destStoreId,
-    }, `adding file to external storage`);
-
     const destStore = await this._getStore(destStoreId);
 
     if (!destStore) {
@@ -629,8 +617,13 @@ export class AttachmentFileManager extends EventEmitter {
   private async _getFileDataFromAttachmentStore(store: IAttachmentStore, fileIdent: string): Promise<AttachmentFile> {
     try {
       return await store.download(this._getDocPoolId(), fileIdent);
-    }
-    catch (e) {
+    } catch (e) {
+      // A file that isn't in the store is a different problem from a store that can't be reached.
+      // It happens when a document is copied or re-uploaded without its attachments.
+      if (!await store.exists(this._getDocPoolId(), fileIdent)) {
+        throw new ApiError(`Attachment file '${fileIdent}' is missing from external storage`, 404,
+          { code: "AttachmentFileMissing" });
+      }
       throw new AttachmentRetrievalError(store.id, fileIdent, e);
     }
   }

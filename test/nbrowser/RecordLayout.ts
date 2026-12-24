@@ -28,6 +28,42 @@ describe("RecordLayout", function() {
     assert.isNotNull(await row.find(".test-vfc-hide").getAttribute("disabled"));
   });
 
+  it("should rebuild layout when saved spec shares no fields with view", async () => {
+    // When a saved layoutSpec shared no fields with the current view,
+    // building the card layout used to throw: all the stale fields would
+    // auto-collapse the layout and dispose its root box, which
+    // updateLayoutSpecWithFields was not checking for.
+    const session = await gu.session().login();
+    await session.tempNewDoc(cleanup);
+    await gu.toggleSidePanel("right", "open");
+    await driver.findContent("button", "Change widget").click();
+    await gu.selectWidget("Card");
+    assert.deepEqual(await getFields(), ["A", "B", "C"]);
+
+    // Overwrite the saved layout with one referencing only non-existent fields, so it has no
+    // overlap at all with the actual viewFields (the scenario that used to throw).
+    const sectionId = await gu.getSectionId();
+    await gu.sendActions([
+      ["UpdateRecord", "_grist_Views_section", sectionId, {
+        layoutSpec: JSON.stringify({ children: [{ leaf: 90001 }, { leaf: 90002 }, { leaf: 90003 }] }),
+      }],
+    ]);
+
+    // Reload so the layout is rebuilt.
+    await gu.reloadDoc();
+
+    // No errors, all fields are present again...
+    await gu.checkForErrors();
+    assert.deepEqual(await getFields(), ["A", "B", "C"]);
+
+    // ...and the layout is preserved.
+    const topA = (await gu.getDetailCell("A", 1).rect()).top;
+    const topB = (await gu.getDetailCell("B", 1).rect()).top;
+    const topC = (await gu.getDetailCell("C", 1).rect()).top;
+    assert.equal(topA, topB);
+    assert.isAbove(topC, topA);
+  });
+
   it("should allow deleting cells", async function() {
     await server.simulateLogin("Chimpy", "chimpy@getgrist.com", "nasa");
     await gu.importFixturesDoc("chimpy", "nasa", "Horizon", "World.grist", "newui");
@@ -262,6 +298,7 @@ describe("RecordLayout", function() {
     await editLayoutMenu.findContent("button", "Cancel").click();
 
     // check Mumbai is still selected
+    await driver.findWait(".active_section .selected_cursor", 1000);
     assert.equal(await gu.getActiveCell().getText(), "Mumbai (Bombay)");
 
     // open editor for Mumbai name
@@ -274,11 +311,44 @@ describe("RecordLayout", function() {
       assert.equal(editorRect.y, cellRect.y);
       assert.equal(editorRect.height, cellRect.height);
       assert.isAtLeast(editorRect.width, cellRect.width);
-    }
-    finally {
+    } finally {
       // on error make sure editor is closed
       await driver.sendKeys(Key.ESCAPE);
     }
+  });
+
+  it("should not throw when hiding all fields of a card with a choice list", async function() {
+    const session = await gu.session().login();
+    await session.tempNewDoc(cleanup);
+
+    const choiceOpts = JSON.stringify({ choices: ["red", "green", "blue"] });
+
+    await gu.sendActions([
+      ["ModifyColumn", "Table1", "A", { type: "ChoiceList", widgetOptions: choiceOpts }],
+      ["ModifyColumn", "Table1", "B", { type: "Choice", widgetOptions: choiceOpts }],
+      ["ModifyColumn", "Table1", "C", { type: "Text" }],
+    ]);
+    await gu.sendActions([["BulkAddRecord", "Table1", [null], {
+      A: [["L", "red", "green"]],
+      B: ["red"],
+    }]]);
+
+    await gu.addNewSection(/Card$/, /Table1/, { selectBy: /TABLE1/ });
+
+    const sectionId = await gu.getSectionId();
+    await gu.sendActions([
+      ["UpdateRecord", "_grist_Views_section", sectionId, {
+        sortColRefs: "[1]",
+      }],
+    ]);
+    await gu.reloadDoc();
+
+    await gu.openWidgetPanel("widget");
+    await gu.selectAllVisibleColumns();
+    await gu.hideColumns();
+    await driver.sleep(10); // just for next tick.
+
+    await gu.checkForErrors();
   });
 
   // Helper to delete a layout box using the on-hover "x" circle.

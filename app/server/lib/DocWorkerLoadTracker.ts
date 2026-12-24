@@ -4,8 +4,10 @@ import { DocWorkerMap } from "app/gen-server/lib/DocWorkerMap";
 import { appSettings } from "app/server/lib/AppSettings";
 import { DocManager, IMemoryLoadEstimator } from "app/server/lib/DocManager";
 import { DocWorkerInfo, IDocWorkerMap } from "app/server/lib/DocWorkerMap";
+import { readLoadIntervalMs } from "app/server/lib/docWorkerSettings";
 import log from "app/server/lib/log";
 import { LogMethods } from "app/server/lib/LogMethods";
+import { DocWorkerLoadMeasurement, recordDocWorkerLoad } from "app/server/lib/metrics";
 
 import fs from "node:fs/promises";
 export const Deps = {
@@ -16,14 +18,7 @@ export const Deps = {
       envVar: "GRIST_DOC_WORKER_MAX_MEMORY_MB",
       minValue: 1,
     }),
-  docWorkerUpdateLoadIntervalMs: appSettings
-    .section("docWorker")
-    .flag("updateLoadIntervalMs")
-    .requireInt({
-      envVar: "GRIST_DOC_WORKER_UPDATE_LOAD_INTERVAL_MS",
-      minValue: 1,
-      defaultValue: 5 * 1000,
-    }),
+  docWorkerUpdateLoadIntervalMs: readLoadIntervalMs(),
   docWorkerUpdateLoadVarianceMs: appSettings
     .section("docWorker")
     .flag("updateLoadVarianceMs")
@@ -58,8 +53,7 @@ export function getDocWorkerLoadTracker(
   if (docWorkerMap instanceof DocWorkerMap) {
     log.info("Creating Redis-based DocWorkerLoadTracker");
     return new DocWorkerLoadTracker(docWorkerInfo, docWorkerMap, docManager);
-  }
-  else {
+  } else {
     return undefined;
   }
 }
@@ -102,6 +96,14 @@ export class DocWorkerLoadTracker {
   }
 
   /**
+   * Stops, and waits for a report already in flight. Used where what the worker has said is about
+   * to be cleared, a late report otherwise leaving a claim behind it.
+   */
+  public async stopAndFinish() {
+    await this._interval.disableAndFinish();
+  }
+
+  /**
    * Returns a number between `0.0` and `1.0` inclusive representing the load
    * of a worker.
    *
@@ -114,9 +116,17 @@ export class DocWorkerLoadTracker {
    * assignment algorithm.
    */
   public async getLoad() {
+    return (await this._readLoad()).loadRatio;
+  }
+
+  private async _readLoad(): Promise<DocWorkerLoadMeasurement> {
     const memoryUsedMB = await this._getMemoryUsedMB();
     const memoryTotalMB = await this._getMemoryTotalMB();
-    return clamp(memoryUsedMB / memoryTotalMB, 0.0, 1.0);
+    return {
+      loadRatio: clamp(memoryUsedMB / memoryTotalMB, 0.0, 1.0),
+      memoryUsedMB,
+      memoryTotalMB,
+    };
   }
 
   /**
@@ -192,9 +202,28 @@ export class DocWorkerLoadTracker {
   }
 
   private async _updateLoad() {
-    await this._docWorkerMap.setWorkerLoad(
-      this._docWorkerInfo,
-      await this.getLoad(),
-    );
+    await this._restoreRegistration();
+
+    let load: number;
+    try {
+      const workerLoad = await this._readLoad();
+      load = workerLoad.loadRatio;
+      recordDocWorkerLoad(workerLoad);
+    } catch (e) {
+      // A worker that cannot measure itself is still running, so the claim is sent alone. Its
+      // own failure is swallowed, the error being reported the one worth reporting.
+      await this._docWorkerMap.recordWorkerAlive(this._docWorkerInfo.id).catch(() => {});
+      throw e;
+    }
+    await this._docWorkerMap.setWorkerLoad(this._docWorkerInfo, load);
+  }
+
+  private async _restoreRegistration() {
+    if (await this._docWorkerMap.isWorkerRegistered(this._docWorkerInfo)) {
+      return;
+    }
+    this._log.warn(null, `worker ${this._docWorkerInfo.id} is no longer in the worker pool`);
+    await this._docWorkerMap.addWorker(this._docWorkerInfo);
+    await this._docWorkerMap.setWorkerAvailability(this._docWorkerInfo.id, true);
   }
 }

@@ -11,8 +11,7 @@ import { StringUnion } from "app/common/StringUnion";
 import { TelemetryLevel } from "app/common/Telemetry";
 import { ThemeAppearance, themeAppearances, ThemeName, themeNames } from "app/common/ThemePrefs";
 import { getGristConfig } from "app/common/urlUtils";
-import { Document } from "app/common/UserAPI";
-import { IAttachedCustomWidget } from "app/common/widgetTypes";
+import { Document, PublicDocWorkerUrlInfo } from "app/common/UserAPI";
 import { UIRowId } from "app/plugin/GristAPI";
 
 import clone from "lodash/clone";
@@ -23,7 +22,7 @@ import * as t from "ts-interface-checker";
 const { ICommonUrls: ICommonUrlsChecker } = t.createCheckers(ICommonUrlsTI);
 
 export const SpecialDocPage = StringUnion(
-  "code", "acl", "data", "GristDocTour",
+  "code", "acl", "data", "GristDocTour", "automations",
   "settings", "suggestions", "webhook", "timing",
 );
 type SpecialDocPage = typeof SpecialDocPage.type;
@@ -48,7 +47,7 @@ export type HomePageTab = typeof HomePageTab.type;
 export const WelcomePage = StringUnion("teams", "signup", "verify", "select-account");
 export type WelcomePage = typeof WelcomePage.type;
 
-export const AccountPage = StringUnion("account");
+export const AccountPage = StringUnion("account", "authorized-apps", "developer", "personal-site");
 export type AccountPage = typeof AccountPage.type;
 
 export const ActivationPage = StringUnion("activation");
@@ -57,14 +56,27 @@ export type ActivationPage = typeof ActivationPage.type;
 export const AuditLogsPage = StringUnion("audit-logs");
 export type AuditLogsPage = typeof AuditLogsPage.type;
 
+export const SiteSettingsPage = StringUnion("site-settings");
+export type SiteSettingsPage = typeof SiteSettingsPage.type;
+
 export const LoginPage = StringUnion("signup", "login", "verified", "forgot-password");
 export type LoginPage = typeof LoginPage.type;
 
-export const AdminPanelPage = StringUnion("admin", "docs", "users", "workspaces", "orgs");
+export const AdminPanelPage = StringUnion("admin", "setup", "docs", "users", "workspaces", "orgs");
 export type AdminPanelPage = typeof AdminPanelPage.type;
+
+// Shared by the Edition card's DOM id (core) and the trial banner's hash anchor (ext).
+export const ADMIN_PANEL_EDITION_ANCHOR = "edition";
 
 export const AdminPanelTab = StringUnion("users", "workspaces", "docs", "orgs", "details");
 export type AdminPanelTab = typeof AdminPanelTab.type;
+
+export const SpecialDocSubPage = StringUnion("log");
+export type SpecialDocSubPage = typeof SpecialDocSubPage.type;
+export type IDocSubPage = number | SpecialDocSubPage;
+
+export const BootPage = StringUnion("boot");
+export type BootPage = typeof BootPage.type;
 
 export const PREFERRED_STORAGE_ANCHOR = "preferredStorage";
 export const PersistentAnchor = StringUnion(PREFERRED_STORAGE_ANCHOR);
@@ -74,8 +86,14 @@ export type PersistentAnchor = typeof PersistentAnchor.type;
 export const InterfaceStyle = StringUnion("singlePage", "full");
 export type InterfaceStyle = typeof InterfaceStyle.type;
 
+export const CompareEmphasis = StringUnion("local", "remote");
+export type CompareEmphasis = typeof CompareEmphasis.type;
+
 // Default subdomain for home api service if not otherwise specified.
 export const DEFAULT_HOME_SUBDOMAIN = "api";
+
+// Length of a generated docId (makeId pads to this); routing relies on it.
+export const DOC_ID_LENGTH = 22;
 
 // This is the minimum length a urlId may have if it is chosen
 // as a prefix of the docId.
@@ -83,7 +101,7 @@ export const MIN_URLID_PREFIX_LENGTH = 12;
 
 // Values meeting MIN_URLID_PREFIX_LENGTH that appear in non-document URLs and
 // should not be recognized as urlId prefixes when decoding URLs.
-const RESERVED_URLID_PREFIXES = new Set(["forgot-password"]);
+const RESERVED_URLID_PREFIXES = new Set(["forgot-password", "site-settings"]);
 
 // A prefix that identifies a urlId as a share key.
 // Important that this not be part of a valid docId.
@@ -116,22 +134,28 @@ export const getCommonUrls = () => withAdminDefinedUrls({
   helpFormulaAssistantDataUse: "https://support.getgrist.com/ai-assistant/#data-use-policy",
   helpColRefs: "https://support.getgrist.com/col-refs",
   helpConditionalFormatting: "https://support.getgrist.com/conditional-formatting",
-  helpFilterButtons: "https://support.getgrist.com/search-sort-filter/#filter-buttons",
+  helpFilterButtons: "https://support.getgrist.com/search-sort-filter/#pinning-filters",
   helpLinkingWidgets: "https://support.getgrist.com/linking-widgets",
   helpRawData: "https://support.getgrist.com/raw-data",
   helpSuggestions: "https://support.getgrist.com/sharing/#suggestions",
+  helpSyncedTables: "https://support.getgrist.com/synced-tables/",
   helpUnderstandingReferenceColumns: "https://support.getgrist.com/col-refs/#understanding-reference-columns",
   helpTriggerFormulas: "https://support.getgrist.com/formulas/#trigger-formulas",
   helpTryingOutChanges: "https://support.getgrist.com/copying-docs/#trying-out-changes",
+  helpAutomations: "https://support.getgrist.com/automations",
   helpWidgets: "https://support.getgrist.com/page-widgets/#widgets",
   helpCustomWidgets: "https://support.getgrist.com/widget-custom",
-  helpInstallAuditLogs: "https://support.getgrist.com/install/audit-logs",
-  helpTeamAuditLogs: "https://support.getgrist.com/teams/audit-logs",
+  helpWidgetCreator: "https://support.getgrist.com/widget-creator",
+  helpInstallAuditLogs: "https://support.getgrist.com/install/audit-log-overview/",
+  helpTeamAuditLogs: "https://support.getgrist.com/install/audit-log-overview/",
   helpTelemetryLimited: "https://support.getgrist.com/telemetry-limited",
-  helpEnterpriseOptIn: "https://support.getgrist.com/self-managed/#how-do-i-activate-grist-enterprise",
+  helpEnterpriseOptIn: "https://support.getgrist.com/self-managed/#how-do-i-enable-the-full-edition-of-grist",
+  helpEmailNotifications: "https://support.getgrist.com/self-managed/#how-do-i-set-up-email-notifications",
+  activationKeyRequestForm: "https://www.getgrist.com/request-activation-key",
+  freeActivationKeyFaq: "https://www.getgrist.com/free-grist-activation-key-faq/",
   helpCalendarWidget: "https://support.getgrist.com/widget-calendar",
   helpLinkKeys: "https://support.getgrist.com/examples/2021-04-link-keys",
-  helpFilteringReferenceChoices: "https://support.getgrist.com/col-refs/#filtering-reference-choices-in-dropdown",
+  helpFilteringReferenceChoices: "https://support.getgrist.com/col-refs/#filtering-reference-choices-in-dropdown-lists",
   helpSandboxing: "https://support.getgrist.com/self-managed/#how-do-i-sandbox-documents",
   helpAPI: "https://support.getgrist.com/api",
   helpStateStore: "https://support.getgrist.com/self-managed/#what-is-a-state-store",
@@ -140,11 +164,18 @@ export const getCommonUrls = () => withAdminDefinedUrls({
   helpFiddleMode: "https://support.getgrist.com/glossary/#fiddle-mode",
   helpSharing: "https://support.getgrist.com/sharing",
   helpFormUrlValues: "https://support.getgrist.com/widget-form/#accept-value-from-url",
+  helpAirtableIntegration: "https://support.getgrist.com/install/integrations/airtable",
+  helpCloudStorage: "https://support.getgrist.com/install/cloud-storage",
+  helpRestoringAttachments: "https://support.getgrist.com/exports/#restoring-external-attachments",
+  integrators: "https://support.getgrist.com/integrators/",
+  editionComparison: "https://www.getgrist.com/grist-edition-comparison/",
+  mcp: "https://support.getgrist.com/mcp/",
   freeCoachingCall: getFreeCoachingCallUrl(),
   contactSupport: getContactSupportUrl(),
   termsOfService: getTermsOfServiceUrl(),
   onboardingTutorialVideoId: getOnboardingVideoId(),
   plans: "https://www.getgrist.com/pricing",
+  plansSelfManaged: "https://www.getgrist.com/pricing/#your-servers",
   contact: "https://www.getgrist.com/contact",
   templates: "https://www.getgrist.com/templates",
   webinars: getWebinarsUrl(),
@@ -162,6 +193,12 @@ export const getCommonUrls = () => withAdminDefinedUrls({
 
   versionCheck: "https://api.getgrist.com/api/version",
   attachmentStorage: "https://support.getgrist.com/document-settings/#external-attachments",
+
+  signInWithGristRegister: "https://login.getgrist.com/oauth/register",
+  signInWithGristHelp: "https://support.getgrist.com/install/sign-in-with-grist",
+  signInWithGristDocs: "https://support.getgrist.com/install/getgrist-com/",
+
+  helpUsImproveSurvey: getHelpUsImproveSurveyUrl(),
 });
 
 export const commonUrls = getCommonUrls();
@@ -184,10 +221,12 @@ export interface IGristUrlState {
   billing?: BillingPage;
   activation?: ActivationPage;
   auditLogs?: AuditLogsPage;
+  siteSettings?: SiteSettingsPage;
   login?: LoginPage;
   welcome?: WelcomePage;
   adminPanel?: AdminPanelPage;
   adminPanelTab?: AdminPanelTab;
+  boot?: BootPage;
   welcomeTour?: boolean;
   docTour?: boolean;
   manageUsers?: boolean;
@@ -202,6 +241,7 @@ export interface IGristUrlState {
     srcDocId?: string;
     style?: InterfaceStyle;
     compare?: string;
+    compareEmphasis?: CompareEmphasis;  // which of local and remote changes should be emphasized visually.
     linkParameters?: Record<string, string>;  // Parameters to pass as 'user.Link' in granular ACLs.
     // Encoded in URL as query params with extra '_' suffix.
     themeSyncWithOs?: boolean;
@@ -211,6 +251,7 @@ export interface IGristUrlState {
     assistantPrompt?: string;
     assistantState?: string;
   };
+  docSubPage?: IDocSubPage;  // Sub-page within a docPage (e.g. "log" or triggerId for automations)
   hash?: HashLink;   // if present, this specifies an individual row within a section of a page.
   api?: boolean;     // indicates that the URL should be encoded as an API URL, not as a landing page.
   // But this barely works, and is suitable only for documents. For decoding it
@@ -349,19 +390,16 @@ export function encodeUrl(gristConfig: Partial<GristLoadConfig>,
   if (state.doc) {
     if (state.api) {
       parts.push(`docs/${encodeURIComponent(state.doc)}`);
-    }
-    else if (state.viaShare) {
+    } else if (state.viaShare) {
       // Use a special path, and remove SHARE_KEY_PREFIX from id.
       let id = state.doc;
       if (id.startsWith(SHARE_KEY_PREFIX)) {
         id = id.substring(SHARE_KEY_PREFIX.length);
       }
       parts.push(`s/${encodeURIComponent(id)}`);
-    }
-    else if (state.slug) {
+    } else if (state.slug) {
       parts.push(`${encodeURIComponent(state.doc)}/${encodeURIComponent(state.slug)}`);
-    }
-    else {
+    } else {
       parts.push(`doc/${encodeURIComponent(state.doc)}`);
     }
     if (state.mode && OpenDocMode.guard(state.mode)) {
@@ -369,15 +407,16 @@ export function encodeUrl(gristConfig: Partial<GristLoadConfig>,
     }
     if (state.docPage) {
       parts.push(`/p/${state.docPage}`);
+      if (state.docSubPage != null) {
+        parts.push(`/${state.docSubPage}`);
+      }
     }
     if (state.form) {
       parts.push(`/f/${state.form.vsId}`);
     }
-  }
-  else if (state.form?.shareKey) {
+  } else if (state.form?.shareKey) {
     parts.push(`forms/${encodeURIComponent(state.form.shareKey)}/${encodeURIComponent(state.form.vsId)}`);
-  }
-  else if (state.homePage === "trash" || state.homePage === "templates") {
+  } else if (state.homePage === "trash" || state.homePage === "templates") {
     parts.push(`p/${state.homePage}`);
   }
 
@@ -393,6 +432,8 @@ export function encodeUrl(gristConfig: Partial<GristLoadConfig>,
 
   if (state.auditLogs) { parts.push(state.auditLogs); }
 
+  if (state.siteSettings) { parts.push(state.siteSettings); }
+
   if (state.login) { parts.push(state.login); }
 
   if (state.welcome) {
@@ -402,6 +443,8 @@ export function encodeUrl(gristConfig: Partial<GristLoadConfig>,
   if (state.adminPanel) {
     parts.push(state.adminPanel === "admin" ? "admin" : `admin/${state.adminPanel}`);
   }
+
+  if (state.boot) { parts.push(state.boot); }
 
   const queryParams = pickBy(state.params, (v, k) => k !== "linkParameters") as { [key: string]: string };
   for (const [k, v] of Object.entries(state.params?.linkParameters || {})) {
@@ -417,33 +460,24 @@ export function encodeUrl(gristConfig: Partial<GristLoadConfig>,
 
   if (state.homePageTab) {
     url.hash = state.homePageTab;
-  }
-  else if (state.hash?.anchor) {
+  } else if (state.hash?.anchor) {
     url.hash = state.hash.anchor;
-  }
-  else if (state.hash) {
+  } else if (state.hash) {
     // Project tests use hashes, so only set hash if there is an anchor.
     url.hash = makeAnchorLinkValue(state.hash);
-  }
-  else if (state.welcomeTour) {
+  } else if (state.welcomeTour) {
     url.hash = "repeat-welcome-tour";
-  }
-  else if (state.docTour) {
+  } else if (state.docTour) {
     url.hash = "repeat-doc-tour";
-  }
-  else if (state.manageUsers) {
+  } else if (state.manageUsers) {
     url.hash = "manage-users";
-  }
-  else if (state.createTeam) {
+  } else if (state.createTeam) {
     url.hash = "create-team";
-  }
-  else if (state.upgradeTeam) {
+  } else if (state.upgradeTeam) {
     url.hash = "upgrade-team";
-  }
-  else if (state.adminPanelTab) {
+  } else if (state.adminPanelTab) {
     url.hash = state.adminPanelTab;
-  }
-  else {
+  } else {
     url.hash = "";
   }
   options.tweaks?.postEncode?.({
@@ -519,8 +553,7 @@ export function decodeUrl(gristConfig: Partial<GristLoadConfig>, location: Locat
   const subdomain = parseSubdomain(location.host);
   if (gristConfig.org || gristConfig.singleOrg) {
     state.org = gristConfig.org || gristConfig.singleOrg;
-  }
-  else if (!gristConfig.pathOnly && subdomain.org) {
+  } else if (!gristConfig.pathOnly && subdomain.org) {
     state.org = subdomain.org;
   }
   const sp = new URLSearchParams(location.search);
@@ -532,10 +565,13 @@ export function decodeUrl(gristConfig: Partial<GristLoadConfig>, location: Locat
     const fork = parseUrlId(map.get("doc")!);
     if (fork.forkId) { state.fork = fork; }
     if (map.has("slug")) { state.slug = map.get("slug"); }
-    if (map.has("p")) { state.docPage = parseDocPage(map.get("p")!); }
+    if (map.has("p")) {
+      state.docPage = parseDocPage(map.get("p")!);
+      const subPage = parseSubPage(state.docPage, parts);
+      if (subPage != null) { state.docSubPage = subPage; }
+    }
     if (map.has("f")) { state.form = { vsId: parseInt(map.get("f")!, 10) }; }
-  }
-  else {
+  } else {
     if (map.has("p")) {
       const p = map.get("p")!;
       state.homePage = HomePage.parse(p);
@@ -550,9 +586,15 @@ export function decodeUrl(gristConfig: Partial<GristLoadConfig>, location: Locat
   if (map.has("audit-logs")) {
     state.auditLogs = AuditLogsPage.parse(map.get("audit-logs")) || "audit-logs";
   }
+  if (map.has("site-settings")) {
+    state.siteSettings = SiteSettingsPage.parse(map.get("site-settings")) || "site-settings";
+  }
   if (map.has("welcome")) { state.welcome = WelcomePage.parse(map.get("welcome")); }
   if (map.has("admin")) {
     state.adminPanel = AdminPanelPage.parse(map.get("admin")) || "admin";
+  }
+  if (map.has("boot")) {
+    state.boot = BootPage.parse(map.get("boot")) || "boot";
   }
   if (sp.has("planType")) { state.params!.planType = sp.get("planType")!; }
   if (sp.has("billingPlan")) { state.params!.billingPlan = sp.get("billingPlan")!; }
@@ -561,14 +603,11 @@ export function decodeUrl(gristConfig: Partial<GristLoadConfig>, location: Locat
   }
   if (map.has("signup")) {
     state.login = "signup";
-  }
-  else if (map.has("login")) {
+  } else if (map.has("login")) {
     state.login = "login";
-  }
-  else if (map.has("verified")) {
+  } else if (map.has("verified")) {
     state.login = "verified";
-  }
-  else if (map.has("forgot-password")) {
+  } else if (map.has("forgot-password")) {
     state.login = "forgot-password";
   }
   if (sp.has("state")) {
@@ -619,6 +658,12 @@ export function decodeUrl(gristConfig: Partial<GristLoadConfig>, location: Locat
   if (sp.has("compare")) {
     state.params!.compare = sp.get("compare")!;
   }
+  if (sp.has("compareEmphasis")) {
+    const compareEmphasis = sp.get("compareEmphasis")!;
+    if (compareEmphasis && CompareEmphasis.guard(compareEmphasis)) {
+      state.params!.compareEmphasis = compareEmphasis;
+    }
+  }
   const linkParameters = decodeLinkParameters(sp);
   if (linkParameters) {
     state.params!.linkParameters = linkParameters;
@@ -639,8 +684,7 @@ export function decodeUrl(gristConfig: Partial<GristLoadConfig>, location: Locat
     for (const part of hashParts) {
       if (part.startsWith("rr")) {
         hashMap.set(part.slice(0, 2), part.slice(2));
-      }
-      else {
+      } else {
         hashMap.set(part.slice(0, 1), part.slice(1));
       }
     }
@@ -651,8 +695,7 @@ export function decodeUrl(gristConfig: Partial<GristLoadConfig>, location: Locat
       state.hash = {
         anchor,
       };
-    }
-    else if (hashMap.has("#") && ["a1", "a2", "a3", "a4"].includes(hashMap.get("#") || "")) {
+    } else if (hashMap.has("#") && ["a1", "a2", "a3", "a4"].includes(hashMap.get("#") || "")) {
       const link: HashLink = {};
       const keys = [
         "sectionId",
@@ -664,31 +707,26 @@ export function decodeUrl(gristConfig: Partial<GristLoadConfig>, location: Locat
         if (key === "rowId" && hashMap.has("rr")) {
           ch = "rr";
           link.rickRow = true;
-        }
-        else {
+        } else {
           ch = key.substr(0, 1);
           if (!hashMap.has(ch)) { continue; }
         }
         const value = hashMap.get(ch);
         if (key === "rowId" && value === "new") {
           link[key] = "new";
-        }
-        else if (key === "rowId" && value?.includes("-")) {
+        } else if (key === "rowId" && value?.includes("-")) {
           const rowIdParts = value.split("-").map(p => (p === "new" ? p : parseInt(p, 10)));
           link[key] = rowIdParts[0];
           link.linkingRowIds = rowIdParts.slice(1);
-        }
-        else {
+        } else {
           link[key] = parseInt(value!, 10);
         }
       }
       if (hashMap.get("#") === "a2") {
         link.popup = true;
-      }
-      else if (hashMap.get("#") === "a3") {
+      } else if (hashMap.get("#") === "a3") {
         link.recordCard = true;
-      }
-      else if (hashMap.get("#") === "a4") {
+      } else if (hashMap.get("#") === "a4") {
         link.comments = true;
       }
       state.hash = link;
@@ -722,13 +760,28 @@ export function userOverrideParams(email: string | null, extraState?: IGristUrlS
     const linkParameters = clone(combined.params?.linkParameters) || {};
     if (email) {
       linkParameters.aclAsUser = email;
-    }
-    else {
+    } else {
       delete linkParameters.aclAsUser;
     }
     delete linkParameters.aclAsUserId;
     return { ...combined, params: { ...combined.params, linkParameters } };
   };
+}
+
+function parseSubPage(docPage: IDocPage | undefined, parts: string[]): IDocSubPage | undefined {
+  const pIdx = parts.indexOf("p");
+  const sub = pIdx !== -1 ? parts[pIdx + 2] : undefined;
+  if (!sub) { return undefined; }
+
+  switch (docPage) {
+    case "automations": {
+      if (SpecialDocSubPage.guard(sub)) { return sub; }
+      const n = parseInt(sub, 10);
+      if (!isNaN(n)) { return n; }
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -768,29 +821,13 @@ export function parseSubdomain(host: string | undefined): { org?: string, base?:
 const localhostRegex = /^localhost(?::(\d+))?$/i;
 
 /**
- * Like parseSubdomain, but throws an error if neither of these cases apply:
- *   - host can be parsed into a valid subdomain and a valid base domain.
- *   - host is localhost:NNNN
- * An empty object is only returned when host is localhost:NNNN.
- */
-export function parseSubdomainStrictly(host: string | undefined): { org?: string, base?: string } {
-  if (!host) { throw new Error("host not known"); }
-  const result = parseSubdomain(host);
-  if (result.org) { return result; }
-  if (!host.match(localhostRegex)) {
-    throw new Error(`host not understood: ${host}`);
-  }
-  // Host is localhost[:NNNN], no org available.
-  return {};
-}
-
-/**
  * For a packaged version of Grist that requires activation, this
  * summarizes the current state. Not applicable to grist-core.
  * This is the thing that is send via sendAppPage (so this is embedded in HTML).
  */
 export interface ActivationState {
-  installationId: string;    // Unique identifier for this installation.
+  // Unique identifier for this installation. Absent on pages sent to non-admins.
+  installationId?: string;
   key?: {                    // Set when Grist is activated.
     expirationDate?: string; // ISO8601 date that Grist will need reactivation.
     daysLeft?: number;       // Number of days until Grist will need reactivation.
@@ -894,6 +931,12 @@ export interface GristLoadConfig {
   // If set, enable anonymous playground.
   enableAnonPlayground?: boolean;
 
+  // If set, allow non-admins to create new organizations
+  canAnyoneCreateOrgs?: boolean;
+
+  // If set, allow access to each user's personal organization
+  enablePersonalOrgs?: boolean;
+
   // If set, allow selection of the specified engines.
   // TODO: move this list to a separate endpoint.
   supportEngines?: EngineCode[];
@@ -907,8 +950,8 @@ export interface GristLoadConfig {
   // Pre-fetched call to getDoc for the doc being loaded.
   getDoc?: { [id: string]: Document };
 
-  // Pre-fetched call to getWorker for the doc being loaded.
-  getWorker?: { [id: string]: string | null };
+  // Pre-fetched call to getWorkerFull for the doc being loaded.
+  getWorkerFull?: { [id: string]: PublicDocWorkerUrlInfo | undefined };
 
   // The timestamp when this gristConfig was generated.
   timestampMs: number;
@@ -958,9 +1001,9 @@ export interface GristLoadConfig {
   // Loaded namespaces for translations.
   namespaces?: readonly string[];
 
+  // Install-level assistant config, absent when no assistant is configured.
+  // Independent of any site-specific assistant settings.
   assistant?: AssistantConfig;
-
-  permittedCustomWidgets?: IAttachedCustomWidget[];
 
   // Email address of the support user.
   supportEmail?: string;
@@ -974,8 +1017,13 @@ export interface GristLoadConfig {
   // The Grist deployment type (e.g. core, enterprise).
   deploymentType?: GristDeploymentType;
 
-  // Force enterprise deployment? For backwards compatibility with grist-ee Docker image
-  forceEnableEnterprise?: boolean;
+  // True if the edition is pinned by the environment (e.g. GRIST_SERVER_EDITION or
+  // GRIST_FORCE_ENABLE_ENTERPRISE) and can't be changed from the admin panel.
+  editionForced?: boolean;
+
+  // Whether the server has OAuth apps enabled (GRIST_ENABLE_OIDC_SERVER). Always false in core,
+  // which doesn't include the feature.
+  oauthAppsEnabled?: boolean;
 
   // The org containing public templates and tutorials.
   templateOrg?: string | null;
@@ -994,8 +1042,8 @@ export interface GristLoadConfig {
   // If backend has an email service for sending notifications.
   notifierEnabled?: boolean;
 
-  // Set on /admin pages only, when AdminControls are available and should be enabled in UI.
-  adminControls?: boolean;
+  // If a Redis connection is configured (REDIS_URL set). Reports configuration, not reachability.
+  redisAvailable?: boolean;
 
   formFraming?: FormFraming;
 
@@ -1003,6 +1051,38 @@ export interface GristLoadConfig {
 
   // Maximum users to display for user presence features (e.g. active user list)
   userPresenceMaxUsers?: number;
+
+  warnBeforeSharingPublicly?: boolean;
+
+  // Opaque payload for the OAuth flow, defined in ext/ in the full Grist build.
+  // Core uses only its presence to dispatch client-side rendering.
+  oauth?: unknown;
+
+  // URL the quick-setup "Help us improve" survey POSTs to. Absent/empty = survey hidden.
+  helpUsImproveSurveyUrl?: string;
+}
+
+/**
+ * Settings sent with admin-group Grist pages.
+ */
+export interface AdminPageConfig extends GristLoadConfig {
+  /** Whether there is a parent process that can restart Grist. */
+  runningUnderSupervisor: boolean;
+
+  /** Whether AdminControls are available and should be enabled in UI. */
+  adminControls?: boolean;
+
+  /** This installation's ID. Only sent to install admins, so absent for everyone else. */
+  installationId?: string;
+
+  /**
+   * Whether the installation is "in service". Set to false on fresh installs
+   * guarded by the boot key, until an operator brings the server live.
+   */
+  inService?: boolean;
+
+  /** Whether the admin can download and switch to the full edition at runtime. */
+  supportsExtFullEdition?: boolean;
 }
 
 export const Features = StringUnion(
@@ -1012,12 +1092,21 @@ export const Features = StringUnion(
   "createSite",
   "multiSite",
   "multiAccounts",
+  "importFromAirtable",
+  "importFromGrist",
   "sendToDrive",
   "tutorials",
   "supportGrist",
   "themes",
+  "automations",
+  "oauthApps",
 );
 export type IFeature = typeof Features.type;
+
+// Features that are enabled, even if not explicitly listed in GRIST_UI_FEATURES.
+// These should be still be disabled if listed in GRIST_HIDE_UI_ELEMENTS.
+export const ImplicitlyEnabledFeatures: IFeature[] =
+  ["importFromAirtable", "importFromGrist", "automations", "oauthApps"];
 
 export function isFeatureEnabled(feature: IFeature): boolean {
   return (getGristConfig().features || []).includes(feature);
@@ -1033,6 +1122,22 @@ export interface TelemetryConfig {
 
 export const GristDeploymentTypes = StringUnion("saas", "core", "enterprise", "electron", "static");
 export type GristDeploymentType = typeof GristDeploymentTypes.type;
+
+// Deployment types that are the full Grist edition rather than the free core edition.
+export const fullEditionDeploymentTypes: GristDeploymentType[] = ["saas", "enterprise"];
+export function isFullEditionDeployment(deploymentType?: GristDeploymentType): boolean {
+  return fullEditionDeploymentTypes.includes(deploymentType ?? "core");
+}
+
+export const GristEdition = StringUnion("community", "full");
+export type GristEdition = typeof GristEdition.type;
+
+export const FULL_EDITION = "full" as const satisfies GristEdition;
+export const COMMUNITY_EDITION = "community" as const satisfies GristEdition;
+
+export function editionFromDeploymentType(deploymentType: GristDeploymentType | undefined): GristEdition {
+  return isFullEditionDeployment(deploymentType) ? FULL_EDITION : COMMUNITY_EDITION;
+}
 
 // Acceptable org subdomains are alphanumeric (hyphen also allowed) and of
 // non-zero length.
@@ -1082,9 +1187,8 @@ export function getTermsOfServiceUrl(): string | undefined {
   return getCustomizableValue("termsOfServiceUrl", "GRIST_TERMS_OF_SERVICE_URL") || undefined;
 }
 
-export function getFreeCoachingCallUrl(): string {
-  const defaultUrl = "https://calendly.com/grist-team/grist-free-coaching-call";
-  return getCustomizableValue("freeCoachingCallUrl", "FREE_COACHING_CALL_URL") || defaultUrl;
+export function getFreeCoachingCallUrl(): string | undefined {
+  return getCustomizableValue("freeCoachingCallUrl", "FREE_COACHING_CALL_URL") || undefined;
 }
 
 export function getContactSupportUrl(): string {
@@ -1097,6 +1201,22 @@ export function getWebinarsUrl(): string {
   return getCustomizableValue("webinarsUrl", "GRIST_WEBINARS_URL") || defaultUrl;
 }
 
+export function getHelpUsImproveSurveyUrl(): string {
+  // Grist Labs' default ingest for the quick-setup "Help us improve" survey.
+  // Overridable via GRIST_HELP_US_IMPROVE_SURVEY_URL
+  const defaultUrl = "https://gristlabs.getgrist.com/api/help-us-improve";
+
+  const value = getCustomizableValue("helpUsImproveSurveyUrl", "GRIST_HELP_US_IMPROVE_SURVEY_URL");
+  // Explicit undefined check (not `||`) so an empty string is preserved as "disabled"
+  // rather than collapsing to the default URL.
+  return value === undefined ? defaultUrl : String(value);
+}
+
+export function getMaxUploadSizeAttachmentMB(): number {
+  const value = getCustomizableValue("maxUploadSizeAttachment", "GRIST_MAX_UPLOAD_ATTACHMENT_MB");
+  return Number(value) || Infinity;
+}
+
 /**
  * Returns true if org must be encoded in path, not in domain.  Determined from
  * gristConfig on the client.  On the server, returns true if the host is
@@ -1106,8 +1226,7 @@ export function isOrgInPathOnly(host?: string): boolean {
   if (isClient()) {
     const gristConfig: GristLoadConfig = (window as any).gristConfig;
     return (gristConfig?.pathOnly) || false;
-  }
-  else {
+  } else {
     if (host?.match(localhostRegex)) { return true; }
     return (process.env.GRIST_ORG_IN_PATH === "true");
   }
@@ -1173,8 +1292,7 @@ export function parseFirstUrlPart(tag: string, path: string): { value?: string, 
   const match = path.match(/^\/([^/?#]+)\/([^/?#]+)(.*)$/);
   if (match?.[1] === tag) {
     return { value: match[2], path: sanitizePathTail(match[3]) };
-  }
-  else {
+  } else {
     return { path };
   }
 }
@@ -1266,17 +1384,13 @@ export function makeAnchorLinkValue(hash: HashLink): string {
   if (hash.rowId || hash.popup || hash.recordCard) {
     if (hash.comments) {
       hashParts.push("a4");
-    }
-    else if (hash.recordCard) {
+    } else if (hash.recordCard) {
       hashParts.push("a3");
-    }
-    else if (hash.popup) {
+    } else if (hash.popup) {
       hashParts.push("a2");
-    }
-    else if (hash.anchor) {
+    } else if (hash.anchor) {
       hashParts.push(hash.anchor);
-    }
-    else {
+    } else {
       hashParts.push("a1");
     }
     for (const key of ["sectionId", "rowId", "colRef"] as (keyof HashLink)[]) {
@@ -1349,8 +1463,7 @@ function withAdminDefinedUrls(defaultUrls: ICommonUrls): ICommonUrls {
   let adminDefinedUrls;
   try {
     adminDefinedUrls = JSON.parse(adminDefinedUrlsStr);
-  }
-  catch (e) {
+  } catch (e) {
     throw new Error("The JSON passed to GRIST_CUSTOM_COMMON_URLS is malformed");
   }
 

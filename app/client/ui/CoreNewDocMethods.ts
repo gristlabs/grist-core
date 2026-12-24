@@ -1,4 +1,4 @@
-import { ImportSourceElement } from "app/client/lib/ImportSourceElement";
+import { ImportSourceElement } from "app/client/lib/imports/ImportSourceElement";
 import { makeT } from "app/client/lib/localization";
 import { reportError } from "app/client/models/AppModel";
 import { docUrl, urlState } from "app/client/models/gristUrlState";
@@ -17,8 +17,7 @@ export async function createDocAndOpen(home: HomeModel) {
     // object, which is a semi-standard.
     const doc = await home.app.api.getDoc(docId);
     await urlState().pushUrl(docUrl(doc));
-  }
-  catch (err) {
+  } catch (err) {
     reportError(err);
   }
 }
@@ -45,8 +44,7 @@ export async function importFromPluginAndOpen(home: HomeModel, source: ImportSou
       const doc = await home.app.api.getDoc(docId);
       await urlState().pushUrl(docUrl(doc));
     }
-  }
-  catch (err) {
+  } catch (err) {
     reportError(err);
   }
 }

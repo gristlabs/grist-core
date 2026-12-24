@@ -1,19 +1,23 @@
 import { BehavioralPromptsManager } from "app/client/components/BehavioralPromptsManager";
-import { hooks } from "app/client/Hooks";
+import { ScreenReaderAnnouncer } from "app/client/components/ScreenReaderAnnouncer";
 import { get as getBrowserGlobals } from "app/client/lib/browserGlobals";
-import { makeT } from "app/client/lib/localization";
 import { sessionStorageObs } from "app/client/lib/localStorageObs";
 import { error } from "app/client/lib/log";
+import { logUpgradeClicked } from "app/client/lib/upsellTelemetry";
 import { reportError, setErrorNotifier } from "app/client/models/errors";
 import { urlState } from "app/client/models/gristUrlState";
+import { newUserAPIImpl } from "app/client/models/homeUrl";
+import { Impressions } from "app/client/models/Impressions";
 import { Notifier } from "app/client/models/NotifyModel";
 import { getUserPrefObs, getUserPrefsObs, markAsSeen } from "app/client/models/UserPrefs";
+import { createAiAssistantConfigObs } from "app/client/ui/AiAssistantSettings";
 import { getFlavor, ProductFlavor } from "app/client/ui/CustomThemes";
 import { Experiments } from "app/client/ui/Experiments";
 import { buildNewSiteModal, buildUpgradeModal } from "app/client/ui/ProductUpgrades";
 import { gristThemePrefs } from "app/client/ui2018/theme";
 import { AsyncCreate } from "app/common/AsyncCreate";
 import { PlanSelection } from "app/common/BillingAPI";
+import { AiAssistantConfig } from "app/common/Config";
 import { ICustomWidget } from "app/common/CustomWidget";
 import { OrgUsageSummary } from "app/common/DocUsage";
 import { Features, isFreePlan, isLegacyPlan, mergedFeatures, Product } from "app/common/Features";
@@ -23,27 +27,29 @@ import { LocalPlugin } from "app/common/plugin";
 import { DismissedPopup, DismissedReminder, UserPrefs } from "app/common/Prefs";
 import { isOwner, isOwnerOrEditor } from "app/common/roles";
 import { getTagManagerScript } from "app/common/tagManager";
+import { UpgradePlacement } from "app/common/Telemetry";
 import { getDefaultThemePrefs, ThemePrefs } from "app/common/ThemePrefs";
 import { getGristConfig } from "app/common/urlUtils";
 import { ExtendedUser } from "app/common/UserAPI";
-import { getOrgName, isTemplatesOrg, Organization, OrgError, UserAPI, UserAPIImpl } from "app/common/UserAPI";
+import { getOrgName, isTemplatesOrg, Organization, OrgError, UserAPI } from "app/common/UserAPI";
 
 import { bundleChanges, Computed, Disposable, Observable, subscribe } from "grainjs";
 
-const t = makeT("AppModel");
-
 // Reexported for convenience.
 export { reportError } from "app/client/models/errors";
+export { getHomeUrl } from "app/client/models/homeUrl";
 
 export type PageType =
-  | "doc" |
+  "doc" |
   "home" |
   "billing" |
   "welcome" |
   "account" |
   "admin" |
   "activation" |
-  "audit-logs";
+  "audit-logs" |
+  "boot" |
+  "site-settings";
 
 const G = getBrowserGlobals("document", "window");
 
@@ -55,6 +61,7 @@ export interface TopAppModel {
   currentSubdomain: Observable<string | undefined>;
 
   notifier: Notifier;
+  screenReaderAnnouncer: ScreenReaderAnnouncer;
   plugins: LocalPlugin[];
 
   // Everything else gets fully rebuilt when the org/user changes. This is to ensure that
@@ -63,6 +70,9 @@ export interface TopAppModel {
 
   orgs: Observable<Organization[]>;
   users: Observable<FullUser[]>;
+
+  // Whether orgs/users have been fetched at least once; before that they are empty.
+  sessionLoaded: Observable<boolean>;
 
   // Reinitialize the app. This is called when org or user changes.
   initialize(): void;
@@ -103,6 +113,7 @@ export interface AppModel {
   currentValidUser: ExtendedUser | null;      // Like currentUser, but null when anonymous
 
   currentOrg: Organization | null;        // null if no access to currentSubdomain
+  orgAiAssistant: Observable<AiAssistantConfig> | null; // Null when no organization. Writable to update settings.
   currentOrgName: string;               // Our best guess for human-friendly name.
   currentOrgUsage: Observable<OrgUsageSummary | null>;
   isPersonal: boolean;                  // Is it a personal site?
@@ -118,6 +129,7 @@ export interface AppModel {
 
   userPrefsObs: Observable<UserPrefs>;
   themePrefs: Observable<ThemePrefs>;
+  screenReaderMode: Observable<boolean>;
   experiments?: Experiments;
   /**
    * Popups that user has seen.
@@ -129,19 +141,21 @@ export interface AppModel {
   needsOrg: Observable<boolean>;
 
   notifier: Notifier;
+  screenReaderAnnouncer: ScreenReaderAnnouncer;
   planName: string | null;
 
   behavioralPromptsManager: BehavioralPromptsManager;
+  impressions: Impressions;
 
   refreshOrgUsage(): Promise<void>;
-  showUpgradeModal(): Promise<void>;
+  showUpgradeModal(placement: UpgradePlacement, plan?: PlanSelection): Promise<void>;
   showNewSiteModal(): Promise<void>;
   isBillingManager(): boolean;          // If user is a billing manager for this org
   isSupport(): boolean;                 // If user is a Support user
   isOwner(): boolean;                   // If user is an owner of this org
   isOwnerOrEditor(): boolean;           // If user is an owner or editor of this org
   isInstallAdmin(): boolean;            // Is user an admin of this installation
-  dismissPopup(name: DismissedPopup, isSeen: boolean): void;  // Mark popup as dismissed or not.
+  dismissPopup(name: DismissedPopup): void;  // Mark popup as dismissed.
   switchUser(user: FullUser, org?: string): Promise<void>;
   isFreePlan(): boolean;
 }
@@ -157,9 +171,11 @@ export class TopAppModelImpl extends Disposable implements TopAppModel {
 
   public readonly currentSubdomain = Computed.create(this, urlState().state, (use, s) => s.org);
   public readonly notifier = Notifier.create(this);
+  public readonly screenReaderAnnouncer = ScreenReaderAnnouncer.create(this);
   public readonly appObs = Observable.create<AppModel | null>(this, null);
   public readonly orgs = Observable.create<Organization[]>(this, []);
   public readonly users = Observable.create<FullUser[]>(this, []);
+  public readonly sessionLoaded = Observable.create<boolean>(this, false);
   public readonly plugins: LocalPlugin[] = [];
   private readonly _gristConfig? = this._window.gristConfig;
   // Keep a list of available widgets, once requested, so we don't have to
@@ -173,6 +189,7 @@ export class TopAppModelImpl extends Disposable implements TopAppModel {
   ) {
     super();
     setErrorNotifier(this.notifier);
+    this.screenReaderAnnouncer.listenToNotifier(this.notifier);
     this.isSingleOrg = Boolean(this._gristConfig?.singleOrg);
     this.productFlavor = getFlavor(this._gristConfig?.org);
     this._widgets = new AsyncCreate<ICustomWidget[]>(async () => {
@@ -241,6 +258,7 @@ export class TopAppModelImpl extends Disposable implements TopAppModel {
     bundleChanges(() => {
       this.users.set(data.users);
       this.orgs.set(data.orgs);
+      this.sessionLoaded.set(true);
     });
   }
 
@@ -261,16 +279,9 @@ export class TopAppModelImpl extends Disposable implements TopAppModel {
           // to "stick" only if paid for.
           await urlState().pushUrl({ ...state, org: org.domain });
         }
-        if (org.billingAccount?.product?.name === "suspended") {
-          this.notifier.createUserMessage(
-            t("This team site is suspended. Documents can be read, but not modified."),
-            { actions: ["renew", "personal"] },
-          );
-        }
       }
       AppModelImpl.create(this.appObs, this, user, org, orgError);
-    }
-    catch (err) {
+    } catch (err) {
       console.log(`getSessionActive() failed: ${err}`);
       if (this.isDisposed()) { return; }
       AppModelImpl.create(this.appObs, this, null, null, { error: err.message, status: err.status || 500 });
@@ -284,6 +295,8 @@ export class AppModelImpl extends Disposable implements AppModel {
   // Compute currentValidUser, turning anonymous into null.
   public readonly currentValidUser: ExtendedUser | null =
     this.currentUser && !this.currentUser.anonymous ? this.currentUser : null;
+
+  public readonly orgAiAssistant = this.currentOrg ? createAiAssistantConfigObs(this, this.currentOrg) : null;
 
   // Figure out the org name, or blank if details are unavailable.
   public readonly currentOrgName = getOrgNameOrGuest(this.currentOrg, this.currentUser);
@@ -309,6 +322,10 @@ export class AppModelImpl extends Disposable implements AppModel {
     defaultValue: getDefaultThemePrefs(),
   }) as Observable<ThemePrefs>;
 
+  public readonly screenReaderMode = getUserPrefObs(this.userPrefsObs, "screenReaderMode", {
+    defaultValue: false,
+  }) as Observable<boolean>;
+
   public readonly experiments?: Experiments;
 
   public readonly dismissedPopups = getUserPrefObs(this.userPrefsObs, "dismissedPopups",
@@ -322,26 +339,23 @@ export class AppModelImpl extends Disposable implements AppModel {
     (_use, state) => {
       if (state.doc) {
         return "doc";
-      }
-      else if (state.billing) {
+      } else if (state.billing) {
         return "billing";
-      }
-      else if (state.welcome) {
+      } else if (state.welcome) {
         return "welcome";
-      }
-      else if (state.account) {
+      } else if (state.account) {
         return "account";
-      }
-      else if (state.adminPanel) {
+      } else if (state.adminPanel) {
         return "admin";
-      }
-      else if (state.activation) {
+      } else if (state.activation) {
         return "activation";
-      }
-      else if (state.auditLogs) {
+      } else if (state.auditLogs) {
         return "audit-logs";
-      }
-      else {
+      } else if (state.boot) {
+        return "boot";
+      } else if (state.siteSettings) {
+        return "site-settings";
+      } else {
         return "home";
       }
     });
@@ -353,14 +367,18 @@ export class AppModelImpl extends Disposable implements AppModel {
         state.billing === "scheduled" ||
         Boolean(state.account) ||
         Boolean(state.activation) ||
-        Boolean(state.adminPanel)
+        Boolean(state.adminPanel) ||
+        Boolean(state.boot)
       );
     });
 
   public readonly notifier = this.topAppModel.notifier;
+  public readonly screenReaderAnnouncer = this.topAppModel.screenReaderAnnouncer;
 
   public readonly behavioralPromptsManager: BehavioralPromptsManager =
     BehavioralPromptsManager.create(this, this);
+
+  public readonly impressions: Impressions = Impressions.create(this, this);
 
   constructor(
     public readonly topAppModel: TopAppModel,
@@ -384,11 +402,10 @@ export class AppModelImpl extends Disposable implements AppModel {
         priceId: state.params?.billingPlan,
         product: state.params?.planType,
       }).catch(reportError);
-    }
-    else if (state.upgradeTeam) {
+    } else if (state.upgradeTeam) {
       // Remove params from the URL.
       urlState().pushUrl({ upgradeTeam: false, params: {} }, { avoidReload: true, replace: true }).catch(() => {});
-      this.showUpgradeModal({
+      this.showUpgradeModal("urlParam", {
         priceId: state.params?.billingPlan,
         product: state.params?.planType,
       }).catch(reportError);
@@ -411,32 +428,38 @@ export class AppModelImpl extends Disposable implements AppModel {
     if (this.experiments.isRequested()) {
       this.experiments.showModal(this.experiments.getCurrentRequest()!);
     }
+    if (this.experiments.isEnabled("simulateCoreDeployment")) {
+      // Tells UI to treat deployment type as "core" regardless of the server, for easier testing of UI differences.
+      getGristConfig().deploymentType = "core";
+    }
+    G.window.gristExperiments = this.experiments;
   }
 
   public get planName() {
     return this.currentProduct?.name ?? null;
   }
 
-  public async showUpgradeModal(plan?: PlanSelection) {
+  public async showUpgradeModal(placement: UpgradePlacement, plan?: PlanSelection) {
+    logUpgradeClicked(this, placement);
+    const pickPlan = { ...plan, placement };
     if (this.planName && this.currentOrg) {
       if (this.isPersonal) {
-        await this.showNewSiteModal(plan);
-      }
-      else if (this.isTeamSite) {
+        await this.showNewSiteModal(pickPlan);
+      } else if (this.isTeamSite) {
         await buildUpgradeModal(this, {
           appModel: this,
-          pickPlan: plan,
+          pickPlan,
           reason: "upgrade",
         });
-      }
-      else {
+      } else {
         throw new Error("Unexpected state");
       }
     }
   }
 
   public async showNewSiteModal(plan?: PlanSelection) {
-    if (this.planName) {
+    // With no current org there is no plan, but creating a site still makes sense.
+    if (this.planName || !this.currentOrg) {
       await buildNewSiteModal(this, {
         appModel: this,
         plan,
@@ -481,8 +504,8 @@ export class AppModelImpl extends Disposable implements AppModel {
     }
   }
 
-  public dismissPopup(name: DismissedPopup, isSeen: boolean): void {
-    markAsSeen(this.dismissedPopups, name, isSeen);
+  public dismissPopup(name: DismissedPopup): void {
+    markAsSeen(this.dismissedPopups, name);
   }
 
   public async switchUser(user: FullUser, org?: string) {
@@ -546,64 +569,4 @@ export function getOrgNameOrGuest(org: Organization | null, user: FullUser | nul
     return "@Guest";
   }
   return getOrgName(org);
-}
-
-/**
- * If we don't know what the home URL is, the top level of the site
- * we are on may work. This should always work for single-server installs
- * that don't encode organization information in domains. Even for other
- * cases, this should be a good enough home URL for many purposes, it
- * just may still have some organization information encoded in it from
- * the domain that could influence results that might be supposed to be
- * organization-neutral.
- */
-export function getFallbackHomeUrl(): string {
-  const { host, protocol } = window.location;
-  return `${protocol}//${host}`;
-}
-
-/**
- * Get the official home URL sent to us from the back end.
- */
-export function getConfiguredHomeUrl(): string {
-  const gristConfig: GristLoadConfig | undefined = window.gristConfig;
-  return gristConfig?.homeUrl || getFallbackHomeUrl();
-}
-
-/**
- * Get the home URL, using fallback on the admin case and in the
- * single-domain case case.
- */
-export function getPreferredHomeUrl(): string | undefined {
-  const gristUrl = urlState().state.get();
-  const gristConfig: GristLoadConfig | undefined = window.gristConfig;
-  if (gristUrl.adminPanel || gristConfig?.serveSameOrigin) {
-    // On the admin panel, we should not trust configuration much,
-    // since we want the user to be able to access it to diagnose
-    // problems with configuration. So we access the API via the
-    // site we happen to be on rather than anything configured on
-    // the back end.
-    //
-    // We can also do this in the common self-hosted case of a single
-    // domain, no orgs encoded in subdomains.
-    //
-    // Couldn't we just always do this? Maybe! It could require
-    // adjustments for calls that are meant to be site-neutral if the
-    // domain has an org encoded in it. But that's a small price to
-    // pay. Grist Labs uses a setup where api calls go to a dedicated
-    // domain distinct from all other sites, but there's no particular
-    // advantage to it.
-    return getFallbackHomeUrl();
-  }
-  return getConfiguredHomeUrl();
-}
-
-export function getHomeUrl(): string {
-  return getPreferredHomeUrl() || getConfiguredHomeUrl();
-}
-
-export function newUserAPIImpl(): UserAPIImpl {
-  return new UserAPIImpl(getHomeUrl(), {
-    fetch: hooks.fetch,
-  });
 }

@@ -48,6 +48,8 @@ export interface FormFieldOptions {
   formTextFormat?: FormTextFormat;
   /** Number of lines/rows for the `"multiline"` option of `formTextFormat`. Defaults to `3`. */
   formTextLineCount?: number;
+  /** Maximum length for the text response. */
+  formTextMaximumLength?: number;
   /** Numeric or Int field format. Defaults to `"text"`. */
   formNumberFormat?: FormNumberFormat;
   /** Toggle field format. Defaults to `"switch"`. */
@@ -71,6 +73,12 @@ export interface FormFieldOptions {
    * Defaults to `"default"`.
    */
   formOptionsSortOrder?: FormOptionsSortOrder;
+  /**
+   * Maximum number of options to display for Choice List and Reference List fields.
+   *
+   * Defaults to `30`.
+   */
+  formOptionsLimit?: number;
   /** True if the field is required. Defaults to `false`. */
   formRequired?: boolean;
   /** True if the field is marked as hidden, to hide from users. Defaults to false. */
@@ -91,9 +99,15 @@ export type FormOptionsAlignment = "vertical" | "horizontal";
 
 export type FormOptionsSortOrder = "default" | "ascending" | "descending";
 
+export const FORM_OPTIONS_DEFAULT_LIMIT = 30;
+
+export function getFormOptionsLimit(options: FormFieldOptions): number {
+  return options.formOptionsLimit || FORM_OPTIONS_DEFAULT_LIMIT;
+}
+
 export interface FormAPI {
   getForm(options: GetFormOptions): Promise<Form>;
-  createRecord(options: CreateRecordOptions): Promise<void>;
+  createRecord(options: CreateRecordOptions): Promise<number>;
   createAttachments(options: CreateAttachmentOptions): Promise<number[]>;
 }
 
@@ -138,15 +152,21 @@ export class FormAPIImpl extends BaseAPI implements FormAPI {
     });
   }
 
-  public async createRecord(options: CreateRecordOptions): Promise<void> {
+  public async createRecord(options: CreateRecordOptions): Promise<number> {
     const { tableId, colValues } = options;
-    return this.requestJson(
+    const response = await this.requestJson(
       this._docOrShareUrl(`/tables/${tableId}/records`, options),
       {
         method: "POST",
         body: JSON.stringify({ records: [{ fields: colValues }] }),
       },
     );
+    // If we don't retrieve the record ID, we can reasonably assume the creation has failed
+    // and throw an error.
+    if (!(response?.records?.[0]?.id)) {
+      throw new Error("Record creation failed");
+    }
+    return response.records[0].id;
   }
 
   public async createAttachments(options: CreateAttachmentOptions): Promise<number[]> {

@@ -3,7 +3,9 @@ import { getAppRoot } from "app/server/lib/places";
 import { fromCallback, listenPromise } from "app/server/lib/serverUtils";
 import { fixturesRoot } from "test/server/testUtils";
 
+import * as fs from "fs";
 import * as http from "http";
+import * as https from "https";
 import { AddressInfo, Socket } from "net";
 import * as path from "path";
 
@@ -16,6 +18,7 @@ const TEST_GRIST_HOST = "localtest.datagrist.com";
 export interface Serving {
   url: string;
   shutdown: () => Promise<void>;
+  server: http.Server;
 }
 
 // Adds static files from a directory.
@@ -68,20 +71,39 @@ export async function serveSomething(setup: (app: express.Express) => void, port
   app.set("port", port);
   setup(app);
   const url = `http://localhost:${port}`;
-  return { url, shutdown };
+  return { url, shutdown, server };
+}
+
+export async function serveSomethingSecure(setup: (app: express.Express) => void, port = 0): Promise<Serving> {
+  const app = express();
+  const server = https.createServer({
+    key: fs.readFileSync(path.resolve(fixturesRoot, "saml/saml.key")),
+    cert: fs.readFileSync(path.resolve(fixturesRoot, "saml/saml.crt")),
+  }, app);
+  await listenPromise(server.listen(port));
+
+  async function shutdown() {
+    await fromCallback(cb => server.close(cb));
+  }
+
+  port = (server.address() as AddressInfo).port;
+  app.set("port", port);
+  setup(app);
+  const url = `https://localhost:${port}`;
+  return { url, shutdown, server: server as any };
 }
 
 /**
  * Creates a promise like object that can be resolved from outside.
  */
-export class Defer {
-  private _resolve!: () => void;
+export class Defer<T = void> {
+  private _resolve!: (val: T) => T;
   private _reject!: (err: any) => void;
-  private _promise: Promise<void>;
+  private _promise: Promise<T>;
 
   constructor() {
-    this._promise = new Promise<void>((resolve, reject) => {
-      this._resolve = resolve;
+    this._promise = new Promise<T>((resolve, reject) => {
+      this._resolve = resolve as any;
       this._reject = reject;
     });
   }
@@ -90,8 +112,8 @@ export class Defer {
     return this._promise.then.bind(this._promise);
   }
 
-  public resolve() {
-    this._resolve();
+  public resolve(val: T) {
+    this._resolve(val);
   }
 
   public reject(err: any) {
@@ -142,8 +164,7 @@ export async function startFakeUpdateServer() {
           latestVersion: API.latestVersion,
           isCritical: API.isCritical,
         });
-      }
-      catch (ex) {
+      } catch (ex) {
         next(ex);
       }
     });

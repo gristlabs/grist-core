@@ -117,7 +117,7 @@ describe("DescriptionColumn", function() {
 
     // Now add description through the modal.
     await doubleClickHeader("A", null);
-    assert.isTrue(await popupVisible());
+    assert.isTrue(await popupVisible(1000));
 
     // Name should be disabled.
     assert.equal(await getLabel().getAttribute("disabled"), "true");
@@ -234,7 +234,9 @@ describe("DescriptionColumn", function() {
     await pressClose();
 
     // Make sure popup is gone.
-    assert.isFalse(await popupVisible());
+    await gu.waitToPass(async () => {
+      assert.isFalse(await popupVisible());
+    }, 1000);
     // Make sure column D exists.
     assert.isTrue(await gu.getColumnHeader({ col: "D" }).isDisplayed());
     await gu.undo();
@@ -282,7 +284,9 @@ describe("DescriptionColumn", function() {
     await addColumn();
     await popupIsAt("D");
     await gu.sendKeys(Key.ESCAPE);
-    assert.isFalse(await popupVisible());
+    await gu.waitToPass(async () => {
+      assert.isFalse(await popupVisible());
+    });
     // Column D is still there.
     assert.isTrue(await gu.getColumnHeader({ col: "D" }).isDisplayed());
     await gu.undo();
@@ -291,7 +295,9 @@ describe("DescriptionColumn", function() {
     await addColumn();
     await popupIsAt("D");
     await gu.sendKeys(Key.ENTER);
-    assert.isFalse(await popupVisible());
+    await gu.waitToPass(async () => {
+      assert.isFalse(await popupVisible());
+    });
     assert.isTrue(await gu.getColumnHeader({ col: "D" }).isDisplayed());
     await gu.undo();
   });
@@ -448,7 +454,9 @@ describe("DescriptionColumn", function() {
     await makeCancel();
     await gu.waitForServer();
     // Make sure that there is no tooltip.
-    assert.isFalse(await gu.getColumnHeader({ col: "A" }).find(".test-column-info-tooltip").isPresent());
+    await gu.waitToPass(async () => {
+      assert.isFalse(await gu.getColumnHeader({ col: "A" }).find(".test-column-info-tooltip").isPresent());
+    }, 1000);
   };
 
   it("should support canceling by cancel", async () => {
@@ -496,7 +504,7 @@ describe("DescriptionColumn", function() {
     await gu.sendKeys("ColumnB");
     // Press tab.
     await gu.sendKeys(Key.TAB);
-    await gu.waitForServer();
+    await gu.waitCellFocus(gu.getCell({ col: "C", rowNum: 1 }));
 
     // Make sure it is renamed.
     await gu.getColumnHeader({ col: "ColumnB" }, { waitMs: 100 });
@@ -517,22 +525,20 @@ describe("DescriptionColumn", function() {
     await gu.sendKeys(Key.SHIFT, Key.TAB, Key.NULL);
     await gu.waitForServer();
     // Make sure we are now at column B.
+    await gu.waitCellFocus(await gu.getCell({ col: "ColumnB", rowNum: 1 }));
     await popupIsAt("ColumnB");
     // Make sure the label has focus.
     await waitForFocus("label");
     // Go to column C and from the label.
     await gu.sendKeys(Key.TAB);
-    await driver.sleep(10);
     // Make sure we are now at column C.
     await popupIsAt("ColumnC");
     // Just quick test that shift tab will work.
     await gu.sendKeys(Key.SHIFT, Key.TAB, Key.NULL);
-    await driver.sleep(10);
     // Make sure we are now at column B.
     await popupIsAt("ColumnB");
     // Go to column C and test if the description was saved.
     await gu.sendKeys(Key.TAB);
-    await driver.sleep(10);
     // Make sure we are now at column C.
     await popupIsAt("ColumnC");
     // And it has proper description.
@@ -551,10 +557,12 @@ describe("DescriptionColumn", function() {
     const revert = await gu.begin();
     await doubleClickHeader("E");
     await gu.sendKeys(Key.TAB);
-    assert.isFalse(await popupVisible());
+    await gu.waitToPass(async () => {
+      assert.isFalse(await popupVisible());
+    }, 1000);
 
     await addColumn();
-    assert.isTrue(await popupVisible());
+    assert.isTrue(await popupVisible(1000));
 
     await gu.sendKeys(Key.ESCAPE);
     await gu.waitForServer();
@@ -630,8 +638,7 @@ async function clickTooltip(col: string) {
 async function addDescriptionIsVisible(visible = true) {
   if (visible) {
     assert.isTrue(await driver.find(".test-column-title-add-description").isDisplayed());
-  }
-  else {
+  } else {
     assert.isFalse(await driver.find(".test-column-title-add-description").isPresent());
   }
 }
@@ -639,8 +646,7 @@ async function addDescriptionIsVisible(visible = true) {
 async function descriptionIsVisible(visible = true) {
   if (visible) {
     assert.isTrue(await driver.find(".test-column-title-description").isDisplayed());
-  }
-  else {
+  } else {
     assert.isFalse(await driver.find(".test-column-title-description").isPresent());
   }
 }
@@ -668,20 +674,24 @@ function getLabel() {
   return driver.findWait(".test-column-title-label", 1000);
 }
 
-async function popupVisible() {
+async function popupVisible(timeoutMs = 50) {
   try {
-    return await driver.findWait(".test-column-title-popup", 50).isDisplayed();
-  }
-  catch {
+    return await driver.findWait(".test-column-title-popup", timeoutMs).isDisplayed();
+  } catch {
     return false;
   }
 }
 
 async function popupIsAt(col: string) {
+  // Popups open and close on timers, in no fixed order, so wait for this column's popup to open
+  // and any other column's to close.
+  const header = gu.getColumnHeader({ col });
+  await header.findWait(".g-column-label.weasel-popup-open", 1000);
+  await driver.wait(async () => (await driver.findAll(".test-column-title-popup")).length === 1, 1000);
   // Make sure we are now at column.
   assert.equal(await getLabelText(), col);
   // Make sure that popup is near the column.
-  const headerCRect = await gu.getColumnHeader({ col }).getRect();
+  const headerCRect = await header.getRect();
   const popup = await driver.find(".test-column-title-popup").getRect();
   assert.isAtLeast(popup.x, headerCRect.x - 2);
   assert.isBelow(popup.x, headerCRect.x + 2);

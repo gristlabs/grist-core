@@ -14,54 +14,46 @@
  *    )
  */
 import { allCommands } from "app/client/components/commands";
-import { beaconOpenMessage } from "app/client/lib/helpScout";
 import { makeT } from "app/client/lib/localization";
 import { AppModel } from "app/client/models/AppModel";
-import { testId, theme, vars } from "app/client/ui2018/cssVars";
-import { colorIcon, icon } from "app/client/ui2018/icons";
+import { hoverTooltip } from "app/client/ui/tooltips";
+import { createVersionFooter } from "app/client/ui/VersionFooter";
+import { colors, testId, theme, vars } from "app/client/ui2018/cssVars";
+import { icon } from "app/client/ui2018/icons";
 import { unstyledButton } from "app/client/ui2018/unstyled";
 import { visuallyHidden } from "app/client/ui2018/visuallyHidden";
 import { commonUrls, isFeatureEnabled } from "app/common/gristUrls";
-import { getGristConfig } from "app/common/urlUtils";
+import { tokens } from "app/common/ThemePrefs";
 
 import { dom, DomContents, Observable, styled } from "grainjs";
 
 const t = makeT("LeftPanelCommon");
 
 /**
- * Creates the "help tools", a button/link to open HelpScout beacon, and one to open the
- * HelpCenter in a new tab.
+ * Creates the "help tools": a link to open the Help Center in a new tab.
  */
-export function createHelpTools(appModel: AppModel): DomContents {
+export function createHelpTools(): DomContents {
   if (!isFeatureEnabled("helpCenter")) {
     return [];
   }
-  const { deploymentType } = getGristConfig();
-  return cssSplitPageEntry(
-    cssPageEntryMain(
-      cssPageLink(cssPageIcon("Help"),
-        cssLinkText(t("Help Center")),
-        dom.cls("tour-help-center"),
-        deploymentType === "saas" ?
-          dom.on("click", () => beaconOpenMessage({ appModel })) :
-          { href: commonUrls.help, target: "_blank" },
-        testId("left-feedback"),
-      ),
-    ),
-    cssPageEntrySmall(
-      cssPageLink(cssPageIcon("FieldLink"),
-        { "href": commonUrls.help, "aria-label": t("Help Center"), "target": "_blank" },
-      ),
+  return cssPageEntry(
+    cssPageLink(cssPageIcon("Help"),
+      cssLinkText(t("Help Center")),
+      cssExternalLinkIcon("FieldLink"),
+      dom.cls("tour-help-center"),
+      { href: commonUrls.help, target: "_blank" },
+      testId("left-feedback"),
     ),
   );
 }
 
-export function createAccessibilityTools(): DomContents {
+export function createAccessibilityTools(appModel: AppModel): DomContents {
   // The accessibility is sometimes not available, make sure to not render the button in that case
   // (e.g. when rendering error pages)
   if (!allCommands.accessibility) {
     return [];
   }
+
   return cssPageEntry(
     cssPageButton(
       cssPageIcon("Accessibility"),
@@ -69,6 +61,16 @@ export function createAccessibilityTools(): DomContents {
       visuallyHidden(t("Accessibility")),
       // hide the visible text from screen readers to prevent duplicate labels with the visually hidden one
       cssLinkText(t("Accessibility"), { "aria-hidden": "true" }),
+      dom.maybe(appModel.screenReaderMode, () => {
+        return [
+          visuallyHidden(t("(Screen reader improvements enabled)")),
+          cssContextIcon(
+            "VolumeUp",
+            testId("accessibility-shortcut-sr-icon"),
+            hoverTooltip(t("Screen reader improvements enabled")),
+          ),
+        ];
+      }),
       cssKeyboardShortcut(
         "F4",
         testId("accessibility-shortcut-keys"),
@@ -90,10 +92,11 @@ export function leftPanelBasic(appModel: AppModel, panelOpen: Observable<boolean
       cssTools(
         cssTools.cls("-collapsed", use => !use(panelOpen)),
         cssSpacer(),
-        createHelpTools(appModel),
-        createAccessibilityTools(),
+        createHelpTools(),
+        createAccessibilityTools(appModel),
       ),
     ),
+    createVersionFooter(panelOpen),
   );
 }
 
@@ -223,6 +226,25 @@ export const cssPageIcon = styled(icon, `
   }
 `);
 
+const cssContextIcon = styled(icon, `
+  width: 18px;
+  height: 18px;
+  margin-left: 4px;
+  --icon-color: currentColor;
+  .${cssTools.className}-collapsed & {
+    display: none;
+  }
+`);
+
+// A hint that the link opens elsewhere, placed like the F4 hint on the Accessibility row.
+const cssExternalLinkIcon = styled(icon, `
+  margin-left: auto;
+  margin-right: 16px;
+  .${cssTools.className}-collapsed & {
+    display: none;
+  }
+`);
+
 export const cssKeyboardShortcut = styled("span", `
   margin-left: auto;
   margin-right: 16px;
@@ -240,14 +262,6 @@ export const cssKeyboardShortcut = styled("span", `
     right: 3px;
     margin: 0;
     font-size: 0.8em;
-  }
-`);
-
-export const cssPageColorIcon = styled(colorIcon, `
-  flex: none;
-  margin-right: var(--page-icon-margin, 8px);
-  .${cssTools.className}-collapsed & {
-    margin-right: 0;
   }
 `);
 
@@ -306,4 +320,26 @@ export const cssMenuTrigger = styled(unstyledButton, `
   .${cssPageEntry.className}-selected &:hover, .${cssPageEntry.className}-selected &.weasel-popup-open {
     background-color: ${theme.pageOptionsSelectedHoverBg};
   }
+`);
+
+export const cssPill = styled("div", `
+  display: block;
+  flex: none;
+  padding: 2px 4px;
+  margin: 0 8px;
+  border-radius: 4px;
+  line-height: normal;
+  font-size: ${vars.smallFontSize};
+  background-color: ${colors.orange};
+  color: white;
+`);
+
+export const cssChangeDot = styled("span", `
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: ${tokens.warningLight};
+  margin-left: 6px;
+  vertical-align: baseline;
 `);

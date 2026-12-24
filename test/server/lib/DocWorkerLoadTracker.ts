@@ -2,6 +2,7 @@ import { getDocWorkerMap } from "app/gen-server/lib/DocWorkerMap";
 import { IMemoryLoadEstimator } from "app/server/lib/DocManager";
 import { Deps, DocWorkerLoadTracker } from "app/server/lib/DocWorkerLoadTracker";
 import { DocWorkerInfo, IDocWorkerMap } from "app/server/lib/DocWorkerMap";
+import { gristDocWorkerLoadRatio, gristDocWorkerMemoryUsedBytes } from "app/server/lib/metrics";
 
 import fs from "node:fs/promises";
 
@@ -63,8 +64,7 @@ describe("DocWorkerLoadTracker", function() {
         registerCleanup(cleanup);
         Deps[depsProperty] = path;
         await fs.writeFile(path, value.toString(), "utf-8");
-      }
-      else {
+      } else {
         Deps[depsProperty] = undefined;
       }
     }
@@ -132,30 +132,82 @@ describe("DocWorkerLoadTracker", function() {
   });
 
   describe("interval runner", function() {
-    let getLoadStub: sinon.SinonStub;
+    let readLoadStub: sinon.SinonStub;
     let setWorkerLoadStub: sinon.SinonStub;
+    let recordWorkerAliveStub: sinon.SinonStub;
+    let isWorkerRegisteredStub: sinon.SinonStub;
+    let addWorkerStub: sinon.SinonStub;
+    let setWorkerAvailabilityStub: sinon.SinonStub;
     let logErrorStub: sinon.SinonStub;
     beforeEach(function() {
-      getLoadStub = sandbox.stub(docWorkerLoadTracker, "getLoad").resolves(0);
+      readLoadStub = sandbox.stub(docWorkerLoadTracker as any, "_readLoad")
+        .resolves({ loadRatio: 0, memoryUsedMB: 0, memoryTotalMB: Infinity });
       setWorkerLoadStub = sandbox.stub(docWorkerMap, "setWorkerLoad").resolves(undefined);
+      recordWorkerAliveStub = sandbox.stub(docWorkerMap, "recordWorkerAlive").resolves(undefined);
+      isWorkerRegisteredStub = sandbox.stub(docWorkerMap, "isWorkerRegistered").resolves(true);
+      addWorkerStub = sandbox.stub(docWorkerMap, "addWorker").resolves(undefined);
+      setWorkerAvailabilityStub = sandbox.stub(docWorkerMap, "setWorkerAvailability").resolves(undefined);
       logErrorStub = sandbox.stub(docWorkerLoadTracker["_log"], "error").returns(undefined);
     });
 
     const triggerTimer = () => docWorkerLoadTracker["_interval"]["_onTimeoutTriggered"]();
 
     it("should update the worker load when the timer is triggered", async function() {
-      getLoadStub.resolves(0.42);
+      readLoadStub.resolves({ loadRatio: 0.42, memoryUsedMB: 168, memoryTotalMB: 400 });
       await triggerTimer();
-      assert.equal(setWorkerLoadStub.callCount, 1, "setWorkerLoad should have been called to update the load value");
-      assert.deepEqual(setWorkerLoadStub.firstCall.args, [docWorkerInfoMap, 0.42]);
+      assert.equal(setWorkerLoadStub.callCount, 1,
+        "setWorkerLoad should have been called to update the load value");
+      // The word that a worker is running rides along with its load, rather than costing a call
+      // of its own.
+      assert.deepEqual(setWorkerLoadStub.firstCall.args,
+        [docWorkerInfoMap, 0.42]);
+      assert.equal(recordWorkerAliveStub.callCount, 0);
+      assert.deepEqual((await gristDocWorkerLoadRatio.get()).values.map(v => v.value), [0.42]);
+      assert.deepEqual((await gristDocWorkerMemoryUsedBytes.get()).values.map(v => v.value),
+        [168 * 1024 ** 2]);
     });
 
     it("should log an error when the worker load cannot be computed", async function() {
       const error = new Error("an error");
-      getLoadStub.rejects(error);
+      readLoadStub.rejects(error);
       await triggerTimer();
       assert.equal(setWorkerLoadStub.callCount, 0, "setWorkerLoad should not have been called");
       assert.include(logErrorStub.firstCall.args, error, "the error should have been logged");
+      // Still running, whatever its memory files say. A worker that cannot measure itself must
+      // not read as one that has stopped, which is an invitation to deregister it.
+      assert.deepEqual(recordWorkerAliveStub.firstCall?.args, [docWorkerInfoMap.id]);
+    });
+
+    it("should put a worker that has left the worker pool back into it", async function() {
+      isWorkerRegisteredStub.resolves(false);
+
+      await triggerTimer();
+
+      assert.deepEqual(addWorkerStub.firstCall?.args, [docWorkerInfoMap]);
+      assert.deepEqual(setWorkerAvailabilityStub.firstCall?.args, [docWorkerInfoMap.id, true]);
+      assert.equal(setWorkerLoadStub.callCount, 1);
+      sinon.assert.callOrder(addWorkerStub, setWorkerAvailabilityStub, setWorkerLoadStub);
+    });
+
+    it("should leave a worker that is still in the worker pool alone", async function() {
+      await triggerTimer();
+
+      assert.equal(addWorkerStub.callCount, 0);
+      assert.equal(setWorkerAvailabilityStub.callCount, 0);
+      assert.equal(setWorkerLoadStub.callCount, 1);
+    });
+
+    it("should put a worker back even when it cannot measure its load", async function() {
+      isWorkerRegisteredStub.resolves(false);
+      const error = new Error("an error");
+      readLoadStub.rejects(error);
+
+      await triggerTimer();
+
+      assert.equal(addWorkerStub.callCount, 1);
+      assert.equal(setWorkerAvailabilityStub.callCount, 1);
+      assert.equal(setWorkerLoadStub.callCount, 0);
+      assert.deepEqual(recordWorkerAliveStub.firstCall?.args, [docWorkerInfoMap.id]);
     });
   });
 });

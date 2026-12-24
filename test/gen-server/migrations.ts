@@ -64,6 +64,14 @@ import { DocDisabledAt1759434763338
 as DocDisabledAt } from "app/gen-server/migration/1759434763338-DocDisabledAt";
 import { OAuthClientsAndGrants1764872085347
 as OAuthClientsAndGrants } from "app/gen-server/migration/1764872085347-OAuthClientsAndGrants";
+import { OAuthGrantSettingsAndLastUsedAt1777897588904
+as OAuthGrantSettingsAndLastUsedAt,
+} from "app/gen-server/migration/1777897588904-OAuthGrantSettingsAndLastUsedAt";
+import { UserDisabledReason1786377549593
+as UserDisabledReason } from "app/gen-server/migration/1786377549593-UserDisabledReason";
+import { Syncs1793020079519 as Syncs } from "app/gen-server/migration/1793020079519-Syncs";
+import { DeleteInconsistentAliases1797243828673
+as DeleteInconsistentAliases } from "app/gen-server/migration/1797243828673-DeleteInconsistentAliases";
 import { withSqliteForeignKeyConstraintDisabled } from "app/server/lib/dbUtils";
 import { addSeedData, createInitialDb, removeConnection, setUpDB } from "test/gen-server/seed";
 import { EnvironmentSnapshot } from "test/server/testUtils";
@@ -81,15 +89,15 @@ const migrations = [Initial, Login, PinDocs, UserPicture, DisplayEmail, DisplayE
   Forks, ForkIndexes, ActivationPrefs, AssistantLimit, Shares, BillingFeatures,
   UserLastConnection, ActivationEnabled, Configs, LoginsEmailsIndex, GracePeriod,
   UserCreatedAt, DocPref, GroupUsersCreatedAt, GroupTypes, UserUnsubscribeKey,
-  UserDisabledAt, ServiceAccounts, DocDisabledAt, OAuthClientsAndGrants];
+  UserDisabledAt, ServiceAccounts, DocDisabledAt, OAuthClientsAndGrants,
+  OAuthGrantSettingsAndLastUsedAt, UserDisabledReason, Syncs, DeleteInconsistentAliases];
 
 // Assert that the "members" acl rule and group exist (or not).
 function assertMembersGroup(org: Organization, exists: boolean) {
   const memberAcl = org.aclRules.find(_aclRule => _aclRule.group.name === roles.MEMBER);
   if (!exists) {
     assert.isUndefined(memberAcl);
-  }
-  else {
+  } else {
     assert.isDefined(memberAcl);
     assert.equal(memberAcl!.permissions, Permissions.VIEW);
     assert.isDefined(memberAcl!.group);

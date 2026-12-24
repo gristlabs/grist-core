@@ -1,7 +1,7 @@
 import * as gu from "test/nbrowser/gristUtils";
 import { setupTestSuite } from "test/nbrowser/testUtils";
 
-import { assert, driver, Key, stackWrapFunc, WebElement } from "mocha-webdriver";
+import { assert, driver, Key, stackWrapFunc, until, WebElement } from "mocha-webdriver";
 
 const normalFont = { bold: false, underline: false, italic: false, strikethrough: false };
 const bold = true;
@@ -68,6 +68,16 @@ function getEditModeChoiceLabels() {
   return driver.findAll(".test-right-panel .test-tokenfield-token input", el => el.value());
 }
 
+// Wait until the config editor's input holds focus, so keystrokes aren't dropped after opening it.
+async function waitForChoiceListEditFocus() {
+  await gu.waitForEditorFocus(".test-choice-list-entry .test-tokenfield .test-tokenfield-input");
+}
+
+async function enterChoiceListEditMode() {
+  await driver.find(".test-choice-list-entry").click();
+  await waitForChoiceListEditFocus();
+}
+
 function getEditModeFillColors() {
   return driver.findAll(
     ".test-right-panel .test-tokenfield-token .test-color-button",
@@ -125,13 +135,31 @@ async function renameEntry(from: string, to: string) {
 }
 
 async function clickEntry(label: string) {
-  const entry = await driver.findWait(`.test-choice-list-entry .test-token-label[value='${label}']`, 100);
+  const selector = `.test-choice-list-entry .test-token-label[value='${label}']`;
+  const entry = await driver.findWait(selector, 100);
   await entry.click();
+  // Clicking the label is what focuses it and selects its text. Keys sent before that lands go
+  // to whatever held the focus before, and the rename silently does not happen.
+  await gu.waitForEditorFocus(selector);
+}
+
+/**
+ * Reads the ChoiceList column after a page switch, which renders the section before its rows, so
+ * this waits rather than reading once.
+ */
+async function assertFilteredCells(expected: string[]) {
+  await gu.waitToPass(async () =>
+    assert.deepEqual(await gu.getVisibleGridCells({ rowNums: [1, 2, 3], cols: ["ChoiceList"] }), expected));
 }
 
 async function saveChoiceEntries() {
-  await driver.find(".test-choice-list-entry-save").click();
+  await driver.find(".test-choice-list-entry-save").doClick();
+  await waitForLeavingEditionMode();
   await gu.waitForServer();
+}
+
+async function waitForLeavingEditionMode() {
+  await driver.wait(async () => (await driver.findAll(".test-choice-list-entry-save")).length === 0);
 }
 
 describe("ChoiceList", function() {
@@ -199,8 +227,8 @@ describe("ChoiceList", function() {
 
     // Enter by typing into an empty cell: valid value, invalue value, then check the editor.
     await gu.getCell({ rowNum: 1, col: "B" }).click();
-    await driver.sendKeys("Gre", Key.ENTER);
-    await driver.sendKeys("fake", Key.ENTER);
+    await gu.enterCell("Gre");
+    await gu.enterCell("fake");
     assert.deepEqual(await getEditorTokens(), ["Green", "fake"]);
     assert.deepEqual(await getEditorTokensIsInvalid(), [false, true]);
     assert.deepEqual(
@@ -219,8 +247,9 @@ describe("ChoiceList", function() {
 
     // Type invalid value, then select from dropdown valid
     await gu.getCell({ rowNum: 1, col: "B" }).click();
-    await driver.sendKeys("fake", Key.ENTER);
+    await gu.enterCell("fake");
     await getEditorInput().click();
+    await gu.autocomplete.wait("");
     const blueChoice = await driver.findContent(".test-autocomplete li", /Blue/);
     assert.equal(
       await blueChoice.find(".test-choice-list-editor-item-label").getCssValue("background-color"),
@@ -260,7 +289,8 @@ describe("ChoiceList", function() {
     );
 
     // Enter to edit. Enter token, remove two tokens, with a key and with an x-click.
-    await gu.getCell({ rowNum: 1, col: "B" }).click();
+    const cell = await gu.getCell({ rowNum: 1, col: "B" }).doClick();
+    await gu.waitCellFocus(cell);
     await driver.sendKeys(Key.ENTER);
     assert.deepEqual(await getEditorTokens(), ["fake", "Blue", "Black"]);
     await driver.sendKeys("Gre", Key.TAB);
@@ -280,7 +310,7 @@ describe("ChoiceList", function() {
 
     // Start typing to replace content with a token; check values.
     await gu.getCell({ rowNum: 1, col: "B" }).click();
-    await driver.sendKeys("foo");
+    await gu.enterCell(["foo"], { validate: false });
     assert.deepEqual(await getEditorTokens(), []);
     assert.equal(await getEditorInput().value(), "foo");
     await driver.sendKeys(Key.TAB);
@@ -294,11 +324,13 @@ describe("ChoiceList", function() {
 
     // Double-click to open dropdown and select a token.
     await driver.withActions(a => a.doubleClick(gu.getCell({ rowNum: 1, col: "B" })));
+    await gu.autocomplete.wait("");
     await driver.findContent(".test-autocomplete li", /Black/).click();
     assert.deepEqual(await getEditorTokens(), ["Blue", "Green", "Black"]);
 
     // Click away to save: new token should be added.
     await gu.getCell({ rowNum: 2, col: "B" }).click();
+    await gu.waitAppFocus();
     await gu.waitForServer();
     assert.equal(await driver.find(".cell_editor").isPresent(), false);
     assert.equal(await gu.getCell({ rowNum: 1, col: "B" }).getText(), "Blue\nGreen\nBlack");
@@ -314,9 +346,9 @@ describe("ChoiceList", function() {
       }],
     ]);
     await gu.getCell({ rowNum: 1, col: "Accents" }).click();
-    await driver.sendKeys("Ade", Key.ENTER);
-    await driver.sendKeys("Agne", Key.ENTER);
-    await driver.sendKeys("Ame", Key.ENTER);
+    await gu.enterCell(["Ade", Key.ENTER]);
+    await gu.enterCell(["Agne", Key.ENTER]);
+    await gu.enterCell(["Ame", Key.ENTER]);
     assert.deepEqual(await getEditorTokens(), ["Adélaïde", "Agnès", "Amélie"]);
   });
 
@@ -334,6 +366,7 @@ describe("ChoiceList", function() {
 
     // Hit enter, click to delete a token, save.
     await gu.getCell({ rowNum: 1, col: "B" }).click();
+    await gu.waitAppFocus();
     await driver.sendKeys(Key.ENTER);
     await driver.sendKeys(Key.BACK_SPACE);
     await driver.sendKeys(Key.ENTER);
@@ -345,9 +378,8 @@ describe("ChoiceList", function() {
     ]);
 
     // Type a couple new tokens.
-    await gu.getCell({ rowNum: 1, col: "B" }).click();
-    await driver.sendKeys(Key.ENTER);
-    await driver.sendKeys("fake", Key.TAB, "Bla", Key.TAB);
+    await gu.getCell({ rowNum: 1, col: "B" }).doClick();
+    await gu.enterCell(["fake", Key.TAB, "Bla", Key.TAB], { clear: false });
 
     // Enter to save; check formula got updated
     await driver.sendKeys(Key.ENTER);
@@ -357,7 +389,8 @@ describe("ChoiceList", function() {
     ]);
 
     // Hit delete. ChoiceList cell and formula should clear.
-    await gu.getCell({ rowNum: 1, col: "B" }).click();
+    const cell = await gu.getCell({ rowNum: 1, col: "B" }).doClick();
+    await gu.waitCellFocus(cell);
     await driver.sendKeys(Key.DELETE);
     await gu.waitForServer();
     assert.deepEqual(await gu.getVisibleGridCells({ rowNums: [1, 2, 3], cols: ["B", "C"] }), [
@@ -380,8 +413,12 @@ describe("ChoiceList", function() {
     // Select a token from autocomplete
     const cell = gu.getCell({ rowNum: 1, col: "B" });
     assert.equal(await cell.getText(), "");
+    await gu.waitCellFocus(cell);
     await cell.click();
+    await gu.waitAppFocus();
     await driver.sendKeys(Key.ENTER);
+    await gu.waitForCellEditor();
+    await gu.autocomplete.wait("");
     await driver.findContent(".test-autocomplete li", /Green/).click();
     assert.deepEqual(await getEditorTokens(), ["Green"]);
 
@@ -395,6 +432,7 @@ describe("ChoiceList", function() {
 
     // Type another token, and click the "+" button in autocomplete. New token should be valid.
     await driver.sendKeys("Apricot");
+    await gu.autocomplete.wait("Apricot");
     const newChoice = await driver.find(".test-autocomplete .test-choice-list-editor-new-item");
     assert.equal(await newChoice.getText(), "Apricot");
     assert.equal(
@@ -405,7 +443,7 @@ describe("ChoiceList", function() {
       await newChoice.find(".test-choice-list-editor-item-label").getCssValue("color"),
       DEFAULT_TEXT,
     );
-    await driver.find(".test-autocomplete .test-choice-list-editor-new-item").click();
+    await newChoice.click();
     assert.deepEqual(await getEditorTokens(), ["Green", "Orange", "Apricot"]);
     assert.deepEqual(await getEditorTokensIsInvalid(), [false, true, false]);
     assert.deepEqual(
@@ -500,7 +538,8 @@ describe("ChoiceList", function() {
     );
 
     // Open a cell to see the actual tags.
-    await gu.getCell({ rowNum: 3, col: "A" }).click();
+    const cell = await gu.getCell({ rowNum: 3, col: "A" }).doClick();
+    await gu.waitCellFocus(cell);
     await driver.sendKeys(Key.ENTER);
     assert.deepEqual(await getEditorTokens(), ["Foo", "Bar;Baz!", "Qux, quux corge", "80's"]);
     assert.deepEqual(await getEditorTokensIsInvalid(), [false, false, false, false]);
@@ -545,9 +584,9 @@ describe("ChoiceList", function() {
 
     // Add some more values to this columm.
     await gu.getCell({ rowNum: 2, col: "B" }).click();
-    await driver.sendKeys("Black", Key.ENTER, Key.ENTER);
+    await gu.enterCell(["Black", Key.ENTER, Key.ENTER]);
     await gu.waitForServer();
-    await driver.sendKeys("Green", Key.ENTER, Key.ENTER);
+    await gu.enterCell(["Green", Key.ENTER, Key.ENTER]);
     await gu.waitForServer();
     assert.deepEqual(await gu.getVisibleGridCells({ rowNums: [1, 2, 3], cols: ["B"] }), [
       "Green\nOrange\nApricot",
@@ -595,6 +634,7 @@ describe("ChoiceList", function() {
       ],
     );
     await gu.getCell({ rowNum: 1, col: "B" }).click();
+    await gu.waitAppFocus();
     await driver.sendKeys(Key.ENTER);
     assert.deepEqual(await getEditorTokens(), ["Green", "Orange", "Apricot"]);
     assert.deepEqual(await getEditorTokensIsInvalid(), [false, true, false]);
@@ -611,14 +651,13 @@ describe("ChoiceList", function() {
 
   it("should allow setting choice style", async function() {
     // Open the choice editor.
-    await driver.find(".test-choice-list-entry").click();
-    await gu.waitAppFocus(false);
+    await enterChoiceListEditMode();
 
     // Change 'Apricot' to a light shade of orange with purple text.
     const [greenColorBtn, , , apricotColorBtn] = await driver
       .findAll(".test-tokenfield .test-color-button");
     await apricotColorBtn.click();
-    await gu.setColor(driver.find(".test-fill-input"), "rgb(254, 204, 129)");
+    await gu.setColor(driver.findWait(".test-fill-input",  1000), "rgb(254, 204, 129)");
     await gu.setColor(driver.find(".test-text-input"), "rgb(70, 13, 129)");
     await gu.setFont("bold", true);
     await gu.setFont("italic", true);
@@ -626,7 +665,7 @@ describe("ChoiceList", function() {
 
     // Change 'Green' to a darker shade with white text.
     await greenColorBtn.click();
-    await gu.setColor(driver.find(".test-fill-input"), "rgb(18, 110, 14)");
+    await gu.setColor(driver.findWait(".test-fill-input", 1000), "rgb(18, 110, 14)");
     await gu.setColor(driver.find(".test-text-input"), "rgb(255, 255, 255)");
     await gu.setFont("strikethrough", true);
     await gu.setFont("underline", true);
@@ -671,16 +710,14 @@ describe("ChoiceList", function() {
   it("should discard changes on cancel", async function() {
     for (const method of ["button", "shortcut"]) {
       // Open the editor.
-      await driver.find(".test-choice-list-entry").click();
-      await gu.waitAppFocus(false);
+      await enterChoiceListEditMode();
 
       // Delete 'Apricot', then cancel the change.
       await gu.sendKeys(Key.BACK_SPACE);
       assert.deepEqual(await getEditModeChoiceLabels(), ["Green", "Blue", "Black"]);
       if (method === "button") {
         await driver.find(".test-choice-list-entry-cancel").click();
-      }
-      else {
+      } else {
         await gu.sendKeys(Key.ESCAPE);
       }
 
@@ -691,8 +728,7 @@ describe("ChoiceList", function() {
 
   it("should support undo/redo shortcuts in the choice config editor", async function() {
     // Open the choice editor.
-    await driver.find(".test-choice-list-entry").click();
-    await gu.waitAppFocus(false);
+    await enterChoiceListEditMode();
 
     // Add a few choices.
     await driver.sendKeys("Foo", Key.ENTER, "Bar", Key.ENTER, "Baz", Key.ENTER);
@@ -717,19 +753,25 @@ describe("ChoiceList", function() {
     const [, , , apricotColorBtn] = await driver
       .findAll(".test-tokenfield .test-color-button");
     await apricotColorBtn.click();
-    await gu.setColor(driver.find(".test-fill-input"), "rgb(255, 255, 255)");
+    await gu.setColor(driver.findWait(".test-fill-input", 1000), "rgb(255, 255, 255)");
     await gu.setColor(driver.find(".test-text-input"), "rgb(0, 0, 0)");
     await gu.setFont("bold", false);
     await gu.setFont("italic", false);
     await gu.setFont("underline", true);
 
     await driver.sendKeys(Key.ENTER);
-    assert.deepEqual(await getEditModeFillColors(), [DARK_GREEN_FILL, BLUE_FILL,  BLACK_FILL, WHITE_FILL]);
-    assert.deepEqual(await getEditModeTextColors(), [WHITE_TEXT,      BLACK_TEXT, WHITE_TEXT, BLACK_TEXT]);
-    assert.deepEqual(await getEditModeFontOptions(), [{ bold, underline, strikethrough }, {}, {}, { underline }]);
+    await gu.waitAppFocus(false);
+    // These getters find the tokens then read them one at a time, so a re-render in between
+    // raises "stale element not found". They read the same tokens, so they retry together.
+    await gu.waitToPass(async () => {
+      assert.deepEqual(await getEditModeFillColors(), [DARK_GREEN_FILL, BLUE_FILL,  BLACK_FILL, WHITE_FILL]);
+      assert.deepEqual(await getEditModeTextColors(), [WHITE_TEXT,      BLACK_TEXT, WHITE_TEXT, BLACK_TEXT]);
+      assert.deepEqual(await getEditModeFontOptions(), [{ bold, underline, strikethrough }, {}, {}, { underline }]);
+    }, 1000);
 
     // Undo, then re-do, verifying after each invocation
     await driver.find(".test-choice-list-entry .test-tokenfield .test-tokenfield-input").click();
+    await waitForChoiceListEditFocus();
     await gu.sendKeys(Key.chord(modKey, "z"));
     assert.deepEqual(await getEditModeFillColors(), [DARK_GREEN_FILL, BLUE_FILL, BLACK_FILL, APRICOT_FILL]);
     assert.deepEqual(await getEditModeTextColors(), [WHITE_TEXT, BLACK_TEXT, WHITE_TEXT, APRICOT_TEXT]);
@@ -741,6 +783,10 @@ describe("ChoiceList", function() {
   });
 
   it("should support rich copy/paste in the choice config editor", async function() {
+    // This test keeps editing the config editor the previous test left open;
+    // make sure its input holds focus before typing into it.
+    await waitForChoiceListEditFocus();
+
     // Remove all choices
     const modKey = await gu.modKey();
     await gu.sendKeys(Key.chord(modKey, "a"), Key.BACK_SPACE);
@@ -784,7 +830,7 @@ describe("ChoiceList", function() {
     await gu.setType(gu.exactMatch("Choice List"));
     const cell = await gu.getCell("ChoiceList", 1);
     await cell.click();
-    await gu.sendKeys("foo");
+    await gu.enterCell(["foo"], { validate: false });
     const plus = await driver.findWait(".test-choice-list-editor-new-item", 100);
     await plus.click();
     await gu.sendKeys(Key.ENTER);
@@ -797,7 +843,7 @@ describe("ChoiceList", function() {
     await gu.setType(gu.exactMatch("Choice"));
     const cell = await gu.getCell("Choice", 1);
     await cell.click();
-    await gu.sendKeys("foo");
+    await gu.enterCell(["foo"], { validate: false });
     const plus = await driver.findWait(".test-choice-editor-new-item", 100);
     await plus.click();
     await gu.waitForServer();
@@ -810,14 +856,14 @@ describe("ChoiceList", function() {
       const editorDashedName = columnName.toLowerCase().replace(/list/, "-list");
       // Add two new options: one, two.
       await gu.getCell(columnName, 2).click();
-      await gu.sendKeys("one");
+      await gu.enterCell(["one"], { validate: false });
       await driver.findWait(`.test-${editorDashedName}-editor-new-item`, 300).click();
       if (columnName === "ChoiceList") {
         await gu.sendKeys(Key.ENTER);
       }
       await gu.waitForServer();
       await gu.getCell(columnName, 3).click();
-      await gu.sendKeys("two");
+      await gu.enterCell(["two"], { validate: false });
       await driver.findWait(`.test-${editorDashedName}-editor-new-item`, 300).click();
       if (columnName === "ChoiceList") {
         await gu.sendKeys(Key.ENTER);
@@ -889,8 +935,12 @@ describe("ChoiceList", function() {
       await editChoiceEntries();
       const [barColor] = await driver.findAll(".test-tokenfield .test-color-button");
       await barColor.click();
-      await gu.setColor(driver.find(".test-text-input"), "rgb(70, 13, 129)");
+      await gu.setColor(driver.findWait(".test-text-input", 1000), "rgb(70, 13, 129)");
       await driver.sendKeys(Key.ENTER);
+
+      // Avoid a "StaleElementReferenceError" when calling renameEntry below
+      await driver.wait(until.stalenessOf(barColor));
+
       await renameEntry("bar", "foo");
       await saveChoiceEntries();
       await editChoiceEntries();
@@ -913,12 +963,14 @@ describe("ChoiceList", function() {
   it("should allow renaming multiple tokens on ChoiceList", gu.revertChanges(async function() {
     // Work on ChoiceList column, add one new option "one"
     await gu.getCell("ChoiceList", 2).click();
-    await gu.sendKeys("one");
+    await gu.enterCell(["one"], { validate: false });
     await driver.findWait(`.test-choice-list-editor-new-item`, 300).click();
     await gu.sendKeys(Key.ENTER);
     await gu.waitForServer();
     await gu.getCell("ChoiceList", 3).click();
-    await gu.sendKeys("one", Key.ENTER, "foo", Key.ENTER);
+    // The third Enter closes the editor. Without it nothing is sent, so the wait for the server
+    // waits for nothing and the cell is written, with its old names, after the rename below.
+    await gu.enterCell(["one", Key.ENTER, "foo", Key.ENTER, Key.ENTER]);
     await gu.waitForServer();
 
     // Make sure right panel is open and has right focus.
@@ -946,11 +998,11 @@ describe("ChoiceList", function() {
 
     // Work on ChoiceList column, add two new options: one, two
     await gu.getCell("ChoiceList", 2).click();
-    await gu.sendKeys("one");
+    await gu.enterCell(["one"], { validate: false });
     await driver.findWait(`.test-choice-list-editor-new-item`, 300).click();
     await gu.sendKeys(Key.ENTER);
     await gu.getCell("ChoiceList", 3).click();
-    await gu.sendKeys("one", Key.ENTER, "foo", Key.ENTER, Key.ENTER);
+    await gu.enterCell(["one", Key.ENTER, "foo", Key.ENTER, Key.ENTER], { validate: false });
     await gu.waitForServer();
     // Make sure column looks like this:
     assert.deepEqual(await gu.getVisibleGridCells({ rowNums: [1, 2, 3, 4], cols: ["ChoiceList"] }), [
@@ -972,37 +1024,21 @@ describe("ChoiceList", function() {
 
     // Go back to Table1
     await gu.getPageItem("Table1").click();
-    // Make sure grid is filtered
-    assert.deepEqual(await gu.getVisibleGridCells({ rowNums: [1, 2, 3], cols: ["ChoiceList"] }), [
-      "one",
-      "one\nfoo",
-      "", // new row
-    ]);
+    // Make sure grid is filtered.
+    await assertFilteredCells(["one", "one\nfoo", ""]);
     // Rename one to five, foo to bar
     await editChoiceEntries();
     await renameEntry("one", "five");
     await renameEntry("foo", "bar");
     await saveChoiceEntries();
     // Make sure that there are still two records - filter should be changed to new values.
-    assert.deepEqual(await gu.getVisibleGridCells({ rowNums: [1, 2, 3], cols: ["ChoiceList"] }), [
-      "five",
-      "five\nbar",
-      "", // new row
-    ]);
+    await assertFilteredCells(["five", "five\nbar", ""]);
     // Make sure that it also renamed filters in diffrent section.
     await gu.getPageItem("Table1 (copy)").click();
-    assert.deepEqual(await gu.getVisibleGridCells({ rowNums: [1, 2, 3], cols: ["ChoiceList"] }), [
-      "five",
-      "five\nbar",
-      "", // new row
-    ]);
+    await assertFilteredCells(["five", "five\nbar", ""]);
     // Go back to previous names, filter still should work.
     await gu.undo();
-    assert.deepEqual(await gu.getVisibleGridCells({ rowNums: [1, 2, 3], cols: ["ChoiceList"] }), [
-      "one",
-      "one\nfoo",
-      "", // new row
-    ]);
+    await assertFilteredCells(["one", "one\nfoo", ""]);
   },
   // Test if the column is reverted to state before the test
   () => gu.getVisibleGridCells({ rowNums: [1, 2, 3], cols: ["ChoiceList"] })));

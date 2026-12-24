@@ -19,11 +19,6 @@ export interface PluginDirectories {
    * Directory where user installed plugins are located.
    */
   readonly installed?: string;
-  /**
-   * Yet another option, for plugins that are included
-   * during a build but not part of the codebase itself.
-   */
-  readonly bundled?: string;
 }
 
 /**
@@ -49,12 +44,10 @@ export class PluginManager {
    * @param {string} userRoot: path to user's grist directory; `null` is allowed, to only uses built in plugins.
    *
    */
-  public constructor(public appRoot?: string, userRoot?: string,
-    public bundledRoot?: string) {
+  public constructor(public appRoot?: string, userRoot?: string) {
     this._dirs = {
       installed: userRoot ? path.join(userRoot, "plugins") : undefined,
       builtIn: appRoot ? getAppPathTo(appRoot, "plugins") : undefined,
-      bundled: bundledRoot ? getAppPathTo(bundledRoot, "plugins") : undefined,
     };
   }
 
@@ -66,8 +59,7 @@ export class PluginManager {
   public async initialize(): Promise<void> {
     try {
       await (this.pluginsLoaded = this.loadPlugins());
-    }
-    catch (err) {
+    } catch (err) {
       log.error("PluginManager's initialization failed: ", err);
       throw err;
     }
@@ -97,11 +89,6 @@ export class PluginManager {
     // Load builtIn plugins
     if (this._dirs.builtIn) {
       this._entries.push(...await scanDirectory(this._dirs.builtIn, "builtIn"));
-    }
-
-    // Load bundled plugins
-    if (this._dirs.bundled) {
-      this._entries.push(...await scanDirectory(this._dirs.bundled, "bundled"));
     }
 
     if (!process.env.GRIST_EXPERIMENTAL_PLUGINS ||
@@ -141,14 +128,13 @@ export class PluginManager {
   }
 }
 
-async function scanDirectory(dir: string, kind: "installed" | "builtIn" | "bundled"): Promise<DirectoryScanEntry[]> {
+async function scanDirectory(dir: string, kind: "installed" | "builtIn"): Promise<DirectoryScanEntry[]> {
   const plugins: DirectoryScanEntry[] = [];
   let listDir;
 
   try {
     listDir = await fse.readdir(dir);
-  }
-  catch (e) {
+  } catch (e) {
     // Non existing dir is treated as an empty dir.
     // It is hard for user to avoid Grist checking a dir,
     // so phrase the message as information rather than error.
@@ -164,8 +150,7 @@ async function scanDirectory(dir: string, kind: "installed" | "builtIn" | "bundl
       };
     try {
       plugin.manifest = await readManifest(folderPath);
-    }
-    catch (e) {
+    } catch (e) {
       plugin.errors = [];
       if (e.message) {
         plugin.errors.push(e.message);

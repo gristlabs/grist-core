@@ -14,6 +14,7 @@ import {
   UseCBOwner,
 } from "grainjs";
 import { Observable as KoObservable } from "knockout";
+import escapeRegExp from "lodash/escapeRegExp";
 import identity from "lodash/identity";
 
 // Some definitions have moved to be used by plugin API.
@@ -51,12 +52,6 @@ export function removeTrailingSlash(str: string): string {
   return result === null ? str : result;
 }
 
-// Expose <string>.padStart.  The version of node we use has it, but they typings
-// need the es2017 typescript target.  TODO: replace once typings in place.
-export function padStart(str: string, targetLength: number, padString: string) {
-  return (str as any).padStart(targetLength, padString);
-}
-
 // Capitalizes every word in a string.
 export function capitalize(str: string): string {
   return str.replace(/\b[a-z]/gi, c => c.toUpperCase());
@@ -65,6 +60,24 @@ export function capitalize(str: string): string {
 // Capitalizes the first word in a string.
 export function capitalizeFirstWord(str: string): string {
   return str.replace(/\b[a-z]/i, c => c.toUpperCase());
+}
+
+// Replace the `marker` substring of `str` with `value`, *without* interpreting any special
+// replacement patterns (like `$'`). Only the first occurrence is replaced.
+export function replaceLiteral(str: string, marker: string, value: string): string {
+  return str.replace(marker, () => value);
+}
+
+// Given an object of replacements like {"foo": value1, "bar": value2}, replace markers "foo" and
+// "bar" in `template` with corresponding values, *without* interpreting any special
+// string-replacement patterns (like `$'`). All occurrences of all markers are replaced.
+export function replaceLiterals(template: string, replacements: Record<string, string>): string {
+  const markers = Object.keys(replacements);
+  if (!markers.length) { return template; }
+  // Use a single regexp over all replacement keys, as opposed to a sequential loop, so that
+  // results of previous replacements don't themselves become subject to replacement.
+  const re = new RegExp(markers.map(escapeRegExp).join("|"), "g");
+  return template.replace(re, m => replacements[m]);
 }
 
 // Returns whether the string n represents a valid number.
@@ -169,12 +182,10 @@ export function undef<T extends any[]>(...list: T): Undef<T> {
 export function numberOrDefault<T>(value: unknown, defaultVal: T): number | T {
   if (typeof value === "number") {
     return !Number.isNaN(value) ? value : defaultVal;
-  }
-  else if (typeof value === "string") {
+  } else if (typeof value === "string") {
     const maybeNumber = Number.parseFloat(value);
     return !Number.isNaN(maybeNumber) ? maybeNumber : defaultVal;
-  }
-  else {
+  } else {
     return defaultVal;
   }
 }
@@ -185,8 +196,7 @@ export function numberOrDefault<T>(value: unknown, defaultVal: T): number | T {
 export function safeJsonParse(json: string, defaultVal: any): any {
   try {
     return json !== "" && json !== undefined ? JSON.parse(json) : defaultVal;
-  }
-  catch (e) {
+  } catch (e) {
     return defaultVal;
   }
 }
@@ -283,8 +293,7 @@ export function arrayInsertBefore<T>(array: T[], value: T, nextValue: T): void {
   const index = array.indexOf(nextValue);
   if (index === -1) {
     array.push(value);
-  }
-  else {
+  } else {
     array.splice(index, 0, value);
   }
 }
@@ -357,8 +366,7 @@ export function arrayCopyBackward<T>(toArray: T[], toStart: number,
 export function arrayAppend<T>(toArray: T[], fromArray: ArrayLike<T>, fromStart: number, count: number): void {
   if (count === 1) {
     toArray.push(fromArray[fromStart]);
-  }
-  else {
+  } else {
     const len = toArray.length;
     toArray.length = len + count;
     arrayCopyForward(toArray, len, fromArray, fromStart, count);
@@ -382,8 +390,7 @@ export function arraySplice<T>(target: T[], start: number, arrToInsert: ArrayLik
     arrayCopyForward(target, origLen, arrToInsert, tailLen, insLen - tailLen);
     arrayCopyForward(target, start + insLen, target, start, tailLen);
     arrayCopyForward(target, start, arrToInsert, 0, tailLen);
-  }
-  else {
+  } else {
     arrayCopyForward(target, origLen, target, origLen - insLen, insLen);
     arrayCopyBackward(target, start + insLen, target, start, tailLen - insLen);
     arrayCopyForward(target, start, arrToInsert, 0, insLen);
@@ -411,8 +418,7 @@ export function sortedIndex<T>(array: ArrayLike<T>, elem: T, compareFunc: Compar
     mid = Math.floor((lo + hi) / 2);
     if (compareFunc(array[mid], elem) < 0) { // mid < elem
       lo = mid + 1;
-    }
-    else {
+    } else {
       hi = mid;
     }
   }
@@ -567,9 +573,27 @@ export function addCountsToMap<T>(valueCounts: Map<T, number>, values: Iterable<
 /**
  * Returns whether one Set is a subset of another.
  */
-export function isSubset(smaller: Set<any>, larger: Set<any>): boolean {
+export function isSubset(smaller: Iterable<any>, larger: Set<any> | any[]): boolean {
+  const largerSet = larger instanceof Set ? larger : new Set(larger);
+
   for (const value of smaller) {
-    if (!larger.has(value)) {
+    if (!largerSet.has(value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function isSameSet(collectionA: Iterable<any>, collectionB: Set<any> | any[]): boolean {
+  const setA = collectionA instanceof Set ? collectionA : new Set([...collectionA]);
+  const setB = collectionB instanceof Set ? collectionB : new Set(collectionB);
+
+  if (setA.size !== setB.size) {
+    return false;
+  }
+
+  for (const value of setA) {
+    if (!setB.has(value)) {
       return false;
     }
   }
@@ -600,8 +624,7 @@ export function deepExtend(target: any, _varArgObjects: any): any {
         const tgt = target[name];
         if (Array.isArray(src)) {
           src = deepExtend(tgt && Array.isArray(tgt) ? tgt : [], src);
-        }
-        else if (typeof src === "object") {
+        } else if (typeof src === "object") {
           src = deepExtend(tgt && typeof tgt === "object" ? tgt : {}, src);
         }
       }
@@ -620,11 +643,9 @@ export function deepExtend(target: any, _varArgObjects: any): any {
 export function byteString(bytes: number): string {
   if (bytes < 1024) {
     return bytes + "B";
-  }
-  else if (bytes < 1024 * 1024) {
+  } else if (bytes < 1024 * 1024) {
     return (bytes / 1024).toFixed(1) + "KB";
-  }
-  else {
+  } else {
     return (bytes / 1024 / 1024).toFixed(1) + "MB";
   }
 }
@@ -753,12 +774,10 @@ export function sortedScan<T, U>(arrA: ArrayLike<T>, arrB: ArrayLike<U>,
     if (keyA !== null && (keyB === null || keyA < keyB)) {
       callback(a, null);
       i++;
-    }
-    else if (keyA === null || keyA > keyB) {
+    } else if (keyA === null || keyA > keyB) {
       callback(null, b);
       j++;
-    }
-    else {
+    } else {
       callback(a, b);
       i++;
       j++;
@@ -777,8 +796,7 @@ export function getReconnectTimeout(attemptNumber: number, intervals: ArrayLike<
     // Add an additional wait time if already at max attempts.
     const timeout = intervals[intervals.length - 1];
     return timeout + Math.random() * timeout;
-  }
-  else {
+  } else {
     return intervals[attemptNumber];
   }
 }
@@ -829,6 +847,26 @@ export async function waitGrainObs<T>(observable: Observable<T>,
   });
   if (sub) { sub.dispose(); }
   return res;
+}
+
+/**
+ * Given a promise, returns an observable that starts out undefined, gets set to the resolved
+ * value once the promise is fulfilled, or to the Error if the promise is rejected. The optional
+ * onError callback runs after the rejection, for side-effects like a toast or logging.
+ */
+export function createObsFromPromise<T>(
+  owner: IDisposableOwner, promise: Promise<T>, onError?: (err: Error) => void,
+): Observable<T | Error | undefined> {
+  const obs = Observable.create<T | Error | undefined>(owner, undefined);
+  promise.then(
+    (value) => { if (!obs.isDisposed()) { obs.set(value); } },
+    (err) => {
+      if (obs.isDisposed()) { return; }
+      if (!(err instanceof Error)) { err = new Error(String(err)); }
+      obs.set(err); onError?.(err);
+    },
+  );
+  return obs;
 }
 
 // `dom.style` does not work here because custom css property (ie: `--foo`) needs to be set using
@@ -908,14 +946,12 @@ export async function timeoutReached(
   try {
     const res = await Promise.race([promise, delayPromise]);
     return res == timedOut;
-  }
-  catch (err) {
+  } catch (err) {
     if (options.rethrow) {
       throw err;
     }
     return false;
-  }
-  finally {
+  } finally {
     clearTimeout(timer!);
   }
 }
@@ -945,6 +981,12 @@ export function isAffirmative(parameter: any): boolean {
  */
 export function isNonNullish<T>(value: T | null | undefined): value is T {
   return value !== null && value !== undefined;
+}
+
+export type WithNonNullishFields<T, F extends keyof T> =
+  T & { [K in F]-?: NonNullable<T[K]> };
+export function hasNonNullishField<T, F extends keyof T>(obj: T, field: F): obj is WithNonNullishFields<T, F> {
+  return isNonNullish(obj[field]);
 }
 
 /**
@@ -1014,6 +1056,11 @@ export function assertIsDefined<T>(name: string, value: T): asserts value is Non
   }
 }
 
+export type WithRequiredFields<T, F extends keyof T> = T & Required<Pick<T, F>>;
+export function hasRequiredField<T, F extends keyof T>(obj: T, field: F): obj is WithRequiredFields<T, F> {
+  return obj[field] !== undefined;
+}
+
 /**
  * Calls function `fn`, passes any thrown errors to function `recover`, and finally calls `fn`
  * once more if `recover` doesn't throw.
@@ -1021,8 +1068,7 @@ export function assertIsDefined<T>(name: string, value: T): asserts value is Non
 export async function retryOnce<T>(fn: () => Promise<T>, recover: (e: unknown) => Promise<void>): Promise<T> {
   try {
     return await fn();
-  }
-  catch (e) {
+  } catch (e) {
     await recover(e);
     return await fn();
   }
@@ -1096,4 +1142,12 @@ export function inSeconds(text: string): number {
     case "d": return seconds * 60 * 60 * 24;
     default: throw new Error(`Invalid duration unit: ${unit}`);
   }
+}
+
+/**
+ * Parses a url, returning nothing where it is not one, for callers that have something to say
+ * about that themselves.
+ */
+export function tryParseUrl(url: string | undefined): URL | undefined {
+  try { return new URL(url ?? ""); } catch { return undefined; }
 }

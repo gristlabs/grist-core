@@ -1,4 +1,4 @@
-import { server, setupTestSuite } from "test/projects/testUtils";
+import { openFixture, setupTestSuite } from "test/projects/testUtils";
 
 import { assert, driver, Key } from "mocha-webdriver";
 
@@ -8,7 +8,7 @@ describe("PagesComponent", function() {
 
   before(async function() {
     this.timeout(60000);      // Set a longer default timeout.
-    await driver.get(`${server.getHost()}/PagesComponent`);
+    await openFixture("PagesComponent");
   });
 
   function findPage(name: RegExp) {
@@ -17,7 +17,7 @@ describe("PagesComponent", function() {
 
   async function beginRenaming(name: RegExp) {
     await findPage(name).mouseMove().find(".test-docpage-dots").click();
-    await driver.find(".test-docpage-rename").doClick();
+    await driver.findWait(".test-docpage-rename", 1000).click();
     // A textbox should open and get selected: wait for it, since it's not immediate, and
     // trying to type into it too soon may miss some initial characters.
     await driver.wait(() => driver.executeScript(
@@ -49,7 +49,7 @@ describe("PagesComponent", function() {
     // starts renaming People
     const page = driver.findContent(".test-treeview-label", /People/);
     await page.mouseMove().find(".test-docpage-dots").click();
-    await driver.find(".test-docpage-rename").doClick();
+    await driver.findWait(".test-docpage-rename", 1000).doClick();
 
     // click on the text input
     await driver.find(".test-docpage-editor").click();

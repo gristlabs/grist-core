@@ -17,7 +17,7 @@ import { Organization as APIOrganization,
 import { Organization } from "app/gen-server/entity/Organization";
 import { Product } from "app/gen-server/entity/Product";
 import * as PluginApi from "app/plugin/grist-plugin-api";
-import { create } from "app/server/lib/create";
+import { getCreate } from "app/server/lib/create";
 import { getAppRoot } from "app/server/lib/places";
 import { GristWebDriverUtils, ICellSelect as _ICellSelect,
   IColSelect, IColsSelect, noCleanup as _noCleanup, PageWidgetPickerOptions,
@@ -37,6 +37,7 @@ import startCase from "lodash/startCase";
 import { stackWrapFunc, stackWrapOwnMethods, WebDriver } from "mocha-webdriver";
 import { assert, By, driver as driverOrig, error, Key, WebElement, WebElementPromise } from "mocha-webdriver";
 import { lock } from "proper-lockfile";
+import { stalenessOf } from "selenium-webdriver/lib/until";
 
 import type { AssertionError } from "assert";
 import type { Cleanup } from "test/server/testCleanup";
@@ -69,7 +70,6 @@ namespace gristUtils {
 
   export const createNewDoc = homeUtil.createNewDoc.bind(homeUtil);
   // importFixturesDoc has a custom implementation that supports 'load' flag.
-  export const uploadFixtureDoc = homeUtil.uploadFixtureDoc.bind(homeUtil);
   export const getWorkspaceId = homeUtil.getWorkspaceId.bind(homeUtil);
   export const listDocs = homeUtil.listDocs.bind(homeUtil);
   export const createHomeApi = homeUtil.createHomeApi.bind(homeUtil);
@@ -102,17 +102,20 @@ namespace gristUtils {
   export const isAlertShown = webdriverUtils.isAlertShown.bind(webdriverUtils);
   export const waitForDocToLoad = webdriverUtils.waitForDocToLoad.bind(webdriverUtils);
   export const reloadDoc = webdriverUtils.reloadDoc.bind(webdriverUtils);
+  export const goBack = webdriverUtils.goBack.bind(webdriverUtils);
   export const sendActions = webdriverUtils.sendActions.bind(webdriverUtils);
   export const sendCommand = webdriverUtils.sendCommand.bind(webdriverUtils);
   export const openAccountMenu = webdriverUtils.openAccountMenu.bind(webdriverUtils);
   export const openProfileSettingsPage = webdriverUtils.openProfileSettingsPage.bind(webdriverUtils);
   export const undo = webdriverUtils.undo.bind(webdriverUtils);
+  export const resizeWindowForSuite = webdriverUtils.resizeWindowForSuite.bind(webdriverUtils);
   export const bigScreen = webdriverUtils.bigScreen.bind(webdriverUtils);
   export const narrowScreen = webdriverUtils.narrowScreen.bind(webdriverUtils);
   export const exactMatch = webdriverUtils.exactMatch.bind(webdriverUtils);
   export const getSection = webdriverUtils.getSection.bind(webdriverUtils);
   export const getVisibleGridCells = webdriverUtils.getVisibleGridCells.bind(webdriverUtils);
   export const getCell = webdriverUtils.getCell.bind(webdriverUtils);
+  export const waitCellFocus = webdriverUtils.waitCellFocus.bind(webdriverUtils);
   export const selectSectionByTitle = webdriverUtils.selectSectionByTitle.bind(webdriverUtils);
   export const selectSectionByIndex = webdriverUtils.selectSectionByIndex.bind(webdriverUtils);
 
@@ -464,8 +467,9 @@ namespace gristUtils {
  * and examining the last row number. The count includes the special "Add Row".
  */
   export async function getGridRowCount(): Promise<number> {
+    await waitAppFocus();
     await sendKeys(Key.chord(await modKey(), Key.DOWN));
-    const rowNum = await driver.find(".active_cursor")
+    const rowNum = await driver.findWait(".active_cursor", 1000)
       .findClosest(".gridview_row").find(".gridview_data_row_num").getText();
     return parseInt(rowNum, 10);
   }
@@ -587,8 +591,7 @@ namespace gristUtils {
     const tokens = await cell.findAll(".test-ref-list-cell-token-label");
     if (tokens.length > 0) {
       await tokens[0].click();
-    }
-    else {
+    } else {
       await cell.click();
     }
   }
@@ -640,8 +643,7 @@ namespace gristUtils {
       if (rowNum && colName) {
       // This must be a detail view, and we just got the info we need.
         return { rowNum: parseInt(rowNum, 10), col: colName };
-      }
-      else {
+      } else {
       // We might be on a single card record
         const counter = await section.findAll(".grist-single-record__menu__count");
         if (counter.length) {
@@ -660,8 +662,7 @@ namespace gristUtils {
     type: "active" | "selected" = "selected"): Promise<boolean> {
     if (typeof section === "string") {
       section = getSection(section);
-    }
-    else {
+    } else {
       section = section ?? driver.findWait(".active_section", 4000);
     }
     return section.find(type === "active" ? ".active_cursor" : ".selected_cursor").isPresent();
@@ -673,8 +674,7 @@ namespace gristUtils {
   async function catchNoSuchElem(query: () => any) {
     try {
       return await query();
-    }
-    catch (err) {
+    } catch (err) {
       if (err instanceof error.NoSuchElementError) { return null; }
       throw err;
     }
@@ -683,25 +683,65 @@ namespace gristUtils {
   export async function retryOnStale<T>(query: () => Promise<T>): Promise<T> {
     try {
       return await query();
-    }
-    catch (err) {
+    } catch (err) {
       if (err instanceof error.StaleElementReferenceError) { return await query(); }
       throw err;
     }
   }
 
   /**
- * Type keys in the currently active cell, then hit Enter to save, and wait for the server.
- * If the last key is TAB, DELETE, or ENTER, we assume the cell is already taken out of editing
- * mode, and don't send another ENTER.
- */
-  export async function enterCell(...keys: string[]) {
-    const lastKey = keys[keys.length - 1];
-    if (![Key.ENTER, Key.TAB, Key.DELETE].includes(lastKey)) {
+   * Display the active cell editor and type keys in it, then hit Enter to save, and wait for the server.
+   * If the last key is TAB or ENTER, we assume the cell is already taken out of editing
+   * mode, and don't send another ENTER.
+   *
+   * @param options
+   * @param options.clear Whether the existing content of the cell should be cleared
+   */
+  interface EnterCellOptions { clear?: boolean, validate?: boolean }
+  export async function enterCell(...keys: string[]): Promise<void>;
+  export async function enterCell(
+    keys: string[],
+    options?: EnterCellOptions,
+  ): Promise<void>;
+  export async function enterCell(
+    ...args: string[] | [string[], EnterCellOptions?]
+  ): Promise<void> {
+    const [keys, { clear = true, validate = true }] = typeof args[0] === "string" ?
+      [args as string[], {} as EnterCellOptions] : [args[0], (args[1] ?? {}) as EnterCellOptions];
+    const lastKey = keys.at(-1);
+    // If the caller has not requested
+    if (![Key.ENTER, Key.TAB].includes(lastKey!) && validate) {
       keys.push(Key.ENTER);
     }
+    // The input command below does nothing while a cell editor is in the DOM, and a closing one
+    // stays there a while. An editor holding the focus is live, and callers do type into those.
+    const noEditorIsClosing = () => driver.executeScript<boolean>(() => {
+      const editors = Array.from(document.querySelectorAll(".cell_editor"));
+      return editors.length === 0 || editors.some(e => e.contains(document.activeElement));
+    }).catch(() => false);
+    await driver.wait(noEditorIsClosing, 2000, "an editor was closing and did not go");
+    await driver.executeScript((...args: any[]) => {
+      (window as any).gristApp.allCommands.input.run(...args);
+    }, ...(clear ? [""] : []));
+    // Wait for the editor to appear
+    await waitForCellEditor();
+    await waitAppFocus(false);
+    await sendKeys(...keys);
+    await waitForServer();    // Wait for the value to be saved
+  }
+
+  /**
+   * Press keys on a cell and wait for the server to react.
+   * Call it with a validation (to either use only the DELETE key
+   * or entering the editors and validate with ENTER or TAB)
+   */
+  export async function pressKeysOnCell(...keys: string[]) {
     await driver.sendKeys(...keys);
     await waitForServer();    // Wait for the value to be saved
+  }
+
+  export async function waitForCellEditor() {
+    await driver.wait(() => driver.find(".cell_editor").isDisplayed(), 1000, undefined, 20);
   }
 
   /**
@@ -711,6 +751,7 @@ namespace gristUtils {
  * text. Note that ACE editor adds some indentation automatically.
  */
   export async function enterFormula(formula: string) {
+    await waitAppFocus();
     await driver.sendKeys("=");
     await waitAppFocus(false);
     if (await driver.find(".test-editor-tooltip-convert").isPresent()) {
@@ -728,8 +769,7 @@ namespace gristUtils {
     assert.equal(await driver.findWait(".test-formula-editor", 500).isDisplayed(), true);
     if (onlyVisible) {
       return await driver.find(".code_editor_container").getText();
-    }
-    else {
+    } else {
       return await driver.executeScript(
         () => (document as any).querySelector(".code_editor_container").innerText,
       );
@@ -758,7 +798,7 @@ namespace gristUtils {
  * and joins them with newlines.
  */
   export async function checkTokenEditor(value: RegExp | string) {
-    assert.equal(await driver.findWait(".test-widget-text-editor", 500).isDisplayed(), true);
+    assert.equal(await driver.findWait(".test-widget-text-editor", 1000).isDisplayed(), true);
     const valueRe = typeof value === "string" ? exactMatch(value) : value;
     const allTokens = await driver.findAll(
       ".test-widget-text-editor .test-tokenfield .test-tokenfield-token", e => e.getText());
@@ -777,7 +817,11 @@ namespace gristUtils {
       await getCell({ ...cell, rowNum: cell.rowNum + i }).click();
       // Enter all values, advancing with a TAB
       for (const value of rowsOfValues[i]) {
-        await enterCell(value || Key.DELETE, Key.TAB);
+        if (value) {
+          await enterCell(value, Key.TAB);
+        } else {
+          await pressKeysOnCell(Key.DELETE, Key.TAB);
+        }
       }
     }
   }
@@ -808,12 +852,12 @@ namespace gristUtils {
 
     if (startRowNum === endRowNum && startCol === endCol) {
       await getCell({ rowNum: endRowNum, col: endCol }).click();
-    }
-    else {
+    } else {
       const start = await getCell({ rowNum: startRowNum, col: startCol });
       const end = await getCell({ rowNum: endRowNum, col: endCol });
       await driver.withActions(a => a.click(start).keyDown(Key.SHIFT).click(end).keyUp(Key.SHIFT));
     }
+    await waitAppFocus();
   }
 
   /**
@@ -901,6 +945,17 @@ namespace gristUtils {
   }
 
   /**
+   * Open a document as the given user.
+   * @param user The user data (see translateUser)
+   * @param docId The ID of the document to open
+   * @param options The options to pass to Session.prototype.loadDoc
+   */
+  export async function openDocAs(user: UserData, docId: string, options?: { wait: boolean }) {
+    const mainSession = await session().teamSite.user(user).login();
+    return await mainSession.loadDoc(`/doc/${docId}`, options);
+  }
+
+  /**
  * Wait for the doc list to show, to know that workspaces are fetched, and imports enabled.
  */
   export async function waitForDocMenuToLoad(): Promise<void> {
@@ -912,7 +967,7 @@ namespace gristUtils {
   // For this to be useful in tests against deployments, s3-related env variables should
   // be set to match the deployment.
   export function getStorage()  {
-    return create.ExternalStorage("doc", "") || null;
+    return getCreate().ExternalStorage("doc", "") || null;
   }
 
   /**
@@ -985,28 +1040,58 @@ namespace gristUtils {
   }
 
   /**
- * From a document page, start import from a file, and wait for the import dialog to open.
- */
+   * From a document page, open the "Add new" menu.
+   */
+  export async function openDocAddNewMenu(): Promise<void> {
+    await driver.wait(() => driver.find(".test-dp-add-new").isDisplayed(), 3000);
+    // Sometimes the button won't click straight off, I'm not sure why.
+    await waitToPass(async () => {
+      await driver.findWait(".test-dp-add-new", 1000).doClick();
+    }, 5000);
+    await driver.findWait(".test-dp-add-new-menu", 1000);
+  }
+
+  /**
+   * From a document page, open "Add new" and expand the "Import from..." submenu, if present.
+   */
+  export async function openDocImportMenu(): Promise<void> {
+    await openDocAddNewMenu();
+    if (await driver.find(".test-dp-import-menu").isPresent()) {
+      await driver.find(".test-dp-import-menu").mouseMove();
+      await driver.findWait(".test-dp-import-menu-items", 1000);
+    }
+  }
+
+  /**
+   * From the doc menu, open "Add new" and expand its "Import from..." submenu, if present.
+   */
+  export async function openHomeImportMenu(): Promise<void> {
+    await driver.findWait(".test-dm-add-new", 1000).doClick();
+    await driver.findWait(".grist-floating-menu", 1000);
+    if (await driver.find(".test-dm-import-menu").isPresent()) {
+      await driver.find(".test-dm-import-menu").mouseMove();
+      await driver.findWait(".test-dm-import-menu-items", 1000);
+    }
+  }
+
+  /**
+   * From a document page, start import from a file, and wait for the import dialog to open.
+   */
   export async function importFileDialog(filePath: string): Promise<void> {
     await fileDialogUpload(filePath, async () => {
-      await driver.wait(() => driver.find(".test-dp-add-new").isDisplayed(), 3000);
-      // Sometimes the button won't click straight off, I'm not sure why.
-      await waitToPass(async () => {
-        await driver.findWait(".test-dp-add-new", 1000).doClick();
-      }, 5000);
-      await findOpenMenuItem(".test-dp-import-option", /Import from file/i).doClick();
+      await openDocImportMenu();
+      await findOpenMenuItem(".test-dp-import-option", /^(Import from )?File$/).doClick();
     });
     await driver.findWait(".test-importer-dialog", 5000);
     await waitForServer(15_000);
   }
 
   /**
- * From a document page, start an import from a URL.
- */
+   * From a document page, start an import from a URL.
+   */
   export async function importUrlDialog(url: string): Promise<void> {
-    await driver.wait(() => driver.find(".test-dp-add-new").isDisplayed(), 3000);
-    await driver.findWait(".test-dp-add-new", 1000).doClick();
-    await driver.findContentWait(".test-dp-import-option", /Import from URL/i, 2000).doClick();
+    await openDocImportMenu();
+    await driver.findContentWait(".test-dp-import-option", /^(Import from )?URL$/, 2000).doClick();
     await driver.findWait(".test-importer-dialog", 5000);
     await waitForServer();
     const iframe = driver.find(".test-importer-dialog").find("iframe");
@@ -1030,14 +1115,12 @@ namespace gristUtils {
       if (!func) {
         func = frameOrFunc as () => Promise<T>;
         iframe = await driver.findWait("iframe", 5000);
-      }
-      else {
+      } else {
         iframe = frameOrFunc as WebElement;
       }
       await driver.switchTo().frame(iframe);
       return await func();
-    }
-    finally {
+    } finally {
       await driver.switchTo().defaultContent();
     }
   }
@@ -1065,8 +1148,7 @@ namespace gristUtils {
       assert.deepEqual(
         await driver.executeScript("return window.gristApp.comm.userActionsFetchAndReset()"),
         expectedUserActions);
-    }
-    catch (err) {
+    } catch (err) {
       const assertError = err as AssertionError;
       if (!Array.isArray(assertError.actual)) {
         throw new Error("userActionsVerify: no user actions, run userActionsCollect() first");
@@ -1108,7 +1190,7 @@ namespace gristUtils {
   export async function docMenuImport(filePath: string) {
     await fileDialogUpload(filePath, async () => {
       await driver.findWait(".test-dm-add-new", 1000).doClick();
-      await driver.findWait(".test-dm-import", 100).doClick();
+      await driver.findWait(".test-dm-import", 1000).doClick();
     });
   }
 
@@ -1122,7 +1204,7 @@ namespace gristUtils {
  * `false` to wait for the focus to leave the main application.
  */
   export async function waitAppFocus(yesNo: boolean = true): Promise<void> {
-    await driver.wait(async () => (await driver.find(".copypaste").hasFocus()) === yesNo, 5000);
+    await webdriverUtils.waitAppFocus(yesNo);
   }
 
   /**
@@ -1137,6 +1219,20 @@ namespace gristUtils {
  */
   export async function waitForFocus(selector: string, yesNo: boolean = true, waitMs: number = 1000): Promise<void> {
     await driver.wait(async () => (await hasFocus(selector) === yesNo), waitMs);
+  }
+
+  /**
+   * Wait until an element matching `selector` exists and holds focus. The positive counterpart to
+   * waitAppFocus(false), which only confirms focus left the app, not that it reached the editor
+   * about to be typed into. Tolerates the element not existing yet (async-mounting editors).
+   */
+  export async function waitForEditorFocus(selector: string, waitMs: number = 2000): Promise<void> {
+    await driver.wait(async () => {
+      for (const el of await driver.findAll(selector)) {
+        if (await el.hasFocus()) { return true; }
+      }
+      return false;
+    }, waitMs);
   }
 
   export async function waitForLabelInput(): Promise<void> {
@@ -1160,8 +1256,7 @@ namespace gristUtils {
     // driver.findWait('.test-confirm-save', 50).isPresent();
     // Which doesn't work.
       await driver.findWait(".test-confirm-save", 50);
-    }
-    catch (err) {
+    } catch (err) {
       return;
     }
     if (remember) {
@@ -1169,8 +1264,7 @@ namespace gristUtils {
     }
     if (save) {
       await driver.find(".test-confirm-save").click();
-    }
-    else {
+    } else {
       await driver.find(".test-confirm-cancel").click();
     }
   }
@@ -1186,12 +1280,13 @@ namespace gristUtils {
   export async function assertBannerText(text: string | null | RegExp) {
     if (text === null) {
       assert.isFalse(await driver.find(".test-banner-element").isPresent());
-    }
-    else {
-      assert.match(
-        await driver.findWait(".test-doc-usage-banner-text", 2000).getText(),
-        typeof text === "string" ? exactMatch(text) : text,
-      );
+    } else {
+      await waitToPass(async () => {
+        assert.match(
+          await driver.findWait(".test-doc-usage-banner-text", 2000).getText(),
+          typeof text === "string" ? exactMatch(text) : text,
+        );
+      });
     }
   }
 
@@ -1250,8 +1345,7 @@ namespace gristUtils {
         parent.children ??= [];
         parent.children.push({ label });
         stack.push(parent);
-      }
-      else if (level > current) {
+      } else if (level > current) {
         current = level;
         const child = { label };
         const grandFather = stack.pop()!;
@@ -1261,8 +1355,7 @@ namespace gristUtils {
         father.children.push(child);
         stack.push(grandFather);
         stack.push(father);
-      }
-      else {
+      } else {
         while (level < current) {
           stack.pop();
           current--;
@@ -1284,10 +1377,14 @@ namespace gristUtils {
     await findOpenMenu();
     await driver.find(".test-dp-empty-table").click();
     if (name) {
-      const prompt = await driver.find(".test-modal-prompt");
+      // The app's clipboard element can take the focus back while the document settles, and keys
+      // that land there go missing from the name: the dialog saves an observable that only
+      // advances on the field's own input events.
+      await waitAppFocus(false);
+      const prompt = await driver.findWait(".test-modal-prompt", 1000);
       await prompt.doClear();
       await prompt.click();
-      await driver.sendKeys(name);
+      await prompt.sendKeys(name);
     }
     await driver.find(".test-modal-confirm").click();
     await waitForServer();
@@ -1357,7 +1454,7 @@ namespace gristUtils {
     }
     if (newName === undefined) { throw new Error("newName must be specified"); }
     await openPageMenu(oldName);
-    await driver.find(".test-docpage-rename").click();
+    await driver.findWait(".test-docpage-rename", 1000).click();
     await driver.find(".test-docpage-editor").sendKeys(newName, Key.ENTER);
     await waitForServer();
   }
@@ -1373,13 +1470,12 @@ namespace gristUtils {
     cancel?: boolean,
   } = { }) {
     await openPageMenu(name);
-    assert.equal(await driver.findWait(".test-docpage-remove", 100).matches(".disabled"), false);
+    assert.equal(await driver.findWait(".test-docpage-remove", 100).matches('[aria-disabled="true"]'), false);
     await driver.find(".test-docpage-remove").click();
     const popups = await driver.findAll(".test-removepage-popup");
     if (options.expectPrompt === true) {
       assert.lengthOf(popups, 1);
-    }
-    else if (options.expectPrompt === false) {
+    } else if (options.expectPrompt === false) {
       assert.lengthOf(popups, 0);
     }
     if (popups.length) {
@@ -1391,8 +1487,7 @@ namespace gristUtils {
       await popup.find(`.test-option-${options.withData ? "data" : "page"}`).click();
       if (options.cancel) {
         await driver.find(".test-modal-cancel").click();
-      }
-      else {
+      } else {
         await driver.find(".test-modal-confirm").click();
       }
     }
@@ -1404,8 +1499,8 @@ namespace gristUtils {
  */
   export async function canRemovePage(name: string | RegExp) {
     await openPageMenu(name);
-    const isDisabled = await driver.find(".test-docpage-remove").matches(".disabled");
-    await driver.sendKeys(Key.ESCAPE);
+    const isDisabled = await driver.find(".test-docpage-remove").matches('[aria-disabled="true"]');
+    await closeOpenMenu();
     return !isDisabled;
   }
 
@@ -1427,6 +1522,8 @@ namespace gristUtils {
     await header.click();
     await header.click();   // Second click opens the label for editing.
     await driver.findWait(".test-column-title-label", 100).sendKeys(newName, Key.ENTER);
+    // The popup closes on a timer and saves as it closes.
+    await waitForNotPresent(".test-column-title-popup", 1000);
     await waitForServer();
   }
 
@@ -1436,14 +1533,16 @@ namespace gristUtils {
   export async function removeTable(tableId: string, options: { dismissTips?: boolean } = {}) {
     await driver.find(".test-tools-raw").click();
     if (options.dismissTips) { await dismissBehavioralPrompts(); }
+    // The list is built after the page switches, so the read below can find no tables at all.
+    await driver.findContentWait(".test-raw-data-table-id", exactMatch(tableId), 2000);
     const tableIdList = await driver.findAll(".test-raw-data-table-id", e => e.getText());
     const tableIndex = tableIdList.indexOf(tableId);
     assert.isTrue(tableIndex >= 0, `No raw table with id ${tableId}`);
     const menus = await driver.findAll(".test-raw-data-table .test-raw-data-table-menu");
     assert.equal(menus.length, tableIdList.length);
     await menus[tableIndex].click();
-    await driver.findWait(".test-raw-data-menu-remove-table", 100).click();
-    await driver.findWait(".test-modal-confirm", 100).click();
+    await findOpenMenuItem(".test-raw-data-menu-remove-table").click();
+    await driver.findWait(".test-modal-confirm", 1000).click();
     await waitForServer();
   }
 
@@ -1453,15 +1552,15 @@ namespace gristUtils {
  */
   export async function begin(invariant: () => any = () => true) {
     const undoStackPointer = () => driver.executeScript<number>(`
-    return window.gristDocPageModel.gristDoc.get()._undoStack._pointer;
-  `);
+      return window.gristDocPageModel.gristDoc.get()._undoStack._pointer;
+    `);
     const start = await undoStackPointer();
     const previous = await invariant();
     return async () => {
-    // We will be careful here and await every time for the server and check js errors.
-      const count = await undoStackPointer() - start;
-      for (let i = 0; i < count; ++i) {
+      // We will be careful here and await every time for the server and check js errors.
+      for (let i = await undoStackPointer() - 1; i >= start; --i) {
         await undo();
+        await driver.wait(async () => (await undoStackPointer()) === i);
         await checkForErrors();
       }
       assert.deepEqual(await invariant(), previous);
@@ -1518,12 +1617,10 @@ namespace gristUtils {
       let wasError = false;
       try {
         await test();
-      }
-      catch (e) {
+      } catch (e) {
         wasError = true;
         throw e;
-      }
-      finally {
+      } finally {
         if (!(noCleanup && wasError)) {
           await revert();
         }
@@ -1544,7 +1641,7 @@ namespace gristUtils {
   }
 
   export async function redoAll() {
-    const isActive = () => driver.find(".test-redo").matches('[class*="disabled"]').then(v => !v);
+    const isActive = () => driver.find(".test-redo").matches('[aria-disabled="true"]').then(v => !v);
     while (await isActive()) {
       await redo();
     }
@@ -1570,12 +1667,12 @@ namespace gristUtils {
  */
   export async function openWidgetPanel(tab: "widget" | "sortAndFilter" | "data" = "widget") {
     await toggleSidePanel("right", "open");
-    await retryOnStale(() => driver.findWait(".test-right-tab-pagewidget", 100).click());
+    await waitToPass(() => driver.findWait(".test-right-tab-pagewidget", 100).click(), 500);
     await driver.find(`.test-config-${tab}`).click();
   }
 
   /**
- * Opens a Creator Panel on Widget/Table settings tab.
+ * Opens a Creator Panel on the Column tab, and waits for its sections to load.
  */
   export async function openColumnPanel(col?: string | number) {
     if (col !== undefined) {
@@ -1583,6 +1680,7 @@ namespace gristUtils {
     }
     await toggleSidePanel("right", "open");
     await driver.find(".test-right-tab-field").click();
+    await waitForAsyncContent();
   }
 
   /**
@@ -1665,10 +1763,10 @@ namespace gristUtils {
 
   export async function search(what: string) {
     await driver.find(".test-tb-search-icon").click();
-    await driver.sleep(500);
-    await driver.find(".test-tb-search-input input").click();
-    await selectAll();
-    await driver.sendKeys(what);
+    const input = await driver.findWait(".test-tb-search-input input", 1000);
+
+    await driver.wait(async () => input.hasFocus(), 1000);
+    await sendKeys(await selectAllKey(), what);
     // Sleep for search debounce time
     await driver.sleep(120);
   }
@@ -1683,16 +1781,14 @@ namespace gristUtils {
   }
 
   export async function openSearch() {
-    await waitToPass(async () => {
-      await searchIsClosed();
-      await driver.find(".test-tb-search-icon").doClick();
-      await waitToPass(searchIsOpened, 500);
-    }, 1500);
+    await searchIsClosed();
+    await driver.find(".test-tb-search-icon").doClick();
+    await searchIsOpened();
   }
 
   export async function closeSearch() {
     await driver.sendKeys(Key.ESCAPE);
-    await driver.sleep(500);
+    await searchIsClosed();
   }
 
   export async function closeTooltip() {
@@ -1739,16 +1835,28 @@ namespace gristUtils {
     });
   }
 
+  /**
+   * Waits for the search bar to finish opening. It widens over a transition, moving the top bar's
+   * buttons, and is marked expanded once it settles.
+   */
   export async function searchIsOpened() {
-    await waitToPass(async () => {
-      assert.isAbove((await getSearchInput().rect()).width, 50);
-    }, 500);
+    await driver.findWait(".grist-doc-search-bar-expanded", 2000);
   }
 
+  /**
+   * Waits for the search bar to finish closing. Its input hides at once, but the bar narrows over
+   * a transition, moving the top bar's buttons, and is marked collapsed once it settles.
+   */
   export async function searchIsClosed() {
-    await waitToPass(async () => {
-      assert.equal((await getSearchInput().rect()).width, 0);
-    }, 500);
+    await driver.findWait(".grist-doc-search-bar-collapsed", 2000);
+  }
+
+  /**
+   * Waits for a search in progress to finish. Searching all pages switches pages as it goes, which
+   * changes the page name in the top bar and moves the search bar.
+   */
+  export async function waitForSearch() {
+    await driver.findWait(".grist-doc-search-bar:not(.grist-doc-search-bar-running)", 5000);
   }
 
   export async function openRawTable(tableId: string) {
@@ -1761,20 +1869,27 @@ namespace gristUtils {
       .find(".test-raw-data-table-menu")
       .click();
     await findOpenMenuItem("li", "Rename table").click();
+    // Keys sent before the focus has left the app are lost. See addNewTable.
+    await waitAppFocus(false);
     if (newName !== undefined) {
-      const input = await driver.findWait(".test-widget-title-table-name-input", 100);
+      const input = await driver.findWait(".test-widget-title-table-name-input", 1000);
       await input.doClear();
       await input.click();
-      await driver.sendKeys(newName);
+      await input.sendKeys(newName);
     }
     if (newDescription !== undefined) {
-      const input = await driver.findWait(".test-widget-title-section-description-input", 100);
+      const input = await driver.findWait(".test-widget-title-section-description-input", 1000);
       await input.doClear();
       await input.click();
-      await driver.sendKeys(newDescription);
+      await input.sendKeys(newDescription);
     }
     await driver.find(".test-widget-title-save").click();
+    // The popup closes on a timer and saves as it closes.
+    await waitForNotPresent(".test-widget-title-popup", 1000);
     await waitForServer();
+    if (newName) {
+      await driver.findContentWait(".test-raw-data-table-id", newName, 2000);
+    }
   }
 
   export async function isRawTableOpened() {
@@ -1792,7 +1907,7 @@ namespace gristUtils {
   export async function openSectionMenu(which: "sortAndFilter" | "viewLayout", section?: string | WebElement) {
     const sectionElem = section ? await getSection(section) : await driver.findWait(".active_section", 4000);
     await sectionElem.find(`.test-section-menu-${which}`).click();
-    return await findOpenMenu(100);
+    return await findOpenMenu();
   }
 
   /**
@@ -1801,7 +1916,7 @@ namespace gristUtils {
   export async function closeSectionMenu(which: "sortAndFilter" | "viewLayout", section?: string | WebElement) {
     const sectionElem = section ? await getSection(section) : await driver.findWait(".active_section", 4000);
     await sectionElem.find(`.test-section-menu-${which}`).click();
-    return notPresent(`.grist-floating-menu`);
+    return waitForNotPresent(`.grist-floating-menu`);
   }
 
   /**
@@ -1820,12 +1935,12 @@ namespace gristUtils {
 
   async function openColumnMenuHelper(col: IColHeader | string, option?: string): Promise<WebElement> {
     await getColumnHeader(typeof col === "string" ? { col } : col).mouseMove().find(".g-column-main-menu").click();
-    const menu = await findOpenMenu(100);
+    const menu = await findOpenMenu();
     if (option) {
       await menu.findContent("li", option).click();
       const waitForElem = ColumnMenuOption[option];
       if (waitForElem) {
-        return await driver.findWait(ColumnMenuOption[option], 100);
+        return await driver.findWait(ColumnMenuOption[option], 1000);
       }
     }
     return menu;
@@ -1855,6 +1970,15 @@ namespace gristUtils {
     await wipeToasts();
   }
 
+  export async function deleteRow(rowNum: number) {
+    const cell = getCell(0, rowNum);
+    await cell.click();
+    await waitAppFocus();
+    await sendKeys(Key.chord(await modKey(), Key.DELETE));
+    await driver.wait(stalenessOf(cell));
+    await waitAppFocus();
+  }
+
   export type ColumnType =
     "Any" | "Text" | "Numeric" | "Integer" | "Toggle" | "Date" | "DateTime" |
     "Choice" | "Choice List" | "Reference" | "Reference List" | "Attachment";
@@ -1874,8 +1998,7 @@ namespace gristUtils {
     }
 
     const { skipWait, apply } = options;
-    await toggleSidePanel("right", "open");
-    await driver.find(".test-right-tab-field").click();
+    await openColumnPanel();
     await driver.find(".test-fbuilder-type-select").click();
     type = typeof type === "string" ? exactMatch(type) : type;
     await findOpenMenuItem(".test-select-row", type, 500).click();
@@ -1949,11 +2072,9 @@ namespace gristUtils {
           if ([Key.ALT, Key.CONTROL, Key.SHIFT, Key.COMMAND, Key.META].includes(key)) {
             a.keyDown(key);
             toRelease.push(key);
-          }
-          else if (key === Key.NULL) {
+          } else if (key === Key.NULL) {
             toRelease.splice(0).reverse().forEach(k => a.keyUp(k));
-          }
-          else {
+          } else {
             a.sendKeys(key);
           }
           if (interval) {
@@ -2022,7 +2143,8 @@ namespace gristUtils {
     await toggleSidePanel("right", "open");
     await driver.find(".test-config-data").click();
     await getSection(section).click();
-    await driver.find(".test-right-select-by").click();
+    const selectBy = await driver.find(".test-right-select-by").doClick();
+    await driver.wait(() => selectBy.find(".weasel-popup-open").isPresent(), 1000);
   }
 
   export async function editOrgAcls(): Promise<void> {
@@ -2031,6 +2153,15 @@ namespace gristUtils {
     await driver.wait(async () => !(await driver.find(".test-modal-dialog").isPresent()), 3000);
     await driver.findWait(".test-user-icon", 3000).click();
     await driver.findWait(".test-dm-org-access", 3000).click();
+    await driver.findWait(".test-um-members", 3000);
+  }
+
+  export async function editDocAcls(): Promise<void> {
+    // To prevent a common flakiness problem, wait for a potentially open modal dialog
+    // to close before attempting to open the account menu.
+    await driver.wait(async () => !(await driver.find(".test-modal-dialog").isPresent()), 3000);
+    await driver.findWait(".test-tb-share", 5000).click();
+    await driver.findWait(".test-tb-share-option", 3000).click();
     await driver.findWait(".test-um-members", 3000);
   }
 
@@ -2045,7 +2176,7 @@ namespace gristUtils {
       await orgInput.sendKeys(e, Key.ENTER);
       if (role && role !== "Viewer") {
         await driver.findContentWait(".test-um-member", e, 1000).find(".test-um-member-role").click();
-        await driver.findContent(".test-um-role-option", role ?? "Viewer").click();
+        await driver.findContentWait(".test-um-role-option", role ?? "Viewer", 200).click();
       }
     }
     await driver.find(".test-um-confirm").click();
@@ -2054,7 +2185,7 @@ namespace gristUtils {
 
   export async function removeUser(emails: string | string[]): Promise<void> {
     await driver.findWait(".test-user-icon", 5000).click();
-    await driver.find(".test-dm-org-access").click();
+    await driver.findWait(".test-dm-org-access", 1000).click();
     await driver.findWait(".test-um-members", 500);
     for (const email of (Array.isArray(emails) ? emails : [emails])) {
       const userRow = await driver.findContent(".test-um-member", email);
@@ -2069,9 +2200,17 @@ namespace gristUtils {
  * any extra modal that pops up will be accepted. Returns true unless
  * clickRemove was set and no modal popped up.
  */
-  export async function saveAcls(clickRemove: boolean = false): Promise<boolean> {
+  export async function saveAcls(
+    { sharePubliclyDialog = false, clickRemove = false}: { sharePubliclyDialog?: boolean, clickRemove?: boolean } = {},
+  ) {
     await driver.findWait(".test-um-confirm", 3000).click();
     let clickedRemove: boolean = false;
+    if (sharePubliclyDialog) {
+      await driver.findWait(".test-modal-dialog", 1000);
+      assert.include(await driver.find(".test-modal-title").getText(), "sharing publicly",
+        "The modal alerting about sharing the doc public should have appeared");
+      await driver.findWait(".test-modal-confirm", 3000).click();
+    }
     await driver.wait(async () => {
       if (clickRemove && !clickedRemove && await driver.find(".test-modal-confirm").isPresent()) {
         await driver.find(".test-modal-confirm").click();
@@ -2085,10 +2224,11 @@ namespace gristUtils {
   /**
  * Opens the row menu for the row with the given row number (1-based, as in row headers).
  */
-  export function openRowMenu(rowNum: number) {
+  export async function openRowMenu(rowNum: number) {
+    await waitForScrolls();
     const row = driver.findContent(".active_section .gridview_data_row_num", String(rowNum));
-    return driver.withActions(actions => actions.contextClick(row))
-      .then(() => findOpenMenu(1000));
+    await driver.withActions(actions => actions.contextClick(row));
+    return findOpenMenu(1000);
   }
 
   export async function removeRow(rowNum: number) {
@@ -2103,13 +2243,19 @@ namespace gristUtils {
     return await findOpenMenu(1000);
   }
 
+  /** Waits for the Save Copy dialog, which is built once a fetch of the orgs it offers returns. */
+  export async function waitForCopyDialog() {
+    await waitForServer();
+    await driver.findWait(".test-modal-dialog", 1000);
+  }
+
   /**
  * A helper to complete saving a copy of the document. Namely it is useful to call after clicking
  * either the `Copy As Template` or `Save Copy` (when on a forked document) button. Accept optional
  * `destName` and `destWorkspace` to change the default destination.
  */
   export async function completeCopy(options: { destName?: string, destWorkspace?: string, destOrg?: string } = {}) {
-    await driver.findWait(".test-modal-dialog", 1000);
+    await waitForCopyDialog();
     if (options.destName !== undefined) {
       const nameElem = await driver.find(".test-copy-dest-name").doClick();
       await setValue(nameElem, "");
@@ -2209,6 +2355,19 @@ namespace gristUtils {
   export async function getTestState(): Promise<TestState> {
     const state: TestState | undefined = await driver.executeScript("return window.testGrist");
     return state || {};
+  }
+
+  /**
+   * Wait for the ace editor to appear.
+   * If hasFocus is set, also wait for the editor to get the focus.
+   */
+  export async function waitForAceEditor(parent: WebElement | WebDriver = driver, options?: { hasFocus: boolean }) {
+    const el = await parent.findWait(".ace_editor", 2000);
+    if (options?.hasFocus) {
+      const input = el.find(".ace_text-input");
+      await driver.wait(() => input.hasFocus());
+    }
+    return el;
   }
 
   // Get the full text from an element containing an Ace editor.
@@ -2340,8 +2499,7 @@ namespace gristUtils {
         if (this.settings.email === "anon@getgrist.com") {
           if (options?.showTips) {
             await enableTips(this.settings.email);
-          }
-          else {
+          } else {
             await disableTips(this.settings.email);
           }
           return this;
@@ -2358,14 +2516,12 @@ namespace gristUtils {
       let currentOrg: APIOrganization | undefined;
       try {
         currentOrg = await getOrg();
-      }
-      catch (err) {
+      } catch (err) {
       // ok, we may not be in a page associated with an org.
       }
       try {
         currentUser = await getUser();
-      }
-      catch (err) {
+      } catch (err) {
       // ok, we may not be in a page associated with a user.
       }
       return currentUser && currentUser.email === this.settings.email &&
@@ -2465,9 +2621,9 @@ namespace gristUtils {
     }
 
     // Create a workspace that will be deleted at the end of testing.
-    public async tempWorkspace(cleanup: Cleanup, workspaceName: string) {
+    public async tempWorkspace(cleanup: Cleanup, workspaceName: string, orgId: string = "current") {
       const api = this.createHomeApi();
-      const workspaceId = await api.newWorkspace({ name: workspaceName }, "current");
+      const workspaceId = await api.newWorkspace({ name: workspaceName }, orgId);
       if (!noCleanup) {
         cleanup.addAfterAll(async () => {
           await api.deleteWorkspace(workspaceId).catch(noop);
@@ -2519,8 +2675,7 @@ namespace gristUtils {
       urlId = urlId || await getCurrentUrlId();
       const api = this.createHomeApi();
       const doc = await api.getDoc(urlId!);
-      const workerApi = await api.getWorkerAPI(doc.id);
-      const response = await workerApi.downloadDoc(doc.id);
+      const response = await api.getDocAPI(doc.id).download();
       await fse.writeFile(fname, Buffer.from(await response.arrayBuffer()));
     }
   }
@@ -2604,11 +2759,23 @@ namespace gristUtils {
   }
 
   export function setFillColor(color: string) {
-    return setColor(driver.find(".test-fill-input"), color);
+    return setColor(driver.findWait(".test-fill-input", 1000), color);
   }
 
+  /**
+   * The picker saves as it closes, so wait for it to go before waiting for the request. It is
+   * slower to go than a plain menu, hence the budget above the 100ms default.
+   */
   export async function applyStyle() {
     await driver.find(".test-colors-save").click();
+    await waitForMenuToClose(2000);
+    await waitForServer();
+  }
+
+  /** As applyStyle, for the tests that dismiss the picker with the keyboard. */
+  export async function applyStyleWithEnter() {
+    await driver.sendKeys(Key.ENTER);
+    await waitForMenuToClose(2000);
     await waitForServer();
   }
 
@@ -2644,7 +2811,7 @@ namespace gristUtils {
   }
 
   export async function clickAway() {
-    await driver.find(".test-notifier-menu-btn").click();
+    await driver.find(".test-dm-account").click();
     await driver.sendKeys(Key.ESCAPE);
   }
 
@@ -2750,13 +2917,33 @@ namespace gristUtils {
     }
   }
 
+  /**
+   * Inserts a new column at the current cursor position using the Alt+= shortcut,
+   * keeping the server-generated name. Waits for the rename popup to open before
+   * dismissing it with Escape — without that wait, the Escape can race the popup
+   * mount and the next keystroke can land on a still-open popup, eating it.
+   */
+  export async function insertColumn(type?: string) {
+    await sendKeys(Key.chord(Key.ALT, "="));
+    // Wait for the rename popup to actually open, otherwise Escape is racy.
+    await driver.findWait(".test-column-title-popup", 3000);
+    await sendKeys(Key.ESCAPE);
+    // Make sure the popup is gone before returning, so a subsequent insertColumn
+    // call doesn't have its Alt+= swallowed by a still-closing popup.
+    await waitToPass(async () => {
+      assert.isFalse(await driver.find(".test-column-title-popup").isPresent());
+    });
+    if (type) {
+      await setType(exactMatch(type));
+    }
+  }
+
   export async function showColumn(name: string) {
     await scrollIntoView(await driver.find(".active_section .mod-add-column"));
     await driver.find(".active_section .mod-add-column").click();
     if (await driver.findContent(".test-new-columns-menu-hidden-column-inlined", `${name}`).isPresent()) {
       await driver.findContent(".test-new-columns-menu-hidden-column-inlined", `${name}`).click();
-    }
-    else {
+    } else {
       await driver.findContent(".test-new-columns-menu-hidden-column-collapsed", `${name}`).click();
     }
     await waitForServer();
@@ -2973,7 +3160,7 @@ namespace gristUtils {
  */
   export async function setRefShowColumn(col: string) {
     await driver.find(".test-fbuilder-ref-col-select").click();
-    await findOpenMenuItem(".test-select-row", col, 100).click();
+    await findOpenMenuItem(".test-select-row", col).click();
     await waitForServer();
   }
 
@@ -3089,8 +3276,8 @@ namespace gristUtils {
     await driver.sendKeys(Key.ESCAPE);
   }
 
-  export type SortOption = "naturalSort" | "emptyLast" | "orderByChoice";
-  export const SortOptions: readonly SortOption[] = ["orderByChoice", "emptyLast", "naturalSort"];
+  export type SortOption = "naturalSort" | "emptyFirst" | "emptyLast" | "orderByChoice";
+  export const SortOptions: readonly SortOption[] = ["orderByChoice", "naturalSort", "emptyFirst", "emptyLast"];
 
   // Returns checked sort options for current column. Assumes the menu is opened.
   export async function getSortOptions(): Promise<SortOption[]> {
@@ -3109,7 +3296,7 @@ namespace gristUtils {
   export async function getEnabledOptions(): Promise<SortOption[]> {
     const options: SortOption[] = [];
     for (const option of SortOptions) {
-      const list = await driver.findAll(`.test-sort-config-option-${option}:not(.disabled)`);
+      const list = await driver.findAll(`.test-sort-config-option-${option}:not([aria-disabled="true"])`);
       if (list.length) {
         options.push(option);
       }
@@ -3146,22 +3333,18 @@ namespace gristUtils {
     await driver.switchTo().window(newTab);
     try {
       await action();
-    }
-    catch (e) {
+    } catch (e) {
       console.warn("onNewTab error", e);
       failed = true;
       throw e;
-    }
-    finally {
+    } finally {
       if (test) { await fetchScreenshotAndLogs(test); }
       const newCurrentTab = await driver.getWindowHandle();
       if (newCurrentTab !== newTab) {
         console.log("onNewTab not cleaning up because is not on expected tab");
-      }
-      else if (failed && process.env.NO_CLEANUP) {
+      } else if (failed && process.env.NO_CLEANUP) {
         console.log("onNewTab not cleaning up because failed with NO_CLEANUP set");
-      }
-      else {
+      } else {
         await driver.close();
         await driver.switchTo().window(currentTab);
         console.log("onNewTab returned to original tab");
@@ -3310,13 +3493,13 @@ namespace gristUtils {
  */
   export async function removeFilters(save = false) {
     const sectionFilter = await sortAndFilter();
+    await driver.findWait(".test-filter-config-container", 1000);
     for (const filter of await sectionFilter.filters()) {
       await filter.remove();
     }
     if (save) {
       await sectionFilter.save();
-    }
-    else {
+    } else {
       await sectionFilter.click();
     }
   }
@@ -3335,7 +3518,7 @@ namespace gristUtils {
         return this;
       },
       async close() {
-        await driver.find(".test-filter-menu-apply-btn").click();
+        await driver.findWait(".test-filter-menu-apply-btn", 1000).click();
         return this;
       },
       async save() {
@@ -3347,7 +3530,7 @@ namespace gristUtils {
      * Clicks the filter icon in the current section (can be used to close the filter menu or open it)
      */
       async click() {
-        await driver.find(".active_section .test-section-menu-filter-icon").click();
+        await driver.findWait(".active_section .test-section-menu-filter-icon", 200).click();
         return this;
       },
       async filters() {
@@ -3439,18 +3622,16 @@ namespace gristUtils {
  * Confirms that anchor link was used for navigation.
  */
   export async function waitForAnchor() {
-    await waitForDocToLoad();
+    await waitForDocToLoad(5_000);
     await driver.wait(async () => (await getTestState()).anchorApplied, 2000);
   }
 
   export async function copyAnchor() {
+    // Clear the last copied link, so that we wait for this copy rather than see an earlier one.
+    await driver.executeScript("if (window.testGrist) { delete window.testGrist.clipboard; }");
     await driver.find("body").sendKeys(Key.chord(Key.SHIFT, await modKey(), "a"));
-
-    await waitToPass(async () => {
-      assert.isTrue(
-        await driver.findContentWait(".test-notifier-toast-message", /Link copied to clipboard/, 100).isDisplayed(),
-      );
-    });
+    await driver.wait(async () => Boolean((await getTestState()).clipboard), 2000, "Timed out waiting for link copy");
+    await wipeToasts();
   }
 
   export async function getAnchor() {
@@ -3479,15 +3660,25 @@ namespace gristUtils {
   export async function renameActiveSection(name: string) {
     await driver.find(".active_section .test-viewsection-title .test-widget-title-text").click();
     await doRenameSection(name);
+    if (name) {
+      await waitToPass(async () => {
+        const title = await driver.find(".active_section .test-viewsection-title").getText();
+        assert.equal(title.trim(), name);
+      }, 1000);
+    }
   }
 
   async function doRenameSection(name: string) {
-    await driver.findWait(".test-widget-title-popup", 100);
-    await driver.find(".test-widget-title-section-name-input").click();
+    await driver.findWait(".test-widget-title-popup", 1000);
+    // Keys sent before the focus has left the app are lost. See addNewTable.
+    await waitAppFocus(false);
+    const input = driver.find(".test-widget-title-section-name-input");
+    await input.click();
     await selectAll();
-    await driver.sendKeys(name || Key.DELETE, Key.ENTER);
+    await input.sendKeys(name || Key.DELETE, Key.ENTER);
+    // The popup closes on a timer and saves as it closes.
+    await waitForNotPresent(".test-widget-title-section-name-input", 1000);
     await waitForServer();
-    await notPresent(".test-widget-title-section-name-input");
   }
 
   /**
@@ -3495,10 +3686,14 @@ namespace gristUtils {
  */
   export async function renameActiveTable(name: string) {
     await driver.find(".active_section .test-viewsection-title .test-widget-title-text").click();
-    await driver.findWait(".test-widget-title-popup", 100);
-    await driver.find(".test-widget-title-table-name-input").click();
+    await driver.findWait(".test-widget-title-popup", 1000);
+    // Keys sent before the focus has left the app are lost. See addNewTable.
+    await waitAppFocus(false);
+    const input = driver.find(".test-widget-title-table-name-input");
+    await input.click();
     await selectAll();
-    await driver.sendKeys(name, Key.ENTER);
+    await input.sendKeys(name, Key.ENTER);
+    await waitAppFocus(true); // Wait for the editor to close so that waitForServer sees our request.
     await waitForServer();
   }
 
@@ -3578,7 +3773,7 @@ namespace gristUtils {
     await driver.find(".test-field-behaviour").click();
     await findOpenMenu();
     const list = await driver.findAll(".grist-floating-menu li", el => el.getText());
-    await driver.sendKeys(Key.ESCAPE);
+    await closeOpenMenu();
     return list;
   }
 
@@ -3588,28 +3783,51 @@ namespace gristUtils {
  *
  * Useful for local testing of features that depend on environment variables, as it avoids the need
  * to restart the server when those variables are already set.
+ *
+ * Returns a `restartWithEnv(moreVars)` helper for testing several server variants within one
+ * enclosing describe: pass no vars to the outer call (it then only takes the snapshot and
+ * restores it at the end), and call the helper in each inner describe's `before`. Nesting
+ * withEnvironmentSnapshot in each inner describe instead would cost two restarts per block
+ * (apply + restore); the helper costs one per block, plus a single restoring restart at the
+ * end. NOTE: vars applied by the helper accumulate across calls, so each block should set
+ * every variable it depends on (use null to unset).
  */
-  export function withEnvironmentSnapshot(vars: Record<string, any>) {
+  export function withEnvironmentSnapshot(vars: Record<string, any> = {}) {
     let oldEnv: testUtils.EnvironmentSnapshot | null = null;
-    before(async () => {
-    // Test if the vars are already set, and if so, skip.
-      if (Object.keys(vars).every(k => process.env[k] === vars[k])) { return; }
-      oldEnv = new testUtils.EnvironmentSnapshot();
-      for (const key of Object.keys(vars)) {
-        if (vars[key] === undefined || vars[key] === null) {
+    let needsRestoreRestart = false;
+    async function restartWithEnv(newVars: Record<string, any>, ...args: Parameters<typeof server.restart>) {
+      for (const key of Object.keys(newVars)) {
+        if (newVars[key] === undefined || newVars[key] === null) {
           delete process.env[key];
-        }
-        else {
-          process.env[key] = vars[key];
+        } else {
+          process.env[key] = newVars[key];
         }
       }
-      await server.restart();
+      needsRestoreRestart = true;
+      await server.restart(...args);
+    }
+    before(async () => {
+      oldEnv = new testUtils.EnvironmentSnapshot();
+      // Skip the restart if all requested vars are already set (or if none were requested).
+      if (Object.keys(vars).every(k => process.env[k] === vars[k])) { return; }
+      await restartWithEnv(vars);
     });
     after(async () => {
-      if (!oldEnv || noCleanup) { return; }
+      if (!oldEnv || !needsRestoreRestart || noCleanup) { return; }
       oldEnv.restore();
       await server.restart();
     });
+    return restartWithEnv;
+  }
+
+  /**
+   * Sets the enabled state of a client-side experiment. Requires a page to be loaded
+   * so that `window.gristExperiments` is available. See core/app/client/ui/Experiments.ts.
+   */
+  export async function setExperimentState(experiment: string, enabled: boolean) {
+    await driver.executeScript((exp: string, en: boolean) => {
+      (window as any).gristExperiments._setExperimentState(exp, en);
+    }, experiment, enabled);
   }
 
   /**
@@ -3654,20 +3872,22 @@ namespace gristUtils {
  * from options for Date columns, simply pass {relative: '2 days ago'} as value.
  */
   export async function setRangeFilterBound(minMax: "min" | "max", value: string | { relative: string } | null) {
-    await driver.find(`.test-filter-menu-${minMax}`).click();
+    await driver.findWait(`.test-filter-menu-${minMax}`, 1000).click();
     if (typeof value === "string" || value === null) {
       await selectAll();
       await driver.sendKeys(value === null ? Key.DELETE : value);
       // send TAB to trigger blur event, that will force call on the debounced callback
       await driver.sendKeys(Key.TAB);
-    }
-    else {
+    } else {
       await waitToPass(async () => {
       // makes sure the relative options is opened
         if (!await driver.find(".grist-floatin-menu").isPresent()) {
           await driver.find(`.test-filter-menu-${minMax}`).click();
         }
         await findOpenMenuItem("li", value.relative).click();
+      });
+      await waitToPass(async () => {
+        assert.isFalse(await driver.find(".grist-floating-menu").isPresent());
       });
     }
   }
@@ -3708,7 +3928,7 @@ namespace gristUtils {
   ) {
     await openSectionMenu("viewLayout", section);
     const href = await driver.findWait(".test-download-section", 1000).getAttribute("href");
-    await driver.sendKeys(Key.ESCAPE);  // Close section menu
+    await closeOpenMenu();
     const resp = await axios.get(href, { responseType: "text", headers });
     return resp.data as string;
   }
@@ -3771,8 +3991,7 @@ namespace gristUtils {
     if (!level) {
       const currentAccess = await driver.find(".test-config-widget-access .test-select-open").getText();
       return Object.entries(text).find(e => e[1] === currentAccess)![0];
-    }
-    else {
+    } else {
       await driver.find(".test-config-widget-access .test-select-open").click();
       await findOpenMenuItem("li", text[level]).click();
       await waitForServer();
@@ -3812,8 +4031,7 @@ namespace gristUtils {
       if (await hasAccessPrompt()) {
         await acceptAccessRequest();
       }
-    }
-    else {
+    } else {
     // else switch access level
       await widgetAccess(access as AccessLevel);
     }
@@ -3832,8 +4050,7 @@ namespace gristUtils {
       try {
         await driver.getCurrentUrl();
         break;
-      }
-      catch (e) {
+      } catch (e) {
         console.log("switchToWindow retry after error:", e);
         await driver.sleep(250);
       }
@@ -3915,7 +4132,7 @@ namespace gristUtils {
 
     }
 
-    public async lockAndPerform(callback: (clipboard: IClipboard) => Promise<void>) {
+    public async lockAndPerform<T>(callback: (clipboard: IClipboard) => Promise<T>) {
       this._unlock = await lock(path.resolve(getAppRoot(), "test"), {
         lockfilePath: path.join(path.resolve(getAppRoot(), "test"), ".clipboard.lock"),
         retries: {
@@ -3926,9 +4143,8 @@ namespace gristUtils {
         },
       });
       try {
-        await callback(new Clipboard());
-      }
-      finally {
+        return await callback(new Clipboard());
+      } finally {
         await this.unlock();
       }
     }
@@ -4053,6 +4269,48 @@ namespace gristUtils {
     },
   };
 
+  /**
+   * Helper for the autocomplete dropdown offered by the Choice, Choice List, Reference and Reference
+   * List editors.
+   *
+   * Its items are rebuilt asynchronously, and a list that has caught up with what the user typed
+   * looks exactly like one that has not, so the editor tags the menu with the search text its items
+   * were built for (see data-ac-search-text in app/client/lib/autocomplete.ts). Waiting for
+   * ".test-autocomplete" alone is not enough: the menu is in the DOM before its first results are,
+   * and one on its way out is still there for the next read, so both read as an empty or a wrong
+   * list with nothing to say so.
+   */
+  function autocompleteMenu(text?: string) {
+    // Selector for the dropdown once it is showing results; with `text`, only the dropdown showing
+    // the results for that search text (the whole content of the editor's textbox).
+    return text === undefined ?
+      ".test-autocomplete[data-ac-search-text]" :
+      `.test-autocomplete[data-ac-search-text=${JSON.stringify(text)}]`;
+  }
+
+  export const autocomplete = {
+    /**
+     * Waits for the dropdown to be showing results. Pass `text` when known: it is what tells the
+     * latest keystroke's list from the one before it.
+     */
+    async wait(text?: string) {
+      await driver.findWait(autocompleteMenu(text), 1000);
+    },
+
+    /** Returns the first `limit` options offered, once the dropdown is showing them. */
+    async getOptions(text?: string, limit?: number, itemSelector: string = "li"): Promise<string[]> {
+      await this.wait(text);
+      return (await driver.findAll(`${autocompleteMenu(text)} ${itemSelector}`, el => el.getText())).slice(0, limit);
+    },
+
+    /** Dismisses the dropdown with Escape, and waits for it to be gone. */
+    async close() {
+      await sendKeys(Key.ESCAPE);
+      await driver.wait(async () => !await driver.find(".test-autocomplete").isPresent(), 1000,
+        "autocomplete did not close");
+    },
+  };
+
   export async function switchUser(email: string) {
     await driver.findWait(".test-user-icon", 1000).click();
     await driver.findContentWait(".test-usermenu-other-email", exactMatch(email), 1000).click();
@@ -4112,7 +4370,136 @@ namespace gristUtils {
     }, timeMs);
   }
 
-  export const waitForAdminPanel = () => driver.findWait(".test-admin-panel", 2000);
+  /**
+   * Waits for the admin panel to be on screen and to have rendered content. The
+   * `.test-admin-panel` shell appears immediately, but the installation panel inside renders
+   * nothing until the probe list arrives, so waiting on the shell alone hands back an empty panel
+   * and every driver.find that follows races the fetch.
+   *
+   * `> *` matches elements only, never the comment nodes grainjs leaves as placeholders.
+   */
+  export async function waitForAdminPanel() {
+    // Two waits rather than one, so a missing shell and a shell that never fills report separately.
+    await driver.findWait(".test-admin-panel", 2000);
+    await driver.findWait(".test-admin-panel > *", 4000);
+  }
+
+  /**
+   * Polls one of the PendingOps counters exposed on window.gristApp until it reaches zero.
+   *
+   * A missing hook is an error, not a pass. Tolerating it would turn these helpers into no-ops
+   * whenever the hook was renamed or not wired up, and a wait that silently does nothing is worse
+   * than no wait at all: the test still passes, so nothing tells you the wait has gone. A missing
+   * window.gristApp is different, and we keep waiting for it, since the page may still be loading.
+   */
+  async function waitForPendingOps(hook: string, what: string, optTimeout: number) {
+    await driver.wait(async () => {
+      const result = await driver.executeScript<number | string>(
+        `if (!window.gristApp) { return "no-app"; }
+         if (!window.gristApp.${hook}) { return "no-hook"; }
+         return window.gristApp.${hook}();`,
+      ).catch(() => "no-app");
+      if (result === "no-hook") {
+        throw new Error(`window.gristApp.${hook} is not defined, so ${what} cannot be waited on`);
+      }
+      return result === 0;
+    }, optTimeout, `Timed out waiting for ${what}`);
+  }
+
+  /**
+   * Waits for every admin panel check (boot probe) to report back.
+   *
+   * Call after waitForAdminPanel: the panel has to have rendered for its checks to have started,
+   * or a count of zero just means nothing has begun.
+   */
+  export async function waitForAdminChecks(optTimeout: number = 10000) {
+    await waitForPendingOps("testNumPendingChecks", "admin panel checks to settle", optTimeout);
+  }
+
+  /**
+   * Waits for an in-progress paste. Nothing awaits a paste (the clipboard handler fires the
+   * command and returns), and waitForServer is not a substitute: a file paste is an upload plus a
+   * separate addAttachments action, and a poll between the two sees nothing outstanding.
+   */
+  export async function waitForPaste(optTimeout: number = 10000) {
+    await waitForPendingOps("testNumPendingPastes", "paste to complete", optTimeout);
+  }
+
+  /**
+   * Waits for an open menu to hold the focus, which is when it starts handling keys. A menu takes
+   * the focus a tick after it is shown. Keys sent before then miss it: an Escape leaves it open,
+   * and letters typed into a select go to the select's button, which picks its own match.
+   */
+  export async function waitForMenuFocus(optTimeout: number = 1000) {
+    const menuHasFocus = () => driver.executeScript<boolean>(() => {
+      const active = document.activeElement;
+      return Array.from(document.querySelectorAll(".grist-floating-menu")).some(m => m.contains(active));
+    }).catch(() => false);
+    await driver.wait(menuHasFocus, optTimeout, "the open menu did not take the focus");
+  }
+
+  /**
+   * Closes the open menu with Escape, once the menu is ready for it, and waits for it to go.
+   */
+  export async function closeOpenMenu() {
+    await waitForMenuFocus();
+    await driver.sendKeys(Key.ESCAPE);
+    await waitForMenuToClose(1000);
+  }
+
+  /**
+   * Waits for views to scroll to the cursor, which they do a tick after it moves.
+   */
+  export async function waitForScrolls(optTimeout: number = 2000) {
+    await waitForPendingOps("testNumPendingScrolls", "the view to scroll", optTimeout);
+  }
+
+  /**
+   * Waits for the cursor to land where a link or a restored position puts it. After a load,
+   * waitForDocToLoad can return before it does. Restoring a position only starts once its view
+   * has loaded, so view loads come first.
+   */
+  export async function waitForCursorMoves(optTimeout: number = 5000) {
+    await waitForViewLoads(optTimeout);
+    await waitForPendingOps("testNumPendingCursorMoves", "the cursor to move", optTimeout);
+  }
+
+  /**
+   * Waits for every view to have the data it asked for. Moving the cursor in one widget makes the
+   * widgets linked to it re-query, and the page has no other signal for when those queries finish.
+   */
+  export async function waitForViewLoads(optTimeout: number = 5000) {
+    await waitForPendingOps("testNumPendingViewLoads", "views to load their data", optTimeout);
+  }
+
+  /**
+   * Waits for a menu item's action to run. Items that let the menu close first defer their action
+   * to the next tick, and waitForServer is not a substitute, as no request is in flight by then.
+   */
+  export async function waitForMenuAction(optTimeout: number = 2000) {
+    await waitForPendingOps("testNumPendingMenuActions", "a menu action to run", optTimeout);
+  }
+
+  /**
+   * Waits for charts to load their data and finish redrawing. A chart redraws after a debounce
+   * once its data or options change, so its plot can lag behind a change the server has already
+   * confirmed. A view queues its render in the same step that ends its load, so the second wait
+   * never sees a false zero. Both counts are zero before a chart view exists, so wait for its
+   * element first.
+   */
+  export async function waitForChartRenders(optTimeout: number = 5000) {
+    await waitForViewLoads(optTimeout);
+    await waitForPendingOps("testNumPendingChartRenders", "charts to render", optTimeout);
+  }
+
+  /**
+   * Waits for content that renders once its code has loaded, such as the sections of the creator
+   * panel. The first time a panel tab opens, it can show nothing for as long as the load takes.
+   * The count is zero until the content starts building, so call this after the step that builds it.
+   */
+  export async function waitForAsyncContent(optTimeout: number = 5000) {
+    await waitForPendingOps("testNumPendingAsyncContent", "content to load", optTimeout);
+  }
 
   /** Gets the value from the select component */
   export async function getSelectValue(selector: string) {
@@ -4161,16 +4548,14 @@ namespace gristUtils {
         // Wait for the menu.
         await findOpenMenu();
         const options =  await findOpenMenuAllItems("li", el => el.getText());
-        await driver.sendKeys(Key.ESCAPE);
+        await closeOpenMenu();
         return options;
       },
       /**
      * Waits for the select component to be displayed.
      */
       async waitForDisplay() {
-        await waitToPass(async () => {
-          assert.isTrue(await driver.findWait(this.selector, 1000).isDisplayed());
-        });
+        await waitForDisplay(this.selector);
       },
       /**
      * Waits until the select component is umonuted from dom.
@@ -4183,29 +4568,36 @@ namespace gristUtils {
     };
   }
 
-  export function findOpenMenu(timeoutMsec = 100) {
+  // Default 1000ms: menus render after setTimeout(0), the 100ms wait raced it on CI.
+  export function findOpenMenu(timeoutMsec = 1000) {
     return driver.findWait(".grist-floating-menu", timeoutMsec);
   }
 
-  export function findOpenMenuItem(itemSelector: string, itemContentMatcher: string | RegExp,  timeoutMsec = 100) {
-    return driver.findContentWait(`.grist-floating-menu ${itemSelector}`, itemContentMatcher, timeoutMsec);
+  export function findOpenMenuItem(itemSelector: string, itemContentMatcher?: string | RegExp, timeoutMsec = 1000) {
+    return itemContentMatcher ?
+      driver.findContentWait(`.grist-floating-menu ${itemSelector}`, itemContentMatcher, timeoutMsec) :
+      driver.findWait(`.grist-floating-menu ${itemSelector}`, timeoutMsec);
   }
 
   export async function findOpenMenuAllItems<T>(
     itemSelector: string,
     mapper: (e: WebElement) => Promise<T>,
-    timeoutMsec = 100,
+    timeoutMsec = 1000,
   ): Promise<T[]>   {
-  // Find at least one item to ensure the menu is open.
-    await driver.findWait(`.grist-floating-menu ${itemSelector}`, timeoutMsec);
+    try {
+      // Find at least one item to ensure the menu is open.
+      await driver.findWait(`.grist-floating-menu ${itemSelector}`, timeoutMsec);
+    } catch {
+      // Keep going if we find nothing after the brief wait; we may be expecting to find 0 elements.
+    }
     return await driver.findAll(`.grist-floating-menu ${itemSelector}`, mapper);
   }
 
   /** Waits for the element to be not present in the dom */
-  export async function notPresent(selector: string) {
+  export async function waitForNotPresent(selector: string, timeMs: number = 100) {
     await waitToPass(async () => {
       assert.isFalse(await driver.find(selector).isPresent());
-    }, 100);
+    }, timeMs);
   }
 
   export async function waitForContent(selector: string, text: string | RegExp) {
@@ -4214,14 +4606,23 @@ namespace gristUtils {
     });
   }
 
-  export async function waitForDisplay(selector: string) {
-    await waitToPass(async () => {
-      assert.isTrue(await driver.find(selector).isDisplayed());
-    });
+  /**
+   * Waits for the element matching selector to be displayed, not merely present, re-finding on
+   * each poll so that re-renders don't leave a stale reference. Returns it.
+   */
+  export function waitForDisplay(selector: string, timeMs?: number): WebElementPromise {
+    return new WebElementPromise(driver, (async () => {
+      let elem!: WebElement;
+      await waitToPass(async () => {
+        elem = driver.find(selector);
+        assert.isTrue(await elem.isDisplayed(), `${selector} is not displayed`);
+      }, timeMs);
+      return elem;
+    })());
   }
 
-  export async function waitForMenuToClose() {
-    await notPresent(".grist-floating-menu");
+  export async function waitForMenuToClose(optTimeout?: number) {
+    await waitForNotPresent(".grist-floating-menu", optTimeout);
   }
 
   /** Finds a tab by its name and clicks it */
@@ -4250,6 +4651,16 @@ namespace gristUtils {
 
     // Step 3: Set outer window size to match desired viewport
     await driver.manage().window().setRect({ width, height });
+
+    // setRect can return before the page has seen the new size. Once the page has it, its resize
+    // event fires at the next frame, before animation frame callbacks.
+    await driver.executeAsyncScript((w: number, h: number, done: () => void) => {
+      if (window.innerWidth === w && window.innerHeight === h) {
+        requestAnimationFrame(() => done());
+      } else {
+        window.addEventListener("resize", () => done(), { once: true });
+      }
+    }, targetWidth, targetHeight);
   }
 
   export async function getViewportDimensions(): Promise<WindowDimensions> {
@@ -4259,6 +4670,34 @@ namespace gristUtils {
         height: window.innerHeight,
       };
     });
+  }
+
+  export async function focusNextSection(count: number = 1) {
+    return sendKeys(...Array(count).fill(Key.chord(Key.CONTROL, "o")));
+  }
+
+  export async function focusPrevSection(count: number = 1) {
+    return sendKeys(...Array(count).fill(Key.chord(Key.CONTROL, Key.SHIFT, "o")));
+  }
+
+  /**
+   * Asserts that the screen reader recently announced the given text.
+   *
+   * By default, we verify that the given text is part of the latest announcement.
+   */
+  export async function assertScreenReaderAnnouncement(expected: string, mustBeLast: boolean = true) {
+    // Announcements are not synchronous, and a busy machine can take well over half a second.
+    await driver.wait(async () => {
+      // We manually get textContent instead of relying on selenium's getText because the text is visually hidden.
+      const text = await driver.executeScript<string>((onlyLast: boolean) => {
+        const el = document.querySelector(onlyLast ?
+          "#screen-reader-announcer div:last-child" :
+          "#screen-reader-announcer",
+        );
+        return (el?.textContent || "").toLowerCase();
+      }, mustBeLast);
+      return text.includes(expected.toLowerCase());
+    }, 2000);
   }
 
 } // end of namespace gristUtils

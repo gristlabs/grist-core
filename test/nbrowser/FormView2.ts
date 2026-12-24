@@ -126,8 +126,7 @@ describe("FormView2", function() {
 
         // Verify that the form framing is now set to 'minimal'.
         assert.equal(await framing(), "minimal", "Form framing should be set to minimal");
-      }
-      finally {
+      } finally {
         // Restore the environment variable to its original state.
         snap.restore();
         await server.restart();
@@ -142,7 +141,7 @@ describe("FormView2", function() {
 
   describe("duplicating forms", function() {
     before(async function() {
-      session = await gu.session().teamSite.login();
+      session = await gu.session().teamSite.login({ showTips: true });
       api = session.createHomeApi();
     });
 
@@ -295,7 +294,7 @@ describe("FormView2", function() {
       await driver.findWait(".test-form-success-page-text", 1000);
 
       // Check that the record was added to the table.
-      await driver.navigate().back();
+      await gu.goBack();
       await gu.waitForDocToLoad();
       await gu.openPage("Table1");
       assert.deepEqual(await gu.getVisibleGridCellsFast("A", [1]), ["Hello"]);
@@ -304,7 +303,7 @@ describe("FormView2", function() {
 
   describe("form deletion", function() {
     before(async function() {
-      session = await gu.session().teamSite.login();
+      session = await gu.session().teamSite.login({ showTips: true });
       api = session.createHomeApi();
     });
 

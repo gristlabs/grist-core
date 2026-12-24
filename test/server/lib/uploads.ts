@@ -1,7 +1,10 @@
-import { createTmpDir, Deps, fetchURL, moveUpload, UploadSet } from "app/server/lib/uploads";
+import { ApiError } from "app/common/ApiError";
+import { clearEgressCaches, fetchUntrustedWithAgent } from "app/server/lib/ProxyAgent";
+import { canonicalPath } from "app/server/lib/serverUtils";
+import { createTmpDir, Deps, fetchDoc, fetchURL, moveUpload, UploadSet } from "app/server/lib/uploads";
 import { globalUploadSet } from "app/server/lib/uploads";
 import { createFile } from "test/server/docTools";
-import { setTmpLogLevel } from "test/server/testUtils";
+import { EnvironmentSnapshot, setTmpLogLevel } from "test/server/testUtils";
 
 import * as path from "path";
 import { Readable } from "stream";
@@ -38,6 +41,27 @@ describe("uploads", function() {
       // Check that neither file nor directory exist.
       assert.isFalse(await fse.pathExists(filePath));
       assert.isFalse(await fse.pathExists(tmpDir));
+    });
+
+    it("should return fully canonical paths, including for nested dirs", async function() {
+      // Imports are staged in a tmp dir nested inside the one handed to the sandbox as
+      // a read permission (see moveUpload), so both have to be canonical for the
+      // sandbox's own canonicalizing permission checks to match.
+      const { tmpDir, cleanupCallback } = await createTmpDir({ prefix: "test-uploads-" });
+      try {
+        assert.strictEqual(await canonicalPath(tmpDir), tmpDir);
+
+        const nested = await createTmpDir({ dir: tmpDir, prefix: "test-nested-" });
+        try {
+          assert.strictEqual(await canonicalPath(nested.tmpDir), nested.tmpDir);
+          // DocPluginManager passes import paths to the sandbox relative to the outer dir.
+          assert.isFalse(path.relative(tmpDir, nested.tmpDir).startsWith(".."));
+        } finally {
+          await nested.cleanupCallback();
+        }
+      } finally {
+        await cleanupCallback();
+      }
     });
   });
 
@@ -153,6 +177,9 @@ describe("uploads", function() {
         sandbox.stub(Deps, "INACTIVITY_CLEANUP_MS").value(tmpTimeout);
 
         const uploadSet = new UploadSet();
+        // Cleanups run on a timer and remove files asynchronously. This waits for those started.
+        const cleanupSpy = sandbox.spy(uploadSet, "cleanup");
+        const cleanupsDone = () => Promise.all(cleanupSpy.returnValues);
 
         // Register upload, get id 0.
         const { tmpDir: tmpDir0, cleanupCallback: cleanupCallback0 } = await createTmpDir({});
@@ -180,6 +207,7 @@ describe("uploads", function() {
 
         // Wait a bit longer.
         await delay(250);
+        await cleanupsDone();
 
         // Upload 1 should now be cleaned out, but not the recently touched upload 0.
         assert.isFalse(await fse.pathExists(tmpDir1));
@@ -187,9 +215,9 @@ describe("uploads", function() {
 
         // Wait a bit longer still; now the other one should be clean too.
         await delay(200);
+        await cleanupsDone();
         assert.isFalse(await fse.pathExists(tmpDir0));
-      }
-      finally {
+      } finally {
         sandbox.restore();
         assert.isAbove(Deps.INACTIVITY_CLEANUP_MS, tmpTimeout);   // Check that .restore() worked
       }
@@ -243,6 +271,83 @@ describe("uploads", function() {
         const result3 = await fetchURL(url, null);
         assert.equal(result3.files.length, 1);
         assert.deepEqual(pick(result3.files[0], ["origName", "ext"]), { origName: "file3.csv", ext: ".json" });
+      });
+
+      it("should use fetch by default for public fetchURL", async function() {
+        const response = new Response(streamify("a, b\n0, 1\n"));
+        sandbox.stub(Deps, "fetchInternal").rejects(new Error("should not be called"));
+        url = "fake/untrusted/url";
+        response.headers.set("content-type", "text/csv; charset=utf-8");
+
+        // Call fetchURL (uses Deps.fetch by default for untrusted requests)
+        const result = await fetchURL(url, null);
+
+        // Verify fetch was called and fetchInternal was not
+        sinon.assert.calledOnce(Deps.fetch as any);
+        sinon.assert.notCalled(Deps.fetchInternal as any);
+        assert.equal(result.files.length, 1);
+      });
+
+      it("should report a blocked internal address as a user error", async function() {
+        // Pins that a target blocked by the egress IP filter reaches the user as a 400, rather
+        // than as an unclassified 500.
+        const oldEnv = new EnvironmentSnapshot();
+        try {
+          // The allowlist and the agents built from it are memoized process-wide, so a value
+          // cached by another suite would otherwise exempt loopback here.
+          delete process.env.GRIST_EGRESS_ALLOWED_INTERNAL_IPS;
+          clearEgressCaches();
+          (Deps.fetch as sinon.SinonStub).callsFake(fetchUntrustedWithAgent);
+
+          const err = await fetchURL("http://127.0.0.1:1/data.csv", null)
+            .then(() => undefined, e => e);
+
+          assert.instanceOf(err, ApiError);
+          assert.equal((err as ApiError).status, 400);
+          assert.match((err as Error).message, /internal network target/);
+        } finally {
+          oldEnv.restore();
+          clearEgressCaches();
+        }
+      });
+    });
+
+    describe("fetchDoc", function() {
+      it("should use fetchInternal for doc worker URLs", async function() {
+        const sandbox = sinon.createSandbox();
+        try {
+          const response = new Response(streamify("doc content"));
+          response.headers.set("content-disposition", "attachment; filename=\"document.grist\"");
+          sandbox.stub(Deps, "fetchInternal").resolves(response);
+          sandbox.stub(Deps, "fetch").rejects(new Error("should not be called"));
+
+          const server = {
+            getHomeDBManager: () => ({
+              getRawDocById: sandbox.stub().resolves({ id: "doc123" }),
+            }),
+            getTag: () => "tag1",
+            getWorkerId: () => null,
+          } as any;
+
+          const req = {
+            headers: {},
+            socket: { remoteAddress: "127.0.0.1" },
+          } as any;
+
+          sandbox.stub(Deps, "getDocWorkerInfoOrSelfPrefix").resolves({
+            docWorker: { id: "worker1", internalUrl: "http://internal:8000", publicUrl: "http://public:8000" },
+          });
+
+          await fetchDoc(server, {} as any, "url123", req, null, false);
+
+          sinon.assert.calledOnce(Deps.fetchInternal as any);
+          sinon.assert.notCalled(Deps.fetch as any);
+          const call = (Deps.fetchInternal as any).getCall(0);
+          assert.include(call.args[0], "api/docs/doc123/download");
+        } finally {
+          sandbox.restore();
+          await globalUploadSet.cleanupAll();
+        }
       });
     });
 

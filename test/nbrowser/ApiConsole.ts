@@ -22,6 +22,8 @@ describe("ApiConsole", function() {
       // Start a DELETE operation but cancel it
       await clickWithRetry(() => gu.scrollIntoView(driver.find("div#operations-orgs-deleteOrg")));
       await clickWithRetry(() => driver.findWait("button.try-out__btn", 3000));
+      // Fill in the org name parameter
+      await driver.findWait("tr[data-param-name='name'] input[placeholder='name']", 3000).sendKeys("Home");
       await clickWithRetry(() => driver.findWait("button.execute", 3000));
       assert.equal(await driver.findWait(".test-modal-title", 3000).getText(),
         "Confirm Deletion");
@@ -60,8 +62,7 @@ describe("ApiConsole", function() {
       await driver.findWait("button.test-modal-confirm", 3000).click();
       toasts = await gu.getToasts();
       assert.equal(toasts.length, 0);
-    }
-    finally {
+    } finally {
       // There is an extra browser tab open for the api console.
       await driver.close();
       await myTab.open();
@@ -90,8 +91,7 @@ async function openApiConsolePage() {
 async function clickWithRetry(finder: () => WebElementPromise) {
   try {
     await finder().click();
-  }
-  catch (e) {
+  } catch (e) {
     await finder().click();
   }
 }

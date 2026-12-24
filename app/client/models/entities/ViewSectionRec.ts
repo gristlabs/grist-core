@@ -3,7 +3,6 @@ import { SequenceNEVER, SequenceNum } from "app/client/components/Cursor";
 import { EmptyFilterColValues, LinkingState } from "app/client/components/LinkingState";
 import { KoArray } from "app/client/lib/koArray";
 import { fieldInsertPositions } from "app/client/lib/tableUtil";
-import { ColumnToMapImpl } from "app/client/models/ColumnToMap";
 import {
   ColumnRec,
   DocModel,
@@ -17,17 +16,25 @@ import {
   ViewRec,
 } from "app/client/models/DocModel";
 import { BEHAVIOR } from "app/client/models/entities/ColumnRec";
+import { UserError } from "app/client/models/errors";
 import * as modelUtil from "app/client/models/modelUtil";
 import { removeRule, RuleOwner } from "app/client/models/RuleOwner";
 import { LinkConfig } from "app/client/ui/LinkConfig";
 import { getWidgetTypes } from "app/client/ui/widgetTypesMap";
 import { FilterColValues } from "app/common/ActiveDocAPI";
+import { ColumnToMapImpl } from "app/common/ColumnToMap";
 import { AccessLevel, ICustomWidget } from "app/common/CustomWidget";
 import { UserAction } from "app/common/DocActions";
 import { RecalcWhen } from "app/common/gristTypes";
 import { arrayRepeat, safeJsonParse } from "app/common/gutil";
 import { Sort } from "app/common/SortSpec";
-import { WidgetType } from "app/common/widgetTypes";
+import {
+  DEFAULT_VIEW_SECTION_OPTIONS,
+  isLegacyCalendarCustomDef,
+  IWidgetType,
+  RowNumbersMode,
+  WidgetType,
+} from "app/common/widgetTypes";
 import { ColumnsToMap, WidgetColumnMap } from "app/plugin/CustomSectionAPI";
 import { CursorPos, UIRowId } from "app/plugin/GristAPI";
 import { GristObjCode } from "app/plugin/GristData";
@@ -36,7 +43,7 @@ import { Computed, Holder, Observable, subscribe } from "grainjs";
 import * as ko from "knockout";
 import defaults from "lodash/defaults";
 
-import type { Style } from "app/client/models/Styles";
+import type { Style } from "app/common/Styles";
 
 export interface InsertColOptions {
   colInfo?: ColInfo;
@@ -87,12 +94,17 @@ export interface ViewSectionOptions extends ChartOptions {
   verticalGridlines?: boolean;
   horizontalGridlines?: boolean;
   zebraStripes?: boolean;
+  rowNumbers?: RowNumbersMode;
   numFrozen?: number;
   rowHeight?: number;           // Optional limit on height of rows, in lines.
   rowHeightUniform?: boolean;   // Whether rowHeight should make rows uniform height, by expanding shorter rows.
 
+  // Options for the native CalendarView.
+  calendarViewPerspective?: "day" | "week" | "month";   // Saved calendar view.
+
   // Other options.
   customView?: string;    // Configuration for custom widgets in JSON format.
+  html?: string;          // The code of a Widget Creator widget: one HTML file.
   disabled?: boolean;     // Applies to the "default record card".
   rulesOptions?: Style[];
 }
@@ -103,7 +115,7 @@ export interface ViewSectionRec extends IRowModel<"_grist_Views_section">, RuleO
   // The underlying RowModel provides a KoSaveableObservable for each field in app/common/schema.ts.
   //   tableRef: number;
   //   parentId: number;
-  //   parentKey: string;
+  //   parentKey: string;   // storage value; prefer effectiveWidgetType for anything user-facing.
   //   title: string;
   //   description: string;
   //   defaultWidth: number;
@@ -203,7 +215,7 @@ export interface ViewSectionRec extends IRowModel<"_grist_Views_section">, RuleO
 
   // Set to true when a second pinned filter is added, to trigger a behavioral prompt. Note that
   // the popup is only shown once, even if this observable is set to true again in the future.
-  showNestedFilteringPopup: Observable<boolean>;
+  showNestedFilteringPopup?: Observable<boolean>;
 
   // Customizable version of the JSON-stringified sort spec. It may diverge from the saved one.
   activeSortJson: modelUtil.CustomComputed<string>;
@@ -285,6 +297,7 @@ export interface ViewSectionRec extends IRowModel<"_grist_Views_section">, RuleO
   // We won't freeze all the columns on a grid, it will leave at least 1 column unfrozen.
   numFrozen: ko.Computed<number>;
   activeCustomOptions: modelUtil.CustomComputed<any>;
+  activeCalendarPerspective: modelUtil.CustomComputed<"day" | "week" | "month">;
 
   // Observables used for styling rows with limited heights.
   rowHeight: Computed<number>;
@@ -292,10 +305,20 @@ export interface ViewSectionRec extends IRowModel<"_grist_Views_section">, RuleO
 
   // Temporary fields used to communicate with the Custom Widget. There are set through the Widget API.
 
-  // Temporary variable holding columns mapping requested by the widget (set by API).
-  columnsToMap: ko.Observable<ColumnsToMap | null>;
+  // Column mappings. Read from widget manifest (if widget was installed from
+  // the gallery), or from the grist.ready call. Runtime values wins over manifest values.
+  columnsToMap: ko.Computed<ColumnsToMap | null>;
   // Map from widget columns to colIds in document.
   mappedColumns: ko.Computed<WidgetColumnMap | null>;
+
+  // True for both legacy shapes of the retired calendar custom widget: the old attached widget
+  // ("custom.calendar") and a plain "custom" section pointing at it. Both are rendered with the
+  // native calendar (see ViewLayout).
+  isLegacyCustomCalendarWidget: ko.Computed<boolean>;
+  // The widget type to treat this section as - allows newer widgets to replace legacy ones
+  // but keep the same parentKey on disk (e.g. custom.calendar).
+  // Use this rather than parentKey for anything user-facing.
+  effectiveWidgetType: ko.Computed<IWidgetType>;
   // Temporary variable holding flag that describes if the widget supports custom options (set by API).
   hasCustomOptions: ko.Observable<boolean>;
   // Temporary variable holding widget desired access (changed either from manifest or via API).
@@ -310,8 +333,6 @@ export interface ViewSectionRec extends IRowModel<"_grist_Views_section">, RuleO
   // If the row filter is active (i.e. if selectedRows is non-null). Separate computed to avoid
   // re-computing the filter when selectedRows changes.
   selectedRowsActive: ko.Computed<boolean>;
-
-  editingFormula: ko.Computed<boolean>;
 
   // Selected fields (columns) for the section.
   selectedFields: ko.Observable<ViewFieldRec[]>;
@@ -462,16 +483,8 @@ export function createViewSectionRec(this: ViewSectionRec, docModel: DocModel): 
 
   // All table columns associated with this view section, excluding any hidden helper columns.
   this.columns = this.autoDispose(ko.pureComputed(() => this.table().visibleColumns()));
-  this.editingFormula = ko.pureComputed({
-    read: () => docModel.editingFormula(),
-    write: (val) => {
-      docModel.editingFormula(val);
-    },
-  });
   const defaultOptions: ViewSectionOptions = {
-    verticalGridlines: true,
-    horizontalGridlines: true,
-    zebraStripes: false,
+    ...DEFAULT_VIEW_SECTION_OPTIONS,
     customView: "",
     numFrozen: 0,
   };
@@ -504,6 +517,19 @@ export function createViewSectionRec(this: ViewSectionRec, docModel: DocModel): 
     renderAfterReady: customDefObj.prop("renderAfterReady"),
   };
 
+  this.isLegacyCustomCalendarWidget = ko.pureComputed(() => {
+    const key = this.parentKey();
+    return key === "custom.calendar" || (key === "custom" && isLegacyCalendarCustomDef({
+      widgetId: this.customDef.widgetId(),
+      url: this.customDef.url(),
+    }));
+  });
+
+  this.effectiveWidgetType = ko.pureComputed<IWidgetType>(() => {
+    if (this.isLegacyCustomCalendarWidget()) { return WidgetType.Calendar; }
+    return this.parentKey() as IWidgetType;
+  });
+
   this.selectedFields = ko.observable<any>([]);
 
   // During schema change, some columns/fields might be disposed beyond our control.
@@ -513,17 +539,19 @@ export function createViewSectionRec(this: ViewSectionRec, docModel: DocModel): 
     .filter(c => !c.isDisposed())));
   this.columnsBehavior = ko.pureComputed(() => {
     const list = new Set(selectedColumns().map(c => c.behavior()));
-    return list.size === 1 ? list.values().next().value : "mixed";
+    return list.size === 1 ? list.values().next().value! : "mixed";
   });
   this.columnsType = ko.pureComputed(() => {
     const list = new Set(selectedColumns().map(c => c.type()));
-    return list.size === 1 ? list.values().next().value : "mixed";
+    return list.size === 1 ? list.values().next().value! : "mixed";
   });
   this.columnsAllIsFormula = ko.pureComputed(() => {
     return selectedColumns().every(c => c.isFormula());
   });
 
   this.activeCustomOptions = modelUtil.customValue(this.customDef.widgetOptions);
+  this.activeCalendarPerspective = modelUtil.customValue(
+    modelUtil.fieldWithDefault(this.optionsObj.prop("calendarViewPerspective"), "week"));
 
   this.saveCustomDef = async () => {
     await customDefObj.save();
@@ -544,8 +572,10 @@ export function createViewSectionRec(this: ViewSectionRec, docModel: DocModel): 
   // - Widget type description (if not grid)
   // All concatenated separated by space.
   this.defaultWidgetTitle = this.autoDispose(ko.pureComputed(() => {
-    const widgetTypeDesc = this.parentKey() !== "record" ?
-      `${getWidgetTypes(this.parentKey.peek() as any).getLabel()}` :
+    // Legacy calendar sections get the Calendar label, not their stored parentKey's.
+    const widgetType = this.effectiveWidgetType();
+    const widgetTypeDesc = widgetType !== "record" ?
+      `${getWidgetTypes(widgetType).getLabel()}` :
       "";
     const table = this.table();
     return [
@@ -666,12 +696,10 @@ export function createViewSectionRec(this: ViewSectionRec, docModel: DocModel): 
               filter: filter(),
               pinned: pinned(),
             }]);
-          }
-          else if (filter() === "") {
+          } else if (filter() === "") {
             // Mark the saved filter for removal from the filters table.
             removedFilterIds.push(savedFilter.id());
-          }
-          else {
+          } else {
             // Mark the saved filter for update in the filters table.
             updatedFilters.push([savedFilter.id(), {
               filter: filter(),
@@ -831,8 +859,7 @@ export function createViewSectionRec(this: ViewSectionRec, docModel: DocModel): 
     try {
       const config = new LinkConfig(this);
       return LinkingState.create(this._linkingState, docModel, config);
-    }
-    catch (err) {
+    } catch (err) {
       console.warn(err);
       // Dispose old LinkingState in case creating the new one failed.
       this._linkingState.clear();
@@ -864,7 +891,8 @@ export function createViewSectionRec(this: ViewSectionRec, docModel: DocModel): 
     this.overrideDisableAddRemoveRows() ?? this.table().disableAddRemoveRows());
 
   this.isSorted = ko.pureComputed(() => this.activeSortSpec().length > 0);
-  this.disableDragRows = ko.pureComputed(() => this.isSorted() || !this.table().supportsManualSort());
+  this.disableDragRows = ko.pureComputed(() =>
+    this.isSorted() || !this.table().supportsManualSort() || Boolean(this.table().locked()));
 
   // Number of frozen columns
   this.rawNumFrozen = modelUtil.customValue(this.optionsObj.prop("numFrozen"));
@@ -889,7 +917,11 @@ export function createViewSectionRec(this: ViewSectionRec, docModel: DocModel): 
 
   this.hasCustomOptions = ko.observable(false);
   this.desiredAccessLevel = ko.observable<AccessLevel | null>(null);
-  this.columnsToMap = ko.observable<ColumnsToMap | null>(null);
+  const runtimeColumnMapping = ko.observable<ColumnsToMap | null>(null);
+  this.columnsToMap = ko.pureComputed({
+    read: () => runtimeColumnMapping() ?? this.customDef.widgetDef()?.columns ?? null,
+    write: value => runtimeColumnMapping(value),
+  });
   // Calculate mapped columns for Custom Widget.
   this.mappedColumns = ko.pureComputed(() => {
     // First check if widget has requested a custom column mapping and
@@ -925,8 +957,7 @@ export function createViewSectionRec(this: ViewSectionRec, docModel: DocModel): 
         columns.forEach(c => c.widgetOptions());
 
         result[widgetCol.name] = columns.map(c => c.colId());
-      }
-      else {
+      } else {
         // Widget expects a single value and existing column
         if (Array.isArray(mappedCol) || !colMap.has(mappedCol)) { continue; }
         const selectedColumn = colMap.get(mappedCol)!;
@@ -973,6 +1004,11 @@ export function createViewSectionRec(this: ViewSectionRec, docModel: DocModel): 
   }));
 
   this.insertColumn = async (colId: string | null = null, options: InsertColOptions = {}) => {
+    // The grid, form and calendar add-column flows all funnel through here, so guard once and
+    // fail cleanly instead of being rejected by the server.
+    if (this.table.peek().disableAddRemoveColumns.peek()) {
+      throw new UserError(`Table '${this.table.peek().tableId.peek()}' does not allow columns to be added`);
+    }
     const { colInfo = {}, index = this.viewFields().peekLength } = options;
     const parentPos = fieldInsertPositions(this.viewFields(), index)[0];
     const action = ["AddColumn", colId, {
@@ -1012,8 +1048,7 @@ export function createViewSectionRec(this: ViewSectionRec, docModel: DocModel): 
     if (Array.isArray(fieldRef)) {
       const action = ["BulkRemoveRecord", fieldRef];
       await docModel.viewFields.sendTableAction(action);
-    }
-    else {
+    } else {
       const action = ["RemoveRecord", fieldRef];
       await docModel.viewFields.sendTableAction(action);
     }

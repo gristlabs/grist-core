@@ -46,6 +46,8 @@ export interface ITokenFieldOptions<Token extends IToken> {
   tokensToClipboard?: (tokens: Token[], clipboard: DataTransfer) => void;
   clipboardToTokens?: (clipboard: DataTransfer) => Token[];
 
+  // Allows validating tokens before they are added to the list.
+  validateToken?: (token: Token) => boolean;
   // Defaults to horizontal.
   variant?: ITokenFieldVariant;
 }
@@ -156,12 +158,19 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
             null
           ),
           dom.onKeyDown({
-            Escape$: (ev) => { this._acHolder.clear(); },
+            // preventDefault() stops a search input from clearing its text on Escape.
+            Escape$: (ev) => { ev.preventDefault(); this._acHolder.clear(); },
             Enter$: ev => addSelectedItem() && stop(ev),
             ArrowDown$: openAutocomplete,
             Tab$: ev => addSelectedItem() && stop(ev),
           }),
           dom.on("input", openAutocomplete),
+          // Password managers skip search inputs. Bitwarden treats a text input with
+          // "new-password" as a password field (https://github.com/bitwarden/clients/pull/23722).
+          dom.attr("type", "search"),
+          dom.attr("autocomplete", "new-password"),  // Disable autocomplete dropdowns.
+          // More context on this:
+          // https://adamsilver.io/blog/stopping-chrome-from-ignoring-autocomplete-off/
           testId("tokenfield-input"),
         ),
       ),
@@ -176,8 +185,7 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
           if (ev[modKeyProp()]) {
             if (ev.shiftKey) {
               this._redo(ev);
-            }
-            else {
+            } else {
               this._undo(ev);
             }
           }
@@ -271,7 +279,9 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
       item = this._options.createToken(textInput);
     }
     if (item) {
-      this._tokens.push(new TokenWrap(item));
+      if (!this._options.validateToken || this._options.validateToken(item)) {
+        this._tokens.push(new TokenWrap(item));
+      }
       this._textInput.value = "";
       this._acHolder.clear();
       return true;
@@ -297,19 +307,16 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
     if (ev.target && (ev.target as HTMLElement).matches("." + this._styles.cssDeleteIcon.className)) {
       // Delete token.
       this._tokens.splice(idx, 1);
-    }
-    else {
+    } else {
       const fromIdx = this._selectionAnchor ? this._tokens.get().indexOf(this._selectionAnchor) : -1;
       if (ev.shiftKey && fromIdx >= 0) {
         // Shift+Click selects range from selectionAnchor to the clicked token.
         const [first, last] = fromIdx <= idx ? [fromIdx, idx] : [idx, fromIdx];
         this._selection.set(new Set(this._tokens.get().slice(first, last + 1)));
-      }
-      else if (ev[modKeyProp()] && fromIdx >= 0) {
+      } else if (ev[modKeyProp()] && fromIdx >= 0) {
         // Ctrl+Click (or Command+Click on mac) toggles the clicked token.
         this._toggleTokenSelection(t);
-      }
-      else {
+      } else {
         // Plain click, or any click in the absence of an anchor element, sets the anchor and
         // selects just this element.
         this._resetTokenSelection(t);
@@ -333,8 +340,7 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
   private _setFocus() {
     if (this._selection.get().size === 0) {
       this._textInput.focus();
-    }
-    else {
+    } else {
       this._hiddenInput.focus();
     }
   }
@@ -346,8 +352,7 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
       if (ev.repeat) { return; }
       if (this._selection.get().size === 0) {
         this._tokens.pop();
-      }
-      else {
+      } else {
         this._deleteTokens(this._selection.get(), -1);
       }
     }
@@ -384,14 +389,12 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
         this._toggleTokenSelection(t);
         this._setFocus();
       }
-    }
-    else {
+    } else {
       // For arrow keys, move to the next token after the selection.
       let next: TokenWrap<Token> | null = null;
       if (this._selection.get().size > 0) {
         next = this._getNextToken(this._selection.get(), advance);
-      }
-      else if (advance < 0 && tokens.length > 0) {
+      } else if (advance < 0 && tokens.length > 0) {
         next = tokens[tokens.length - 1];
       }
       // If no next token and we are moving to the right, we should end up back in the text input.
@@ -408,8 +411,7 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
     const selection = this._selection.get();
     if (selection.has(token)) {
       selection.delete(token);
-    }
-    else {
+    } else {
       selection.add(token);
     }
     // We use .setAndTrigger() to set a value that's identical (by reference) to the previous one.
@@ -456,8 +458,7 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
     const tokens = this._tokens.get().filter(t => selected.has(t));
     if (this._options.tokensToClipboard) {
       this._options.tokensToClipboard(tokens.map(t => t.token), ev.clipboardData);
-    }
-    else {
+    } else {
       const values = tokens.map(t => t.token.label);
       ev.clipboardData.setData("text/plain", csvEncodeRow(values, { prettier: true }));
     }
@@ -476,8 +477,7 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
     let tokens: Token[];
     if (this._options.clipboardToTokens) {
       tokens = this._options.clipboardToTokens(ev.clipboardData);
-    }
-    else {
+    } else {
       const text = ev.clipboardData.getData("text/plain");
       const values = csvDecodeRow(text);
       tokens = values.map(v => this._options.createToken(v)).filter((t): t is Token => Boolean(t));
@@ -493,8 +493,7 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
         this._tokens.splice(anchorIdx, 0, ...wrappedTokens);
         this._selectionAnchor = wrappedTokens[0];
         this._selection.set(new Set(wrappedTokens));
-      }
-      else {
+      } else {
         this._tokens.push(...wrappedTokens);
         this._resetTokenSelection(null);
       }
@@ -602,8 +601,7 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
     const nextAction = this._undoIndex + 1;
     try {
       callback();
-    }
-    finally {
+    } finally {
       if (this._undoStack.length > nextAction + 1) {
         // If multiple actions were added, combine them into one.
         const actions = this._undoStack.slice(nextAction);
@@ -623,8 +621,7 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
       try {
         this._undoStack[this._undoIndex].undo();
         this._undoIndex--;
-      }
-      finally {
+      } finally {
         this._inUndoRedo = false;
       }
     }
@@ -638,8 +635,7 @@ export class TokenField<Token extends IToken = IToken> extends Disposable {
       try {
         this._undoIndex += 1;
         this._undoStack[this._undoIndex].redo();
-      }
-      finally {
+      } finally {
         this._inUndoRedo = false;
       }
     }
@@ -713,6 +709,9 @@ const cssTokenInput = styled("input", `
   border: none;
   outline: none;
   line-height: inherit;
+  &::-webkit-search-cancel-button {
+    display: none;
+  }
 `);
 
 // This class is applied to tokens and the input box on start of dragging, to use them as drag

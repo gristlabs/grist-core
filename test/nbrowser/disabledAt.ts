@@ -3,7 +3,7 @@ import * as gu from "test/nbrowser/gristUtils";
 import { server, setupTestSuite } from "test/nbrowser/testUtils";
 import { EnvironmentSnapshot } from "test/server/testUtils";
 
-import { assert, driver, Key } from "mocha-webdriver";
+import { assert, driver } from "mocha-webdriver";
 
 describe("disabledAt", function() {
   this.timeout(60000);
@@ -57,14 +57,14 @@ describe("disabledAt", function() {
 
   it("lets admin disable a document via API", async function() {
     await adminApi.disableDoc(docId);
-    assert.typeOf((await adminApi.getDoc(docId)).disabledAt, "string");
+    assert.typeOf((await ownerApi.getDoc(docId)).disabledAt, "string");
   });
 
   it("blocks owner from moving, renaming, or accessing disabled doc", async function() {
     await assert403(ownerApi.moveDoc(docId, wsId));
     await assert403(ownerApi.renameDoc(docId, "A rose by any other name"));
     await assert403(ownerApi.getDocAPI(docId).getRecords("Table1"));
-    await assert403((await ownerApi.getWorkerAPI(docId)).downloadDoc(docId));
+    await assert403(ownerApi.getDocAPI(docId).download());
   });
 
   it("should remove some UI on disabled doc in DocList UI for owner", async function() {
@@ -84,18 +84,16 @@ describe("disabledAt", function() {
       "Disabled doc should have -no-access css class");
 
     await enabledDoc.findWait(".test-dm-doc-options", 500).click();
-    assert.isFalse(await gu.findOpenMenuItem("li", /Move/).matches("[class*=disabled]"));
-    assert.isFalse(await gu.findOpenMenuItem("li", /Rename/).matches("[class*=disabled]"));
-    assert.isFalse(await gu.findOpenMenuItem("li", /Download/).matches("[class*=disabled]"));
-    await gu.sendKeys(Key.ESCAPE);
-    await gu.waitForMenuToClose();
+    assert.isFalse(await gu.findOpenMenuItem("li", /Move/).matches('[aria-disabled="true"]'));
+    assert.isFalse(await gu.findOpenMenuItem("li", /Rename/).matches('[aria-disabled="true"]'));
+    assert.isFalse(await gu.findOpenMenuItem("li", /Download/).matches('[aria-disabled="true"]'));
+    await gu.closeOpenMenu();
 
     await disabledDoc.findWait(".test-dm-doc-options", 500).click();
-    assert.isTrue(await gu.findOpenMenuItem("li", /Move/).matches("[class*=disabled]"));
-    assert.isTrue(await gu.findOpenMenuItem("li", /Rename/).matches("[class*=disabled]"));
-    assert.isTrue(await gu.findOpenMenuItem("li", /Download/).matches("[class*=disabled]"));
-    await gu.sendKeys(Key.ESCAPE);
-    await gu.waitForMenuToClose();
+    assert.isTrue(await gu.findOpenMenuItem("li", /Move/).matches('[aria-disabled="true"]'));
+    assert.isTrue(await gu.findOpenMenuItem("li", /Rename/).matches('[aria-disabled="true"]'));
+    assert.isTrue(await gu.findOpenMenuItem("li", /Download/).matches('[aria-disabled="true"]'));
+    await gu.closeOpenMenu();
   });
 
   it("allows owner to soft-delete and undelete disabled doc", async function() {
@@ -113,7 +111,7 @@ describe("disabledAt", function() {
 
   it("lets admin enable the document via API", async function() {
     await adminApi.enableDoc(docId);
-    const doc = await adminApi.getDoc(docId);
+    const doc = await ownerApi.getDoc(docId);
     assert.isUndefined(doc.disabledAt);
   });
 
@@ -121,16 +119,15 @@ describe("disabledAt", function() {
     const docApi = ownerApi.getDocAPI(docId);
     await assert.isFulfilled(docApi.getRecords("Table1"));
     await assert.isFulfilled(ownerApi.renameDoc(docId, "A rose by any other name"));
-    await assert.isFulfilled((await ownerApi.getWorkerAPI(docId)).downloadDoc(docId));
+    await assert.isFulfilled(ownerApi.getDocAPI(docId).download());
 
     await ownerSession.loadDocMenu("/");
     const reEnabledDoc = await driver.find(".test-dm-doc");
     await reEnabledDoc.findWait(".test-dm-doc-options", 500).click();
-    assert.isFalse(await gu.findOpenMenuItem("li", /Move/).matches("[class*=disabled]"));
-    assert.isFalse(await gu.findOpenMenuItem("li", /Rename/).matches("[class*=disabled]"));
-    assert.isFalse(await gu.findOpenMenuItem("li", /Download/).matches("[class*=disabled]"));
-    await gu.sendKeys(Key.ESCAPE);
-    await gu.waitForMenuToClose();
+    assert.isFalse(await gu.findOpenMenuItem("li", /Move/).matches('[aria-disabled="true"]'));
+    assert.isFalse(await gu.findOpenMenuItem("li", /Rename/).matches('[aria-disabled="true"]'));
+    assert.isFalse(await gu.findOpenMenuItem("li", /Download/).matches('[aria-disabled="true"]'));
+    await gu.closeOpenMenu();
 
     const titleText = await reEnabledDoc.findWait(".test-dm-doc-name", 500).getText();
     assert.include(titleText, "A rose by any other name");
@@ -141,8 +138,7 @@ async function assert403<T>(testPromise: Promise<T>) {
   let caughtErr: any = null;
   try {
     await testPromise;
-  }
-  catch (err: any) {
+  } catch (err: any) {
     caughtErr = err;
   }
   assert.equal(caughtErr?.status, 403);

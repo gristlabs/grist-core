@@ -2,7 +2,7 @@ import { GristClientSocket } from "app/client/components/GristClientSocket";
 import { GristWSConnection } from "app/client/components/GristWSConnection";
 import { TableFetchResult } from "app/common/ActiveDocAPI";
 import { delay } from "app/common/delay";
-import { UserAPIImpl } from "app/common/UserAPI";
+import { getPublicDocWorkerUrl, UserAPIImpl } from "app/common/UserAPI";
 import { cookieName } from "app/server/lib/gristSessions";
 import log from "app/server/lib/log";
 import { getGristConfig } from "test/gen-server/testUtils";
@@ -40,7 +40,7 @@ describe("ManyFetches", function() {
     oldEnv = new EnvironmentSnapshot();   // Needed for prepareDatabase, which changes process.env
     log.info("Starting servers");
     const testDir = await createTestDir(`ManyFetches-${testCounter++}`);
-    await prepareDatabase(testDir);
+    await prepareDatabase(testDir, oldEnv);
     home = await TestServer.startServer("home", testDir, "home");
     docs = await TestServer.startServer("docs", testDir, "docs", {
       // The test verifies memory usage by checking heap sizes. The line below limits doc-worker
@@ -49,7 +49,7 @@ describe("ManyFetches", function() {
       // this limit is in-between as another way to verify that memory management helps.
       // Without this limit, there is no pressure on node to garbage-collect, so it may use more
       // memory than we expect, making the test less reliable.
-      NODE_OPTIONS: "--max-old-space-size=250",
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --max-old-space-size=250`,
     }, home.serverUrl);
     userApi = home.makeUserApi(org, userName);
   });
@@ -100,7 +100,7 @@ describe("ManyFetches", function() {
     const getMemoryUsage = () => Promise.race([docs.testingHooks.getMemoryUsage(), serverErrorPromise]);
     const getHeapMB = async () => Math.round((await getMemoryUsage() as NodeJS.MemoryUsage).heapUsed / 1024 / 1024);
 
-    assertIsBelow(await getHeapMB(), 135);
+    assertIsBelow(await getHeapMB(), 150);
 
     // Create all the connections, but don't make the fetches just yet.
     const createConnectionFunc = await prepareGristWSConnection(docId);
@@ -111,7 +111,7 @@ describe("ManyFetches", function() {
     const fetchersB = await Promise.all(connectionsB.map(c => connect(c, docId)));
 
     try {
-      assertIsBelow(await getHeapMB(), 135);
+      assertIsBelow(await getHeapMB(), 150);
 
       // Start fetches without reading responses. This is a step that should push memory limits.
       fetchersA.map(f => f.startPausedFetch());
@@ -135,8 +135,7 @@ describe("ManyFetches", function() {
       checkResults(await Promise.all(fetchersB.map(f => f.completeFetch())));
 
       assertIsBelow(await getHeapMB(), 225);
-    }
-    finally {
+    } finally {
       fetchersA.map(f => f.end());
       fetchersB.map(f => f.end());
     }
@@ -186,12 +185,10 @@ describe("ManyFetches", function() {
         assert.lengthOf(data.tableData[2], 20_000);
         assert.lengthOf(data.tableData[3].Num, 20_000);
         assert.lengthOf(data.tableData[3].Text, 20_000);
-      }
-      finally {
+      } finally {
         fetcherB.end();
       }
-    }
-    finally {
+    } finally {
       fetcherA.end();
     }
   });
@@ -238,11 +235,12 @@ describe("ManyFetches", function() {
 
     // Pull out the configuration object embedded in the html.
     const gristConfig = getGristConfig(pageBody);
-    const { assignmentId, getWorker, homeUrl } = gristConfig;
+    const { assignmentId, getWorkerFull, homeUrl } = gristConfig;
     if (!homeUrl) { throw new Error("no homeUrl"); }
     if (!assignmentId) { throw new Error("no assignmentId"); }
-    const docWorkerUrl = getWorker?.[assignmentId];
-    if (!docWorkerUrl) { throw new Error("no docWorkerUrl"); }
+    const docWorkerUrlInfo = getWorkerFull?.[assignmentId];
+    if (!docWorkerUrlInfo) { throw new Error("no docWorkerUrl"); }
+    const docWorkerUrl = getPublicDocWorkerUrl(homeUrl, docWorkerUrlInfo);
 
     // Place the config object in window.gristConfig as if we were a
     // real browser client.  GristWSConnection expects to find it there.

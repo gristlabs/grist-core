@@ -1,3 +1,5 @@
+import { kbJumperAnchor } from "app/client/components/RegionFocusSwitcher";
+import { ariaDisabled } from "app/client/lib/domUtils";
 import { makeT } from "app/client/lib/localization";
 import { getLoginOrSignupUrl, getLoginUrl, getLogoutUrl, getSignupUrl } from "app/client/lib/urlUtils";
 import { AppModel } from "app/client/models/AppModel";
@@ -49,11 +51,9 @@ export class AccountWidget extends Disposable {
         const user = this._appModel.currentValidUser;
         if (!user && isTemplate) {
           return this._buildUseThisTemplateButton();
-        }
-        else if (!user) {
+        } else if (!user) {
           return this._buildSignInAndSignUpButtons();
-        }
-        else {
+        } else {
           return this._buildAccountMenuButton(user);
         }
       }),
@@ -63,6 +63,7 @@ export class AccountWidget extends Disposable {
 
   private _buildAccountMenuButton(user: FullUser | null) {
     return cssUserIcon(
+      kbJumperAnchor,
       createUserImage(user, "medium", testId("user-icon")),
       menu(() => this._makeAccountMenu(user), { placement: "bottom-end" }),
     );
@@ -71,6 +72,7 @@ export class AccountWidget extends Disposable {
   private _buildSignInAndSignUpButtons() {
     return [
       cssSigninButton(t("Sign in"),
+        kbJumperAnchor,
         cssSigninButton.cls("-secondary"),
         dom.on("click", () => { this._docPageModel?.clearUnsavedChanges(); }),
         dom.attr("href", (use) => {
@@ -94,6 +96,7 @@ export class AccountWidget extends Disposable {
 
   private _buildUseThisTemplateButton() {
     return cssUseThisTemplateButton(t("Use This Template"),
+      kbJumperAnchor,
       dom.attr("href", (use) => {
         const { doc: srcDocId } = use(urlState().state);
         return getLoginOrSignupUrl({ srcDocId });
@@ -138,21 +141,28 @@ export class AccountWidget extends Disposable {
     const users = this._appModel.topAppModel.users;
     const isExternal = user?.loginMethod === "External";
     return [
+      { "aria-labelledby": "usermenu-name" },
       cssUserInfo(
         createUserImage(user, "large"),
-        cssUserName(dom("span", user.name, testId("usermenu-name")),
+        cssUserName(
+          { id: "usermenu-name" },
+          dom("span", user.name, testId("usermenu-name")),
           cssEmail(user.email, testId("usermenu-email")),
         ),
       ),
-      menuItemLink(urlState().setLinkUrl({ account: "account" }), t("Profile settings"), testId("dm-account-settings")),
+      menuItemLink(urlState().setLinkUrl({ account: "account" }), t("Account settings"), testId("dm-account-settings")),
 
       documentSettingsItem,
 
       // Show 'Organization Settings' when on a home page of a valid org.
       (!this._docPageModel && currentOrg && this._appModel.isTeamSite ?
-        menuItem(() => manageTeamUsers({ org: currentOrg, user, api: this._appModel.api }),
-          roles.canEditAccess(currentOrg.access) ? t("Manage team") : t("Access Details"),
-          testId("dm-org-access")) :
+        menuItem(() => manageTeamUsers({
+          org: currentOrg,
+          user,
+          appModel: this._appModel,
+        }),
+        roles.canEditAccess(currentOrg.access) ? t("Manage team") : t("Access Details"),
+        testId("dm-org-access")) :
         // Don't show on doc pages, or for personal orgs.
         null),
 
@@ -173,7 +183,10 @@ export class AccountWidget extends Disposable {
       // org-listing UI below.
       this._appModel.topAppModel.isSingleOrg || !isFeatureEnabled("multiAccounts") ? [] : [
         menuDivider(),
-        menuSubHeader(dom.text(use => use(users).length > 1 ? t("Switch Accounts") : t("Accounts"))),
+        menuSubHeader(
+          dom.text(use => use(users).length > 1 ?
+            t("Switch Accounts") : t("Accounts")),
+          { role: "presentation" }),
         dom.forEach(users, (_user) => {
           if (_user.id === user.id) { return null; }
           return menuItem(() => this._switchAccount(_user),
@@ -208,7 +221,17 @@ export class AccountWidget extends Disposable {
 
   private _maybeBuildBillingPageMenuItem() {
     const { deploymentType } = getGristConfig();
-    if (deploymentType !== "saas") { return null; }
+    if (deploymentType !== "saas") {
+      // In non-saas (core/enterprise), show "Site settings" for team sites if user has edit access.
+      const { currentOrg, isTeamSite } = this._appModel;
+      if (!isTeamSite || !currentOrg) { return null; }
+      if (!roles.canEdit(currentOrg.access)) { return null; }
+      return menuItemLink(
+        urlState().setLinkUrl({ siteSettings: "site-settings" }),
+        t("Site settings"),
+        testId("dm-site-settings"),
+      );
+    }
 
     const { currentValidUser, currentOrg, isTeamSite } = this._appModel;
     const canViewBillingPage = Boolean(
@@ -222,9 +245,9 @@ export class AccountWidget extends Disposable {
       // TODO weasel menus should support disabling menuItemLink.
       (canViewBillingPage ?
         menuItemLink(urlState().setLinkUrl({ billing: "billing" }), t("Billing account")) :
-        menuItem(() => null, t("Billing account"), dom.cls("disabled", true))
+        menuItem(() => null, t("Billing account"), ariaDisabled(true))
       ) :
-      menuItem(() => this._appModel.showUpgradeModal(), t("Upgrade Plan"));
+      menuItem(() => this._appModel.showUpgradeModal("accountMenu"), t("Upgrade Plan"));
   }
 
   private _maybeBuildActivationPageMenuItem() {
@@ -238,12 +261,16 @@ export class AccountWidget extends Disposable {
 
   private _maybeBuildAdminPanelMenuItem() {
     // Only show Admin Panel item to the installation admins.
-    if (this._appModel.currentUser?.isInstallAdmin) {
+    // Hide in electron (Grist Desktop) where the admin panel is not useful.
+    const { deploymentType } = getGristConfig();
+    if (this._appModel.currentUser?.isInstallAdmin && deploymentType !== "electron") {
       return menuItemLink(
         getAdminPanelName(),
         urlState().setLinkUrl({ adminPanel: "admin" }),
         testId("usermenu-admin-panel"),
       );
+    } else {
+      return null;
     }
   }
 

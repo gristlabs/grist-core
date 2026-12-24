@@ -5,7 +5,6 @@ import { FormulaTransform } from "app/client/components/FormulaTransform";
 import { GristDoc } from "app/client/components/GristDoc";
 import { addColTypeSuffix, guessWidgetOptionsSync, inferColTypeSuffix } from "app/client/components/TypeConversion";
 import { TypeTransform } from "app/client/components/TypeTransform";
-import { UnsavedChange } from "app/client/components/UnsavedChanges";
 import dom from "app/client/lib/dom";
 import { KoArray } from "app/client/lib/koArray";
 import * as kd from "app/client/lib/koDom";
@@ -16,8 +15,8 @@ import { reportError } from "app/client/models/AppModel";
 import { DataRowModel } from "app/client/models/DataRowModel";
 import { ColumnRec, DocModel, ViewFieldRec } from "app/client/models/DocModel";
 import { SaveableObjObservable, setSaveValue } from "app/client/models/modelUtil";
-import { CombinedStyle, Style } from "app/client/models/Styles";
 import { FieldSettingsMenu } from "app/client/ui/FieldMenus";
+import { translateColumnTypeLabel } from "app/client/ui/GridViewMenus";
 import { cssBlockedCursor, cssLabel, cssRow } from "app/client/ui/RightPanelStyles";
 import { textButton } from "app/client/ui2018/buttons";
 import { buttonSelect, cssButtonSelect } from "app/client/ui2018/buttonSelect";
@@ -25,8 +24,8 @@ import { IOptionFull, menu, select } from "app/client/ui2018/menus";
 import { DiffBox } from "app/client/widgets/DiffBox";
 import { CommentPopup, DiscussionModelImpl } from "app/client/widgets/DiscussionEditor";
 import { buildErrorDom } from "app/client/widgets/ErrorDom";
-import { FieldEditor, saveWithoutEditor } from "app/client/widgets/FieldEditor";
-import { FloatingEditor } from "app/client/widgets/FloatingEditor";
+import { FieldEditor, saveWithoutEditor, setupEditorCleanup } from "app/client/widgets/FieldEditor";
+import { createFloatingEditorOwner, FloatingEditor } from "app/client/widgets/FloatingEditor";
 import { openFormulaEditor } from "app/client/widgets/FormulaEditor";
 import { CommentWithMentions } from "app/client/widgets/MentionTextBox";
 import { NewAbstractWidget } from "app/client/widgets/NewAbstractWidget";
@@ -35,6 +34,7 @@ import * as UserType from "app/client/widgets/UserType";
 import * as UserTypeImpl from "app/client/widgets/UserTypeImpl";
 import { getReferencedTableId, isFullReferencingType } from "app/common/gristTypes";
 import * as gristTypes from "app/common/gristTypes";
+import { CombinedStyle, Style } from "app/common/Styles";
 import { WidgetType } from "app/common/widgetTypes";
 import { CellValue } from "app/plugin/GristData";
 
@@ -43,6 +43,7 @@ import {
   Computed,
   Disposable,
   dom as grainjsDom,
+  domDispose,
   fromKo,
   makeTestId,
   MultiHolder,
@@ -151,7 +152,7 @@ export class FieldBuilder extends Disposable {
       _.each(UserType.typeDefs, (def: any, key: string | number) => {
         const o: IOptionFull<string> = {
           value: key as string,
-          label: def.label,
+          label: translateColumnTypeLabel(def.label),
           icon: def.icon,
         };
         if (key === "Any") {
@@ -181,8 +182,7 @@ export class FieldBuilder extends Disposable {
         const type = this.field.column().type();
         if (type.startsWith("Ref:")) {
           this._setType(`Ref:${val}`);
-        }
-        else {
+        } else {
           this._setType(`RefList:${val}`);
         }
       },
@@ -214,11 +214,19 @@ export class FieldBuilder extends Disposable {
     this._widgetCons = this.autoDispose(koUtil.withKoUtils(ko.computed(() => {
       if (this._isForm()) {
         return UserTypeImpl.getFormWidgetConstructor(this.options().widget, this._readOnlyPureType());
-      }
-      else {
+      } else {
         return UserTypeImpl.getWidgetConstructor(this.options().widget, this._readOnlyPureType());
       }
     })).onlyNotifyUnequal());
+
+    // Cell DOM outlives this FieldBuilder by a tick; dispose bindings early so nothing
+    // re-evaluates against an already-disposed widget. Must run before widgetImpl (reverse order).
+    this.onDispose(() => {
+      for (const elem of this._rowMap.values()) {
+        domDispose(elem);
+      }
+      this._rowMap.clear();
+    });
 
     // Computed builder for the widget.
     this.widgetImpl = this.autoDispose(koUtil.computedBuilder(() => {
@@ -276,7 +284,6 @@ export class FieldBuilder extends Disposable {
               {
                 disabled,
                 defaultLabel: t("Mixed format"),
-                translateOptionLabels: true,
               },
             ),
           testId("widget-select"),
@@ -315,28 +322,28 @@ export class FieldBuilder extends Disposable {
             use(this._isTransformingFormula) ||
             // If this is a summary column
             use(this.origColumn.disableModifyBase) ||
+            // If this is a two-way reference and the other half can't be modified (type change modifies other col)
+            (use(this.origColumn.hasReverse) && use(use(this.origColumn.reverseColModel).disableModify)) ||
             // If there are multiple column selected, but all have different type than Any.
             (use(this.field.config.multiselect) && !use(allFormulas)) ||
             // If we are waiting for a server response
             use(this.isCallPending),
           menuCssClass: cssTypeSelectMenu.className,
           defaultLabel: t("Mixed types"),
-          translateOptionLabels: true,
           renderOptionArgs: (op) => {
             if (["Ref", "RefList"].includes(selectType.get())) {
               // Don't show tip if a reference column type is already selected.
               return;
             }
 
-            if (op.label === "Reference") {
+            if (op.value === "Ref") {
               return this.gristDoc.behavioralPromptsManager.attachPopup("referenceColumns", {
                 popupOptions: {
                   attach: `.${cssTypeSelectMenu.className}`,
                   placement: "left-start",
                 },
               });
-            }
-            else {
+            } else {
               return null;
             }
           },
@@ -346,6 +353,7 @@ export class FieldBuilder extends Disposable {
         grainjsDom.cls(cssBlockedCursor.className, use =>
           use(this.origColumn.disableModifyBase) ||
           use(this._isTransformingFormula) ||
+          (use(this.origColumn.hasReverse) && use(use(this.origColumn.reverseColModel).disableModify)) ||
           (use(this.field.config.multiselect) && !use(allFormulas)),
         ),
       ),
@@ -388,8 +396,7 @@ export class FieldBuilder extends Disposable {
           Promise.all(this.field.viewSection.peek().selectedFields.peek().map(f =>
             f.column.peek().type.setAndSave(calculatedType),
           ))).catch(reportError);
-      }
-      else if (column.pureType() === "Any") {
+      } else if (column.pureType() === "Any") {
         // If this is Any column, guess the final options.
         const guessedOptions = guessWidgetOptionsSync({
           docModel: this._docModel,
@@ -410,16 +417,13 @@ export class FieldBuilder extends Disposable {
             ]),
           ).catch(reportError);
         });
-      }
-      else {
+      } else {
         column.type.setAndSave(calculatedType).catch(reportError);
       }
-    }
-    else if (!this.columnTransform) {
+    } else if (!this.columnTransform) {
       this.columnTransform = TypeTransform.create(null, this.gristDoc, this);
       this.columnTransform.prepare(newType).catch(reportError);
-    }
-    else {
+    } else {
       if (this.columnTransform instanceof TypeTransform) {
         this.columnTransform.setType(newType).catch(reportError);
       }
@@ -436,7 +440,9 @@ export class FieldBuilder extends Disposable {
       })),
     );
     const isDisabled = Computed.create(null, (use) => {
-      return use(this.origColumn.disableModifyBase) || use(this.field.config.multiselect);
+      // Retargeting the reference rewrites the reverse column, so it must be modifiable too.
+      return use(this.origColumn.disableModifyBase) || use(this.field.config.multiselect) ||
+        (use(this.origColumn.hasReverse) && use(use(this.origColumn.reverseColModel).disableModify));
     });
     return [
       cssLabel(t("DATA FROM TABLE"),
@@ -476,8 +482,7 @@ export class FieldBuilder extends Disposable {
         if (val) {
           this.columnTransform = FormulaTransform.create(null, this.gristDoc, this);
           return this.columnTransform.prepare();
-        }
-        else {
+        } else {
           return this.columnTransform?.cancel();
         }
       },
@@ -655,7 +660,7 @@ export class FieldBuilder extends Disposable {
       return { style: new CombinedStyle(styles, flags) };
     }, this).extend({ deferred: true })).previousOnUndefined();
 
-    const widgetObs = koUtil.withKoUtils(ko.computed(() => {
+    const widgetComputed = ko.computed(() => {
       // TODO: Accessing row values like this doesn't always work (row and field might not be updated
       // simultaneously).
       if (this.isDisposed()) { return null; }   // Work around JS errors during field removal.
@@ -663,14 +668,25 @@ export class FieldBuilder extends Disposable {
       const cell = value && value();
       if ((value as any) && this._isRightType()(cell, this.options) || row._isAddRow.peek()) {
         return this.widgetImpl();
-      }
-      else if (gristTypes.isVersions(cell)) {
+      } else if (gristTypes.isVersions(cell)) {
         return this.diffImpl;
-      }
-      else {
+      } else {
         return null;
       }
-    }).extend({ deferred: true })).onlyNotifyUnequal();
+    });
+
+    // In comparison mode, DiffBox must mount synchronously before scrolly's
+    // resetItemHeights measures the row on rowModelNotify — otherwise the
+    // deferred component swap is delayed and scrolly caches a stale single-line row height.
+    // The only reason for this being deferred is to mitigate some errors that might happen
+    // during undoing column renames (covered by tests). For suggestions we can safely
+    // assume that users won't be undoing column renames (as this generally is a feature
+    // for editing data, not modifying structure). Relevant test:
+    // test/nbrowser/ColumnOps.ntest.js:109 "should allow renaming columns"
+    if (!this.gristDoc.comparison) {
+      widgetComputed.extend({ deferred: true });
+    }
+    const widgetObs = koUtil.withKoUtils(widgetComputed).onlyNotifyUnequal();
 
     const ruleText = koUtil.withKoUtils(ko.computed(() => {
       if (this.isDisposed()) { return null; }
@@ -728,12 +744,6 @@ export class FieldBuilder extends Disposable {
         kd.style("--grist-column-rule-background-color", ruleFill),
         this._options.isPreview ? null : kd.cssClass(this.field.formulaCssClass),
         kd.toggleClass("field-with-comments", hasComment),
-        kd.maybe(hasComment, () => dom("div.field-comment-indicator",
-          dom.on("click", (e: MouseEvent) => {
-            commands.allCommands.openDiscussion.run();
-            e.stopPropagation();
-          }),
-        )),
         kd.toggleClass("readonly", toKo(ko, this._readonly)),
         kd.maybe(isSelected, () => dom("div.selected_cursor",
           kd.toggleClass("active_cursor", isActive),
@@ -749,6 +759,12 @@ export class FieldBuilder extends Disposable {
             kd.toggleClass("font-italic", fontItalic),
             kd.toggleClass("font-strikethrough", fontStrikethrough));
         }),
+        kd.maybe(hasComment, () => dom("div.field-comment-indicator",
+          dom.on("click", (e: MouseEvent) => {
+            commands.allCommands.openDiscussion.run();
+            e.stopPropagation();
+          }),
+        )),
       );
     };
   }
@@ -885,48 +901,6 @@ export class FieldBuilder extends Disposable {
     // Remember position when the popup was opened.
     const position = this.gristDoc.cursorPosition.get();
 
-    // Create a controller for the floating editor. It is primarily responsible for moving the editor
-    // dom from the place where it was rendered to the popup (and moving it back).
-    const floatController = {
-      attach: async (content: HTMLElement) => {
-        // If we haven't change page and the element is still in the DOM, move the editor to the
-        // back to where it was rendered. It still has it's content, so no need to dispose it.
-        if (refElem.isConnected) {
-          formulaEditor.attach(refElem);
-        }
-        else {
-          // Else, we will navigate to the position we left off, dispose the editor and the content.
-          formulaEditor.dispose();
-          grainjsDom.domDispose(content);
-          await this.gristDoc.recursiveMoveToCursorPos(position!, true);
-        }
-      },
-      detach() {
-        return formulaEditor.detach();
-      },
-      autoDispose(el: Disposable) {
-        return formulaEditor.autoDispose(el);
-      },
-      dispose() {
-        formulaEditor.dispose();
-      },
-    };
-
-    // Create a custom cleanup method, that won't destroy us when we loose focus while being detached.
-    function setupEditorCleanup(
-      owner: MultiHolder, gristDoc: GristDoc,
-      editingFormula: ko.Computed<boolean>, _saveEdit: () => Promise<unknown>,
-    ) {
-      // Just override the behavior on focus lost.
-      const saveOnFocus = () => floatingExtension.active.get() ? void 0 : _saveEdit().catch(reportError);
-      UnsavedChange.create(owner, async () => { await saveOnFocus(); });
-      gristDoc.app.on("clipboard_focus", saveOnFocus);
-      owner.onDispose(() => {
-        gristDoc.app.off("clipboard_focus", saveOnFocus);
-        editingFormula(false);
-      });
-    }
-
     // Get the field model from metatables, as the one provided by the caller might be some floating one, that
     // will change when user navigates around.
     const field = this.gristDoc.docModel.viewFields.getRowModel(this.field.getRowId());
@@ -936,13 +910,23 @@ export class FieldBuilder extends Disposable {
       gristDoc: this.gristDoc,
       field,
       editingFormula: this.field.editingFormula,
-      setupCleanup: setupEditorCleanup,
+      setupCleanup: (...args) => setupEditorCleanup(...args, () => floatingExtension.active.get()),
       editRow,
       refElem,
       editValue,
       canDetach,
       onSave,
       onCancel,
+    });
+
+    const floatController = createFloatingEditorOwner({
+      editor: formulaEditor,
+      refElem,
+      onOrphaned: async () => {
+        if (position) {
+          await this.gristDoc.recursiveMoveToCursorPos(position, true);
+        }
+      },
     });
 
     // And now create the floating editor itself. It is just a floating wrapper that will grab the dom
@@ -968,11 +952,9 @@ const cssTypeSelectMenu = styled("div", `
 function notTransparent(color: string): string {
   if (!color) {
     return color;
-  }
-  else if (color.startsWith("#") && color.length === 9) {
+  } else if (color.startsWith("#") && color.length === 9) {
     return color.substring(0, 7);
-  }
-  else if (color.startsWith("rgba")) {
+  } else if (color.startsWith("rgba")) {
     // rgba(255, 255, 255)
     // rgba(255, 255, 255, 0.5)
     // rgba(255 255 255 / 0.5)

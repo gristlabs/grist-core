@@ -1,0 +1,13 @@
+# Starts "CLA Assistant" (cla.yml) for each pull request change. Runs with no access.
+name: CLA Trigger
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Pull request changed"

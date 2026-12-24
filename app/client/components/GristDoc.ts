@@ -24,11 +24,14 @@ import { ViewLayout } from "app/client/components/ViewLayout";
 import { get as getBrowserGlobals } from "app/client/lib/browserGlobals";
 import { copyToClipboard } from "app/client/lib/clipboardUtils";
 import { DocPluginManager } from "app/client/lib/DocPluginManager";
-import { ImportSourceElement } from "app/client/lib/ImportSourceElement";
+import { startDocAirtableImport } from "app/client/lib/imports/airtable/startDocAirtableImport";
+import { ImportSourceElement } from "app/client/lib/imports/ImportSourceElement";
 import { makeT } from "app/client/lib/localization";
 import { createSessionObs } from "app/client/lib/sessionObs";
 import { logTelemetryEvent } from "app/client/lib/telemetry";
+import { testPendingCursorMoves } from "app/client/lib/testPendingOps";
 import { setTestState } from "app/client/lib/testState";
+import { getLoginOrSignupUrl } from "app/client/lib/urlUtils";
 import { AppModel } from "app/client/models/AppModel";
 import BaseRowModel from "app/client/models/BaseRowModel";
 import DataTableModel from "app/client/models/DataTableModel";
@@ -42,12 +45,17 @@ import { getFilterFunc, QuerySetManager } from "app/client/models/QuerySet";
 import { getUserOrgPrefObs, getUserOrgPrefsObs, markAsSeen } from "app/client/models/UserPrefs";
 import { UserPresenceModel, UserPresenceModelImpl } from "app/client/models/UserPresenceModel";
 import { App } from "app/client/ui/App";
+import { buildAssistantPanel } from "app/client/ui/assistant/AssistantPanel";
+import { TriggersPage } from "app/client/ui/Automations/TriggersPage";
+import { buildCalendarSetupModal } from "app/client/ui/CalendarConfigModal";
 import { showCustomWidgetGallery } from "app/client/ui/CustomWidgetGallery";
 import { DocHistory } from "app/client/ui/DocHistory";
 import { startDocTour } from "app/client/ui/DocTour";
 import { DocTutorial } from "app/client/ui/DocTutorial";
 import { DocSettingsPage } from "app/client/ui/DocumentSettings";
+import { IAssistantPanel } from "app/client/ui/IAssistantPanel";
 import { isTourActive, isTourActiveObs } from "app/client/ui/OnBoardingPopups";
+import { IInnerLeftPanel } from "app/client/ui/PagePanels";
 import { DefaultPageWidget, IPageWidget, toPageWidget } from "app/client/ui/PageWidgetPicker";
 import { ProposedChangesPage } from "app/client/ui/ProposedChangesPage";
 import { linkFromId, NoLink, selectBy } from "app/client/ui/selectBy";
@@ -60,7 +68,6 @@ import { isNarrowScreen, mediaSmall, mediaXSmall, testId, theme } from "app/clie
 import { IconName } from "app/client/ui2018/IconList";
 import { icon } from "app/client/ui2018/icons";
 import { invokePrompt } from "app/client/ui2018/modals";
-import { buildAssistantPopup } from "app/client/widgets/AssistantPopup";
 import { CommentMonitor, DiscussionPanel } from "app/client/widgets/DiscussionEditor";
 import { FieldEditor } from "app/client/widgets/FieldEditor";
 import { MinimalActionGroup } from "app/common/ActionGroup";
@@ -72,14 +79,24 @@ import { isSchemaAction, UserAction } from "app/common/DocActions";
 import { OpenLocalDocResult } from "app/common/DocListAPI";
 import { DocState, DocStateComparison } from "app/common/DocState";
 import { isList, isListType, isRefListType } from "app/common/gristTypes";
-import { HashLink, IDocPage, isViewDocPage, parseUrlId, SpecialDocPage, ViewDocPage } from "app/common/gristUrls";
-import { undef, waitObs } from "app/common/gutil";
+import {
+  CompareEmphasis,
+  HashLink,
+  IDocPage,
+  isFeatureEnabled,
+  isViewDocPage,
+  parseUrlId,
+  SpecialDocPage,
+  ViewDocPage,
+} from "app/common/gristUrls";
+import { safeJsonParse, undef, waitObs } from "app/common/gutil";
 import { LocalPlugin } from "app/common/plugin";
 import { StringUnion } from "app/common/StringUnion";
 import { TableData } from "app/common/TableData";
 import { getGristConfig } from "app/common/urlUtils";
 import { AttachmentTransferStatus, DocAPI, ExtendedUser } from "app/common/UserAPI";
-import { AttachedCustomWidgets, IAttachedCustomWidget, IWidgetType, WidgetType } from "app/common/widgetTypes";
+import { DEFAULT_WIDGET_CREATOR_ACCESS, toWidgetCreatorOptions } from "app/common/WidgetCreatorCode";
+import { IWidgetType, WidgetType } from "app/common/widgetTypes";
 import { CursorPos } from "app/plugin/GristAPI";
 
 import {
@@ -171,7 +188,9 @@ export interface GristDoc extends DisposableWithEvents {
   rightPanelTool: Observable<IExtraTool | null>;
   isReadonly: Observable<boolean>;
   isReadonlyKo: IKnockoutObservable<boolean>;
-  comparison: DocStateComparison | null;
+  assistantPanel: IAssistantPanel | null;
+  readonly innerLeftPanel: IInnerLeftPanel | null;
+  readonly comparison: DocStateComparison | null;
   cursorMonitor: CursorMonitor;
   editorMonitor?: EditorMonitor;
   commentMonitor?: CommentMonitor;
@@ -210,7 +229,7 @@ export interface GristDoc extends DisposableWithEvents {
   saveViewSection(section: ViewSectionRec, newVal: IPageWidget): Promise<ViewSectionRec>;
   saveLink(linkId: string, sectionId?: number): Promise<any>;
   selectBy(widget: IPageWidget): any[];
-  forkIfNeeded(): Promise<void>;
+  forkIfNeeded(): Promise<string | null>;
 
   getCsvLink(): string;
   getTsvLink(): string;
@@ -225,6 +244,7 @@ export interface GristDoc extends DisposableWithEvents {
   activateEditorAtCursor(options?: { init?: string; state?: any }): Promise<void>;
   copyAnchorLink(anchorInfo: HashLink & CursorPos): Promise<void>;
   getActionLog(): ActionLog;
+  setComparison(comparison: DocStateComparison | null): void;
 }
 
 export class GristDocImpl extends DisposableWithEvents implements GristDoc {
@@ -241,6 +261,7 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
   public isReadonly = this.docPageModel.isReadonly;
   public isReadonlyKo = toKo(ko, this.isReadonly);
   public comparison: DocStateComparison | null;
+  public compareEmphasis: CompareEmphasis;
   public get regionFocusSwitcher() { return this.app.regionFocusSwitcher; }
   // component for keeping track of latest cursor position
   public cursorMonitor: CursorMonitor;
@@ -313,6 +334,9 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
   public currentUser: Observable<ExtendedUser | null>;
   public latestActionState: Observable<DocState | null>;
 
+  public assistantPanel = buildAssistantPanel(this);
+  public get innerLeftPanel() { return this.assistantPanel; }
+
   private _actionLog: ActionLog;
   private _actionCounter: ActionCounter;
   private _undoStack: UndoStack;
@@ -332,7 +356,8 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
   private _disableAutoStartingTours: boolean = false;
   private _isShowingPopupSection = false;
   private _prevSectionId: number | null = null;
-  private _assistantPopup = buildAssistantPopup(this);
+  private _diffModels: Record<string, DataTableModelWithDiff> = {};
+  private _showAllRowsInComparison: boolean = false;
 
   constructor(
     public readonly app: App,
@@ -342,7 +367,9 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
     openDocResponse: OpenLocalDocResult,
     plugins: LocalPlugin[],
     options: {
-      comparison?: DocStateComparison  // initial comparison with another document
+      comparison?: DocStateComparison,  // initial comparison with another document
+      compareEmphasis?: CompareEmphasis,
+      showAllRowsInComparison?: boolean, // show all rows in diff view, not just changed ones
     } = {},
   ) {
     super();
@@ -435,8 +462,7 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
       try {
         if (state.hash.popup || state.hash.recordCard) {
           await this._openPopup(state.hash);
-        }
-        else {
+        } else {
           // Navigate to an anchor if one is present in the url hash.
           const cursorPos = this._getCursorPosFromHash(state.hash);
           await this.recursiveMoveToCursorPos(cursorPos, true);
@@ -491,11 +517,9 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
             })
             .catch(reportError);
         }
-      }
-      catch (e) {
+      } catch (e) {
         reportError(e);
-      }
-      finally {
+      } finally {
         setTimeout(finalizeAnchor, 0);
       }
     }));
@@ -514,8 +538,7 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
           !isPopupManagerDisabled
         ) {
           this.behavioralPromptsManager.disable();
-        }
-        else if (isPopupManagerDisabled) {
+        } else if (isPopupManagerDisabled) {
           this.behavioralPromptsManager.enable();
         }
       },
@@ -562,8 +585,7 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
 
           if (shouldStartTutorial) {
             await DocTutorial.create(this._docTutorialHolder, this).start();
-          }
-          else if (shouldStartDocTour) {
+          } else if (shouldStartDocTour) {
             const onFinishCB = () => (
               !this._seenDocTours.get()?.includes(this.docId()) &&
               markAsSeen(this._seenDocTours, this.docId())
@@ -579,12 +601,10 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
                 },
               });
             }
-          }
-          else {
+          } else {
             startWelcomeTour(() => this._showGristTour.set(false));
           }
-        }
-        finally {
+        } finally {
           isStartingTourOrTutorial = false;
         }
       }
@@ -605,13 +625,27 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
     const importSourceElems = ImportSourceElement.fromArray(this.docPluginManager.pluginsList);
     const importMenuItems = [
       {
-        label: t("Import from file"),
+        label: t("File"),
         action: () => importFromFile(this, createPreview),
       },
       ...importSourceElems.map(importSourceElem => ({
         label: importSourceElem.importSource.label,
         action: () => selectAndImport(this, importSourceElems, importSourceElem, createPreview),
       })),
+      ...(isFeatureEnabled("importFromAirtable") && [{
+        label: t("Airtable"),
+        action: async () => {
+          if (this.docPageModel.appModel.currentValidUser) {
+            await startDocAirtableImport(this);
+          } else {
+            // Don't show the modal about unsaved changes; saving a document requires an
+            // account, and the redirect below should automatically save the document upon
+            // sign-up.
+            this.docPageModel.clearUnsavedChanges();
+            window.location.href = getLoginOrSignupUrl({ srcDocId: urlState().state.get().doc });
+          }
+        },
+      }] || []),
     ];
 
     // Set the available import sources in the DocPageModel.
@@ -669,8 +703,14 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
       setCursor: this.onSetCursorPos.bind(this),
       createForm: this._onCreateForm.bind(this),
       pushUndoAction: this._undoStack.pushAction.bind(this._undoStack),
-      activateAssistant: () => this._assistantPopup?.open(),
     }, this, true));
+
+    const assistantPanel = this.assistantPanel;
+    if (assistantPanel) {
+      this.autoDispose(commands.createGroup({
+        toggleAssistant: () => assistantPanel.toggle(),
+      }, this, true));
+    }
 
     this.userPresenceModel.initialize().catch(reportError);
 
@@ -685,6 +725,8 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
     this.rightPanelTool = Computed.create(this, use => this._getToolContent(use(this._rightPanelTool)));
 
     this.comparison = options.comparison || null;
+    this.compareEmphasis = options.compareEmphasis ?? "remote";
+    this._showAllRowsInComparison = options.showAllRowsInComparison ?? false;
 
     // We need prevent default here to allow drop events to fire.
     this.autoDispose(dom.onElem(window, "dragover", ev => ev.preventDefault()));
@@ -723,6 +765,12 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
       }
       // finally set the current view as fully loaded
       this.currentView.set(view);
+      if (view) {
+        this.appModel.screenReaderAnnouncer?.announce(t("{{title}} widget", {
+          title: view.viewSection.titleDef(),
+        }), "view-change");
+        view.announceCurrentItem();
+      }
     }));
 
     // create observable for current cursor position
@@ -794,8 +842,8 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
       const assistantState = await this.docComm.getAssistantState(params.assistantState);
       if (this.isDisposed() || !assistantState) { return; }
 
-      this._assistantPopup?.setState(assistantState);
-      this._assistantPopup?.open();
+      this.assistantPanel?.setState(assistantState);
+      this.assistantPanel?.open();
     }));
   }
 
@@ -813,7 +861,8 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
     return cssViewContentPane(
       testId("gristdoc"),
       cssViewContentPane.cls("-special-page", use =>
-        ["data", "settings", "code"].includes(use(this.activeViewId) as string)),
+        ["data", "settings", "code", "automations"].includes(use(this.activeViewId) as string)),
+      dom.cls("diff-emphasize-local", this.compareEmphasis === "local"),
       dom.maybe(this._isRickRowing, () => cssStopRickRowingButton(
         cssCloseIcon("CrossBig"),
         dom.on("click", () => {
@@ -830,51 +879,51 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
                 content === "suggestions" ? dom.create(ProposedChangesPage, this) :
                   content === "settings" ? dom.create(DocSettingsPage, this) :
                     content === "webhook" ? dom.create(WebhookPage, this) :
-                      content === "timing" ? dom.create(TimingPage, this) :
-                        content === "GristDocTour" ? null :
-                          [
-                            dom.create((owner) => {
-                              this.viewLayout = ViewLayout.create(owner, this, content);
-                              this.viewLayout.maximized.addListener((sectionId) => {
-                                this.maximizedSectionId.set(sectionId);
+                      content === "automations" ? dom.create(TriggersPage, this) :
+                        content === "timing" ? dom.create(TimingPage, this) :
+                          content === "GristDocTour" ? null :
+                            [
+                              dom.create((owner) => {
+                                this.viewLayout = ViewLayout.create(owner, this, content);
+                                this.viewLayout.maximized.addListener((sectionId) => {
+                                  this.maximizedSectionId.set(sectionId);
 
-                                if (sectionId === null && !this._isShowingPopupSection) {
+                                  if (sectionId === null && !this._isShowingPopupSection) {
                                   // If we didn't navigate to another section in the popup, move focus
                                   // back to the previous section.
-                                  this._focusPreviousSection();
-                                }
-                              });
-                              owner.onDispose(() => this.viewLayout = null);
-                              return this.viewLayout;
-                            }),
-                            dom.maybe(this._popupSectionOptions, (popupOptions) => {
-                              return dom.create((owner) => {
-                                // In case user changes a page, close the popup.
-                                owner.autoDispose(this.activeViewId.addListener(popupOptions.close));
-
-                                // In case the section is removed, close the popup.
-                                popupOptions.viewSection.autoDispose({ dispose: popupOptions.close });
-
-                                const { recordCard, rowId } = popupOptions.hash;
-                                if (recordCard) {
-                                  if (!rowId || rowId === "new") {
-                                    // Should be unreachable, but just to be sure (and to satisfy type checking)...
-                                    throw new Error("Unable to open Record Card: undefined row id");
+                                    this._focusPreviousSection();
                                   }
+                                });
+                                owner.onDispose(() => this.viewLayout = null);
+                                return this.viewLayout;
+                              }),
+                              dom.maybe(this._popupSectionOptions, (popupOptions) => {
+                                return dom.create((owner) => {
+                                // In case user changes a page, close the popup.
+                                  owner.autoDispose(this.activeViewId.addListener(popupOptions.close));
 
-                                  return dom.create(RecordCardPopup, {
-                                    gristDoc: this,
-                                    rowId,
-                                    viewSection: popupOptions.viewSection,
-                                    onClose: popupOptions.close,
-                                  });
-                                }
-                                else {
-                                  return dom.create(RawDataPopup, this, popupOptions.viewSection, popupOptions.close);
-                                }
-                              });
-                            }),
-                          ]
+                                  // In case the section is removed, close the popup.
+                                  popupOptions.viewSection.autoDispose({ dispose: popupOptions.close });
+
+                                  const { recordCard, rowId } = popupOptions.hash;
+                                  if (recordCard) {
+                                    if (!rowId || rowId === "new") {
+                                    // Should be unreachable, but just to be sure (and to satisfy type checking)...
+                                      throw new Error("Unable to open Record Card: undefined row id");
+                                    }
+
+                                    return dom.create(RecordCardPopup, {
+                                      gristDoc: this,
+                                      rowId,
+                                      viewSection: popupOptions.viewSection,
+                                      onClose: popupOptions.close,
+                                    });
+                                  } else {
+                                    return dom.create(RawDataPopup, this, popupOptions.viewSection, popupOptions.close);
+                                  }
+                                });
+                              }),
+                            ]
         );
       }),
       dom.maybe(this._showBackgroundVideoPlayer, () => [
@@ -890,6 +939,14 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
   // Open the given page. Note that links to pages should use <a> elements together with setLinkUrl().
   public openDocPage(viewId: IDocPage) {
     return urlState().pushUrl({ docPage: viewId });
+  }
+
+  public setComparison(comparison: DocStateComparison | null) {
+    this.comparison = comparison;
+    for (const model of Object.values(this._diffModels)) {
+      model.dispose();
+    }
+    this._diffModels = {};
   }
 
   public showTool(tool: typeof RightPanelTool.type): void {
@@ -921,8 +978,7 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
     }
     try {
       await this._setCursorPos(cursorPos);
-    }
-    catch (e) {
+    } catch (e) {
       reportError(e);
     }
   }
@@ -946,8 +1002,11 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
     if (!this.comparison?.details) {
       return tableModel;
     }
-    // TODO: cache wrapped models and share between views.
-    return new DataTableModelWithDiff(tableModel, this.comparison.details);
+    if (!this._diffModels[tableId]) {
+      this._diffModels[tableId] = this.autoDispose(new DataTableModelWithDiff(
+        tableModel, this.comparison.details, { showAllRows: this._showAllRowsInComparison }));
+    }
+    return this._diffModels[tableId];
   }
 
   /**
@@ -1037,7 +1096,14 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
 
         // if type changes, let's save it.
         if (oldVal.type !== newVal.type) {
-          await section.parentKey.saveOnly(newVal.type);
+          if (newVal.type === WidgetType.Creator) {
+            // One save, so the widget is never shown as Widget Creator without its code.
+            const options = toWidgetCreatorOptions(safeJsonParse(section.options.peek(), {}), { typeChanged: true });
+            await docData.sendAction(["UpdateRecord", "_grist_Views_section", section.getRowId(),
+              { parentKey: newVal.type, options: JSON.stringify(options) }]);
+          } else {
+            await section.parentKey.saveOnly(newVal.type);
+          }
         }
 
         // if grouped by column changes, let's use the specific user action.
@@ -1093,30 +1159,31 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
   }
 
   // Fork the document if it is in prefork mode.
-  public async forkIfNeeded() {
+  public async forkIfNeeded(): Promise<string | null> {
     if (this.docPageModel.isPrefork.get()) {
-      await this.docComm.forkAndUpdateUrl();
+      return await this.docComm.forkAndUpdateUrl();
     }
+    return null;
   }
 
   public getCsvLink() {
     const params = this._getDocApiDownloadParams();
-    return this.docPageModel.appModel.api.getDocAPI(this.docId()).getDownloadCsvUrl(params);
+    return this._downloadDocApi().getDownloadCsvUrl(params);
   }
 
   public getTsvLink() {
     const params = this._getDocApiDownloadParams();
-    return this.docPageModel.appModel.api.getDocAPI(this.docId()).getDownloadTsvUrl(params);
+    return this._downloadDocApi().getDownloadTsvUrl(params);
   }
 
   public getDsvLink() {
     const params = this._getDocApiDownloadParams();
-    return this.docPageModel.appModel.api.getDocAPI(this.docId()).getDownloadDsvUrl(params);
+    return this._downloadDocApi().getDownloadDsvUrl(params);
   }
 
   public getXlsxActiveViewLink() {
     const params = this._getDocApiDownloadParams();
-    return this.docPageModel.appModel.api.getDocAPI(this.docId()).getDownloadXlsxUrl(params);
+    return this._downloadDocApi().getDownloadXlsxUrl(params);
   }
 
   /**
@@ -1131,6 +1198,7 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
     setAsActiveSection: boolean,
     silent: boolean = false,
     visitedSections: number[] = []): Promise<boolean> {
+    testPendingCursorMoves.start();
     try {
       if (!cursorPos.sectionId) {
         throw new Error("sectionId required");
@@ -1160,12 +1228,10 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
           const destTable = await this._getTableData(section);
           if (cursorPos.rowId === "new") {
             controller = "new";
-          }
-          else {
+          } else {
             controller = destTable.getValue(cursorPos.rowId, linkTargetCol.colId.peek());
           }
-        }
-        else {
+        } else {
           controller = cursorPos.rowId;
         }
         const colId = section.linkSrcCol.peek().colId.peek();
@@ -1177,25 +1243,21 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
             // Should be a reference list. Use linkingRowId if available and present in the list,
             if (linkingRowId && controller.indexOf(linkingRowId) > 0) {
               controller = linkingRowId;
-            }
-            else {
+            } else {
               // Otherwise, pick the first reference.
               controller = controller[1];  // [0] is the L type code, [1] is the first value
             }
-          }
-          else if (controller === "new" && linkingRowId) {
+          } else if (controller === "new" && linkingRowId) {
             controller = linkingRowId;
           }
           srcRowId = controller;
-        }
-        else {
+        } else {
           const srcTable = await this._getTableData(srcSection);
           const query: ClientQuery = { tableId: srcTable.tableId, filters: {}, operations: {} };
           if (colId) {
             query.operations[colId] = isRefListType(section.linkSrcCol.peek().type.peek()) ? "intersects" : "in";
             query.filters[colId] = isList(controller) ? controller.slice(1) : [controller];
-          }
-          else {
+          } else {
             // must be a summary -- otherwise dealt with earlier.
             const destTable = await this._getTableData(section);
             for (const srcCol of srcSection.table.peek().groupByColumns.peek()) {
@@ -1233,6 +1295,9 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
       if (!viewInstance) {
         throw new Error("view not found");
       }
+      // A view still loading would only apply the cursor once loaded, and in a chain of linked
+      // sections that would happen in the order they load rather than the order we set them.
+      await viewInstance.getLoadingDonePromise();
       // Give any synchronous initial cursor setting a chance to happen.
       await delay(0);
       viewInstance.setCursorPos({ ...cursorPos, fieldIndex });
@@ -1244,13 +1309,14 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
       // wait for a bit (scroll is done in a setTimeout 0)
       await delay(0);
       return true;
-    }
-    catch (e) {
+    } catch (e) {
       console.debug(`_recursiveMoveToCursorPos(${JSON.stringify(cursorPos)}): ${e}`);
       if (!silent) {
         throw new UserError("There was a problem finding the desired cell.");
       }
       return false;
+    } finally {
+      testPendingCursorMoves.end();
     }
   }
 
@@ -1278,8 +1344,7 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
       await copyToClipboard(link);
       setTestState({ clipboard: link });
       reportSuccess("Link copied to clipboard", { key: "clipboard" });
-    }
-    catch (e) {
+    } catch (e) {
       throw new Error("cannot copy to clipboard");
     }
   }
@@ -1323,8 +1388,7 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
         if (colIds.length > 1 && !mapColIdToColumn.has(colIds[1])) {
           await section.optionsObj.prop("isXAxisUndefined").saveOnly(true);
         }
-      }
-      else if (!mapColIdToColumn.has(colIds[0])) {
+      } else if (!mapColIdToColumn.has(colIds[0])) {
         await section.optionsObj.prop("isXAxisUndefined").saveOnly(true);
       }
     }
@@ -1367,18 +1431,21 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
         this.trigger("webhookOverflowError",
           t("New changes are temporarily suspended. Webhooks queue overflowed. \
 Please check webhooks settings, remove invalid webhooks, and clean the queue."));
-      }
-      else {
+      } else {
         this.trigger("webhooks", message.data.webhooks);
       }
-    }
-    else if (message.data.timing) {
+    } else if (message.data.timing) {
       this.isTimingOn.set(message.data.timing.status !== "disabled");
-    }
-    else if (message.data.attachmentTransfer) {
+    } else if (message.data.attachmentTransfer) {
       // This is message about the attachments transfer job. Look at the comment
       // for the observable for more info.
       this.attachmentTransfer.set(message.data.attachmentTransfer);
+    }
+    if (message.data.trigger) {
+      this.trigger("trigger", message.data.trigger);
+    }
+    if (message.data.assistant) {
+      this.trigger("assistant", message.data.assistant);
     }
   }
 
@@ -1478,8 +1545,7 @@ Please check webhooks settings, remove invalid webhooks, and clean the queue."))
         // This may be asynchronous. In other cases, the change is synchronous, and some code
         // relies on it (doesn't wait for this function to resolve).
         await this._switchToSectionId(cursorPos.sectionId);
-      }
-      else if (desiredSection !== this.viewModel.activeSection.peek()) {
+      } else if (desiredSection !== this.viewModel.activeSection.peek()) {
         this.viewModel.activeSectionId(cursorPos.sectionId);
       }
     }
@@ -1504,6 +1570,10 @@ Please check webhooks settings, remove invalid webhooks, and clean the queue."))
   ) {
     const { columns, link, summarize, table, type } = widget;
     const viewRef = this.activeViewId.get();
+    if (typeof viewRef !== "number") {
+      // Report to make it easier to debug, but we shouldn't offer any UI options that lead here.
+      throw new Error(`Cannot add a widget to this type of page (${viewRef})`);
+    }
     const tableRef = table === "New Table" ? 0 : table;
     const result: { viewRef: number, sectionRef: number } = await this.docData.sendAction(
       ["CreateViewSection", tableRef, viewRef, type, summarize ? columns : null, tableId],
@@ -1513,6 +1583,9 @@ Please check webhooks settings, remove invalid webhooks, and clean the queue."))
     }
     if (type === "form") {
       await this._setDefaultFormLayoutSpec(result.sectionRef);
+    }
+    if (type === "creator") {
+      await this._setWidgetCreatorDefaultAccess(result.sectionRef);
     }
     await this.saveLink(link, result.sectionRef);
     const widgetType = getTelemetryWidgetTypeFromPageWidget(widget);
@@ -1537,16 +1610,14 @@ Please check webhooks settings, remove invalid webhooks, and clean the queue."))
       if (type === WidgetType.Table) {
         const result = await this.docData.sendAction(["AddEmptyTable", tableId]);
         viewRef = result.views[0].id;
-      }
-      else {
+      } else {
         // This will create a new table and page.
         const result = await this.docData.sendAction(
           ["CreateViewSection", 0, 0, type, null, tableId],
         );
         [viewRef, sectionRef] = [result.viewRef, result.sectionRef];
       }
-    }
-    else {
+    } else {
       const result = await this.docData.sendAction(
         ["CreateViewSection", table, 0, type, summarize ? columns : null, null],
       );
@@ -1557,6 +1628,9 @@ Please check webhooks settings, remove invalid webhooks, and clean the queue."))
     }
     if (type === "form") {
       await this._setDefaultFormLayoutSpec(sectionRef!);
+    }
+    if (type === "creator") {
+      await this._setWidgetCreatorDefaultAccess(sectionRef!);
     }
     logTelemetryEvent("addedPage", { full: { docIdDigest: this.docId() } });
     logTelemetryEvent("addedWidget", {
@@ -1578,8 +1652,8 @@ Please check webhooks settings, remove invalid webhooks, and clean the queue."))
   private _showNewWidgetPopups(type: IWidgetType) {
     this._maybeShowEditCardLayoutTip(type).catch(reportError);
 
-    if (AttachedCustomWidgets.guard(type)) {
-      this._handleNewAttachedCustomWidget(type).catch(reportError);
+    if (type === WidgetType.Calendar) {
+      this._handleNewCalendarWidget();
     }
   }
 
@@ -1799,18 +1873,14 @@ Please check webhooks settings, remove invalid webhooks, and clean the queue."))
     });
   }
 
-  private async _handleNewAttachedCustomWidget(widget: IAttachedCustomWidget) {
-    switch (widget) {
-      case "custom.calendar": {
-        if (this.behavioralPromptsManager.shouldShowPopup("calendarConfig")) {
-          // Open the right panel to the calendar subtab.
-          commands.allCommands.viewTabOpen.run();
-
-          // Wait for the right panel to finish animation if it was collapsed before.
-          await commands.allCommands.rightPanelOpen.run();
-        }
-        break;
-      }
+  private _handleNewCalendarWidget() {
+    // First add only: if the calendar has no start/title mapped yet, open the blocking setup
+    // modal so the user can pick (or create) those columns. Once mapped, this never reopens.
+    const section = this.viewModel.activeSection.peek();
+    if (section.isDisposed()) { return; }
+    const mapped = section.mappedColumns.peek();
+    if (!mapped?.startDate || !mapped?.title) {
+      buildCalendarSetupModal(section, this);
     }
   }
 
@@ -1901,6 +1971,11 @@ Please check webhooks settings, remove invalid webhooks, and clean the queue."))
     }
   }
 
+  // A DocAPI for building download links, View-as-aware so exports respect ACLs.
+  private _downloadDocApi() {
+    return this.docPageModel.appModel.api.getDocAPI(this.docId(), { propagateViewAs: true });
+  }
+
   private _getDocApiDownloadParams() {
     const activeSection = this.viewModel.activeSection();
     const filters = activeSection.activeFilters.get().map(filterInfo => ({
@@ -1908,7 +1983,6 @@ Please check webhooks settings, remove invalid webhooks, and clean the queue."))
       filter: filterInfo.filter(),
     }));
     const linkingFilter: FilterColValues = activeSection.linkingFilter();
-    const userOverride = this.docPageModel.userOverride.get();
 
     return {
       viewSection: this.viewModel.activeSectionId(),
@@ -1916,7 +1990,6 @@ Please check webhooks settings, remove invalid webhooks, and clean the queue."))
       activeSortSpec: JSON.stringify(activeSection.activeSortSpec()),
       filters: JSON.stringify(filters),
       linkingFilter: JSON.stringify(linkingFilter),
-      ...(userOverride ? { aclAsUser_: userOverride.user?.email } : {}),
     };
   }
 
@@ -1930,14 +2003,12 @@ Please check webhooks settings, remove invalid webhooks, and clean the queue."))
       // This is a raw data or record card view.
       await urlState().pushUrl({ docPage: "data" });
       this.viewModel.activeSectionId(sectionId);
-    }
-    else if (section.isVirtual.peek()) {
+    } else if (section.isVirtual.peek()) {
       // this is a virtual table, and therefore a webhook page (that is the only
       // place virtual tables are used so far)
       await urlState().pushUrl({ docPage: "webhook" });
       this.viewModel.activeSectionId(sectionId);
-    }
-    else {
+    } else {
       const view: ViewRec = section.view.peek();
       await this.openDocPage(view.getRowId());
       view.activeSectionId(sectionId);  // this.viewModel will reflect this with a delay.
@@ -2067,6 +2138,11 @@ Please check webhooks settings, remove invalid webhooks, and clean the queue."))
       // send actions
       await this.docModel.viewFields.sendTableActions(actions);
     }
+  }
+
+  private async _setWidgetCreatorDefaultAccess(sectionRef: number) {
+    const { customDef } = this.docModel.viewSections.getRowModel(sectionRef);
+    if (!customDef.access.peek()) { await customDef.access.saveOnly(DEFAULT_WIDGET_CREATOR_ACCESS); }
   }
 
   private async _setDefaultFormLayoutSpec(viewSectionId: number) {

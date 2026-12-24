@@ -12,6 +12,9 @@ import { onClickOutside } from "app/client/lib/domUtils";
 import { FocusLayer } from "app/client/lib/FocusLayer";
 import * as koUtil from "app/client/lib/koUtil";
 import { makeT } from "app/client/lib/localization";
+import { testPendingAsyncContent, testPendingChartRenders, testPendingChecks, testPendingCursorMoves,
+  testPendingMenuActions, testPendingPastes, testPendingScrolls, testPendingViewLoads,
+} from "app/client/lib/testPendingOps";
 import { reportError, TopAppModel, TopAppModelImpl } from "app/client/models/AppModel";
 import { DocPageModel } from "app/client/models/DocPageModel";
 import { setUpErrorHandling } from "app/client/models/errors";
@@ -19,6 +22,7 @@ import { createAppUI } from "app/client/ui/AppUI";
 import { openAccessibilityModal } from "app/client/ui/OpenAccessibilityModal";
 import { addViewportTag } from "app/client/ui/viewport";
 import { attachCssRootVars } from "app/client/ui2018/cssVars";
+import { saveModal } from "app/client/ui2018/modals";
 import { attachTheme } from "app/client/ui2018/theme";
 import { BaseAPI } from "app/common/BaseAPI";
 import { CommDocError } from "app/common/CommTypes";
@@ -50,7 +54,7 @@ export class AppImpl extends DisposableWithEvents implements App {
   // Used by #newui code to avoid a dependency on commands.js, and by tests to issue commands.
   public allCommands = commands.allCommands;
 
-  public comm = this.autoDispose(Comm.create(this._checkError.bind(this)));
+  public comm = this.autoDispose(Comm.create(null, this._checkError.bind(this)));
   public clientScope: ClientScope;
   public features: ko.Computed<ISupportedFeatures>;
   public topAppModel: TopAppModel;    // Exposed because used by test/nbrowser/gristUtils.
@@ -85,8 +89,7 @@ export class AppImpl extends DisposableWithEvents implements App {
 
     if (isDesktop()) {
       Clipboard.create(this, this);
-    }
-    else {
+    } else {
       // On mobile, we do not want to keep focus on a special textarea (which would cause unwanted
       // scrolling and showing of mobile keyboard). But we still rely on 'clipboard_focus' and
       // 'clipboard_blur' events to know when the "app" has a focus (rather than a particular
@@ -140,6 +143,20 @@ export class AppImpl extends DisposableWithEvents implements App {
     this.autoDispose(commands.createGroup({
       shortcuts() { isHelpPaneVisible(true); },
       accessibility() { openAccessibilityModal(this.topAppModel.appObs); },
+      toggleScreenReaderMode() {
+        const appModel = this.topAppModel.appObs.get();
+        if (appModel) {
+          appModel.screenReaderMode.set(!appModel.screenReaderMode.get());
+          appModel.notifier.createUserMessage(
+            appModel.screenReaderMode.get() ?
+              t("Enabled screen reader improvements") : t("Disabled screen reader improvements"),
+            {
+              level: "success",
+              key: "sr-mode-change",
+            },
+          );
+        }
+      },
       historyBack() { G.window.history.back(); },
       historyForward() { G.window.history.forward(); },
     }, this, true));
@@ -187,6 +204,18 @@ export class AppImpl extends DisposableWithEvents implements App {
       this._checkError(new Error(msg.data.message));
     });
 
+    unsavedChanges.setManualConfirmModal(() => new Promise((resolve) => {
+      saveModal(() => ({
+        title: t("Unsaved changes"),
+        body: t("You have unsaved changes. If you leave now, your changes will be lost."),
+        saveLabel: t("Exit without saving"),
+        saveFunc: async () => { resolve(true); },
+        cancelLabel: t("Stay on the page"),
+        defaultCancel: true,
+      }), {
+        onCancel: () => resolve(false),
+      });
+    }));
     // When the document is unloaded, dispose the app, allowing it to do any needed
     // cleanup (e.g. Document on disposal triggers closeDoc message to the server). It needs to be
     // in 'beforeunload' rather than 'unload', since websocket is closed by the time of 'unload'.
@@ -252,6 +281,38 @@ export class AppImpl extends DisposableWithEvents implements App {
 
   public testNumPendingApiRequests(): number {
     return BaseAPI.numPendingRequests();
+  }
+
+  public testNumPendingScrolls(): number {
+    return testPendingScrolls.count;
+  }
+
+  public testNumPendingCursorMoves(): number {
+    return testPendingCursorMoves.count;
+  }
+
+  public testNumPendingChecks(): number {
+    return testPendingChecks.count;
+  }
+
+  public testNumPendingPastes(): number {
+    return testPendingPastes.count;
+  }
+
+  public testNumPendingMenuActions(): number {
+    return testPendingMenuActions.count;
+  }
+
+  public testNumPendingViewLoads(): number {
+    return testPendingViewLoads.count;
+  }
+
+  public testNumPendingChartRenders(): number {
+    return testPendingChartRenders.count;
+  }
+
+  public testNumPendingAsyncContent(): number {
+    return testPendingAsyncContent.count;
   }
 
   private _reloadPane() {

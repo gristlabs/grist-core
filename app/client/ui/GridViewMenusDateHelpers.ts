@@ -6,9 +6,9 @@ import {
   cssMenuItemCmd,
   ISubMenuOptions,
   menuDivider,
+  menuGroup,
   menuItem,
   menuItemSubmenu,
-  menuSubHeader,
 } from "app/client/ui2018/menus";
 import { RecalcWhen } from "app/common/gristTypes";
 import { removePrefix } from "app/common/gutil";
@@ -18,7 +18,7 @@ import { dom, styled } from "grainjs";
 import moment from "moment-timezone";
 import * as weasel from "popweasel";
 
-const t = makeT("GridViewMenus");
+const t = makeT("GridViewMenusDateHelpers");
 
 // Formula constants - uses $Column as placeholder for column ID
 const FORMULAS = {
@@ -541,8 +541,7 @@ export function buildDateHelpersMenuItems(gridView: GridView, index?: number) {
       // If no value in selected row, use current time for consistency
       const date = timestamp ? moment.tz(timestamp * 1000, timezone) : moment.tz(moment(), timezone);
       return date;
-    }
-    catch (ex) {
+    } catch (ex) {
       console.warn(`Can not read current value of column: ${ex}`);
       // Always use current time as fallback for consistency
       return moment();
@@ -622,12 +621,11 @@ export function buildDateHelpersMenuItems(gridView: GridView, index?: number) {
   // Main renderer of a section from the configuration we have.
   const processSection = (section: Section, col: ColumnRec, needsDivider: boolean, current: moment.Moment) => {
     const items: Element[] = [];
+    const groupItems: Element[] = [];
 
     if (needsDivider) {
       items.push(menuDivider());
     }
-
-    items.push(menuSubHeader(section.header));
 
     const isDateTime = col.pureType() === "DateTime";
 
@@ -651,7 +649,7 @@ export function buildDateHelpersMenuItems(gridView: GridView, index?: number) {
         if (defaultItem) {
           options.action = handler(defaultItem, col);
         }
-        items.push(
+        groupItems.push(
           menuItemSubmenu(
             () => filteredItems.map(option =>
               dom.update(
@@ -664,20 +662,20 @@ export function buildDateHelpersMenuItems(gridView: GridView, index?: number) {
             itemTestId(section.header(), submenuLabel),
           ),
         );
-      }
-      else {
+      } else {
         // This is a direct menu item
         // Skip DateTime-only items if column is Date
         if (!isDateTime && item.type.startsWith("DateTime")) {
           continue;
         }
-        items.push(dom.update(
+        groupItems.push(dom.update(
           createMenuItem(item, col, current),
           itemTestId(section.header(), item.label()),
         ));
       }
     }
 
+    items.push(menuGroup(section.header, ...groupItems));
     return items;
   };
 

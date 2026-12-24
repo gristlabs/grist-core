@@ -54,8 +54,7 @@ describe("UserManager2", function() {
             await driver.findContent(".test-dm-workspace", /Home/).click();
             await gu.openDocDropdown(landingPage);
             await driver.find(".test-dm-doc-access").click();
-          }
-          else {
+          } else {
             await openManageUsers();
           }
         };
@@ -65,8 +64,7 @@ describe("UserManager2", function() {
         // caused this to always be shown).
         if (landingPage === "doc") {
           assert(await driver.findWait(".test-um-open-access-rules", 2000).isPresent());
-        }
-        else {
+        } else {
           assert.isFalse(await driver.find(".test-um-open-access-rules").isPresent());
         }
 
@@ -184,8 +182,7 @@ describe("UserManager2", function() {
         collaborator2 = await driver.findContentWait(".test-um-member", /2 of 2/, 2000)
           .find(".member-email").getText();
         assert.sameMembers([collaborator1, collaborator2], ["zig@getgrist.com", "zod@getgrist.com"]);
-      }
-      finally {
+      } finally {
         // Remove users we added.
         await api.updateOrgPermissions("current", {
           users: fromPairs(users.map(u => [`${u}@getgrist.com`, null])),
@@ -193,6 +190,34 @@ describe("UserManager2", function() {
       }
     });
   }
+
+  // There was a bug where people added to a team site or workspace were annotated as guests.
+  it("does not annotate new team site or workspace members as guests", async function() {
+    const session = await gu.session().teamSite.login();
+    if (!hasMaxShares) {
+      // Guest annotations only appear on plans with share limits.
+      const product = (await session.createHomeApi().getOrg("current")).billingAccount!.product.name;
+      await gu.updateOrgPlan(session.settings.orgName, "team");
+      cleanup.addAfterEach(() => gu.updateOrgPlan(session.settings.orgName, product));
+    }
+    await session.loadDocMenu("/");
+
+    const addAndCheck = async (email: string) => {
+      await driver.findWait(".test-um-member-new", 2000).find("input").click();
+      await driver.sendKeys(email, Key.ENTER);
+      const member = await driver.findContentWait(".test-um-member", email, 2000);
+      assert.notMatch(await member.getText(), /guest|Add member to your team/i);
+      await driver.find(".test-um-cancel").click();
+      await driver.wait(async () => !(await driver.find(".test-modal-dialog").isPresent()), 3000);
+    };
+
+    await gu.editOrgAcls();
+    await addAndCheck("zig@getgrist.com");
+
+    await gu.openWsDropdown("Home");
+    await driver.findWait(".test-dm-workspace-access", 1000).click();
+    await addAndCheck("zag@getgrist.com");
+  });
 
   it("can give useful annotations on personal site", async function() {
     if (!hasMaxShares) { this.skip(); }
@@ -203,7 +228,7 @@ describe("UserManager2", function() {
     // Make a document, and start editing shares.
     await session.tempDoc(cleanup, "Hello.grist", { load: true });
     await driver.findWait(".test-tb-share", 2000).click();
-    await driver.findContent(".test-tb-share-option", /Manage users/).click();
+    await driver.findContentWait(".test-tb-share-option", /Manage users/, 2000).click();
 
     // Add a collaborator.
     await driver.findWait(".test-um-member-new", 2000).find("input").click();
@@ -253,7 +278,7 @@ describe("UserManager2", function() {
     // Make a document, and start editing shares.
     await session.tempDoc(cleanup, "Hello.grist", { load: true });
     await driver.findWait(".test-tb-share", 2000).click();
-    await driver.findContent(".test-tb-share-option", /Manage users/).click();
+    await driver.findContentWait(".test-tb-share-option", /Manage users/, 1000).click();
 
     // Add a collaborator.
     await driver.findWait(".test-um-member-new", 2000).find("input").click();
@@ -270,7 +295,7 @@ describe("UserManager2", function() {
     // Make a new document, and start editing shares.
     await session.tempDoc(cleanup, "Hello.grist", { load: true });
     await driver.findWait(".test-tb-share", 2000).click();
-    await driver.findContent(".test-tb-share-option", /Manage users/).click();
+    await driver.findContentWait(".test-tb-share-option", /Manage users/, 1000).click();
 
     // Add same collaborator.
     await driver.findWait(".test-um-member-new", 2000).find("input").click();
@@ -309,7 +334,7 @@ describe("UserManager2", function() {
       assert.equal(await driver.find(".test-modal-dialog").isPresent(), false);
     });
     await driver.findWait(".test-tb-share", 2000).click();
-    await driver.findContent(".test-tb-share-option", /Manage users/).click();
+    await driver.findContentWait(".test-tb-share-option", /Manage users/, 1000).click();
     await assertSupportAnnotation();
 
     // Now add another collaborator and check their annotation.
@@ -336,7 +361,7 @@ describe("UserManager2", function() {
 
     // open User Manager
     await driver.findWait(".test-tb-share", 2000).click();
-    await driver.findContent(".test-tb-share-option", /Manage users/).click();
+    await driver.findContentWait(".test-tb-share-option", /Manage users/, 1000).click();
 
     // Adds new user and save
     await driver.findWait(".test-um-member-new", 2000).find("input").click();
@@ -502,7 +527,7 @@ function findModal(title: string | RegExp) {
 
 async function openAccessDetails() {
   await driver.findWait(".test-tb-share", 2000).click();
-  await driver.findContent(".test-tb-share-option", /Access Details/).click();
+  await driver.findContentWait(".test-tb-share-option", /Access Details/, 1000).click();
   await driver.findWait(".test-um-header", 2000);
 }
 

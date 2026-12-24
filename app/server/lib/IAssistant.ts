@@ -46,6 +46,20 @@ export interface AssistantV2 {
   ): Promise<AssistanceResponseV2>;
   addEndpoints?(app: express.Express): void;
   onFirstVisit?(req: express.Request, res: Express.Response): Promise<void>;
+  /**
+   * Call a single tool by name, without an LLM in the loop.
+   * Used by the MCP endpoint.
+   */
+  callTool?(
+    docSession: OptDocSession,
+    doc: AssistanceDoc,
+    toolName: string,
+    params: unknown,
+  ): Promise<FunctionCallResult>;
+  /**
+   * Return the tools that run on the server, without a browser. Used by the MCP endpoint.
+   */
+  getServerTools?(): OpenAITool[];
 }
 
 export interface AssistantV1Options {
@@ -58,7 +72,9 @@ export interface AssistantV1Options {
 
 export interface AssistantV2Options extends AssistantV1Options {
   maxToolCalls?: number;
+  noModel?: boolean;
   structuredOutput?: boolean;
+  streaming?: boolean;
 }
 
 export function isAssistantV2(assistant: IAssistant): assistant is AssistantV2 {
@@ -95,6 +111,7 @@ export interface AssistanceDoc extends ActiveDoc {
    * Only used by version 1 of the AI assistant.
    */
   assistanceEvaluateFormula(
+    docSession: OptDocSession,
     options: AssistanceContextV1
   ): Promise<AssistanceFormulaEvaluationResult>;
 }
@@ -157,7 +174,7 @@ interface OpenAIToolCall {
 
 export type OpenAITool = OpenAIFunction;
 
-interface OpenAIFunction {
+export interface OpenAIFunction {
   type: "function";
   function: {
     /**
@@ -186,7 +203,7 @@ interface OpenAIFunction {
  *
  * https://platform.openai.com/docs/guides/structured-outputs?api-mode=responses#supported-schemas
  */
-interface JSONSchema {
+export interface JSONSchema {
   /**
    * The property types(s) (e.g. `"string"`, `"null"`, `"array"`).
    */
@@ -204,6 +221,14 @@ interface JSONSchema {
    */
   maximum?: number;
   /**
+   * Regular expression pattern that string properties must match.
+   */
+  pattern?: string;
+  /**
+   * Minimum length for string properties.
+   */
+  minLength?: number;
+  /**
    * Allowed values (e.g. `["error", "warning"]`).
    */
   enum?: any[];
@@ -217,6 +242,10 @@ interface JSONSchema {
    * Schema for sub-properties.
    */
   properties?: Record<string, JSONSchema>;
+  /**
+   * Schemas keyed by a regex pattern, applied to any sub-property whose name matches.
+   */
+  patternProperties?: Record<string, JSONSchema>;
   /**
    * Names of required sub-properties.
    *

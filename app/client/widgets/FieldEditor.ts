@@ -13,11 +13,14 @@ import { FormulaEditor, getFormulaError } from "app/client/widgets/FormulaEditor
 import { IEditorCommandGroup, IEditorConstructor, NewBaseEditor } from "app/client/widgets/NewBaseEditor";
 import { asyncOnce } from "app/common/AsyncCreate";
 import { CellValue } from "app/common/DocActions";
+import { isVersions } from "app/common/gristTypes";
 import * as gutil from "app/common/gutil";
 import { CursorPos } from "app/plugin/GristAPI";
 
-import { Disposable, dom, Emitter, Holder, MultiHolder, Observable } from "grainjs";
+import { Disposable, dom, Emitter, Holder, MultiHolder, Observable, subscribe } from "grainjs";
 import isEqual from "lodash/isEqual";
+
+import type { KoReactive } from "app/client/models/modelUtil";
 
 const t = makeT("FieldEditor");
 
@@ -119,25 +122,25 @@ export class FieldEditor extends Disposable {
         // start editing ignoring the initial '='.
         this._isFormula  = true;
         editValue = gutil.removePrefix(startVal, "=")!;
-      }
-      else {
+      } else {
         // If we typed '=' on a non-empty column, only suggest to convert it to a formula.
         offerToMakeFormula = true;
       }
     }
 
     // These are the commands for while the editor is active.
+    const fieldEditSave = () => {
+      this._saveEdit().then((jumped: boolean) => {
+        // To avoid confusing cursor movement, do not increment the rowIndex if the row
+        // was re-sorted after editing.
+        if (!jumped) { commands.allCommands.fieldEditSave.run(); }
+      })
+        .catch(reportError);
+    };
     this._editCommands = {
       // _saveEdit disables this command group, so when we run fieldEditSave again, it triggers
       // another registered group, if any. E.g. GridView listens to it to move the cursor down.
-      fieldEditSave: () => {
-        this._saveEdit().then((jumped: boolean) => {
-          // To avoid confusing cursor movement, do not increment the rowIndex if the row
-          // was re-sorted after editing.
-          if (!jumped) { commands.allCommands.fieldEditSave.run(); }
-        })
-          .catch(reportError);
-      },
+      fieldEditSave,
       fieldEditSaveHere: () => { this._saveEdit().catch(reportError); },
       fieldEditCancel: () => { this._cancelEdit(); },
       prevField: () => { this._saveEdit().then(commands.allCommands.prevField.run).catch(reportError); },
@@ -145,6 +148,19 @@ export class FieldEditor extends Disposable {
       makeFormula: () => this._makeFormula(),
       unmakeFormula: () => this._unmakeFormula(),
     };
+
+    // When using screen reader mode, a good default is rather to stay on the cell we just edited,
+    // than to move to the cell below.
+    const app = this._gristDoc.app.topAppModel.appObs.get();
+    if (app) {
+      this.autoDispose(subscribe(app.screenReaderMode, (_use, enabled) => {
+        if (enabled) {
+          this._editCommands.fieldEditSave = this._editCommands.fieldEditSaveHere;
+        } else {
+          this._editCommands.fieldEditSave = fieldEditSave;
+        }
+      }));
+    }
 
     // for readonly editor rewire commands, most of this also could be
     // done by just overriding the saveEdit method, but this is more clearer
@@ -190,8 +206,7 @@ export class FieldEditor extends Disposable {
     // for readonly field we don't need to do anything special
     if (!options.readonly) {
       setupEditorCleanup(this, this._gristDoc, this._field.editingFormula, onCleanup);
-    }
-    else {
+    } else {
       setupReadonlyEditorCleanup(this, this._gristDoc, this._field, () => this._cancelEdit());
     }
   }
@@ -215,16 +230,14 @@ export class FieldEditor extends Disposable {
     const column = this._field.column();
     if (this._isFormula) {
       cellValue = column.formula();
-    }
-    else if (Array.isArray(cellCurrentValue) && cellCurrentValue[0] === "C") {
+    } else if (Array.isArray(cellCurrentValue) && cellCurrentValue[0] === "C") {
       // This cell value is censored by access control rules
       // Really the rules should also block editing, but in case they don't, show a blank value
       // rather than a 'C'. However if the user tries to edit the cell and then clicks away
       // without typing anything the empty string is saved, deleting what was there.
       // We should probably just automatically block updates where reading is not allowed.
       cellValue = "";
-    }
-    else {
+    } else {
       cellValue = cellCurrentValue;
     }
 
@@ -254,7 +267,7 @@ export class FieldEditor extends Disposable {
       field: this._field,
       column: this._field.column(), // needed for FormulaEditor
       editingFormula: this._field.editingFormula, // needed for Formula editor
-      cellValue,
+      cellValue: onlyCurrent(cellValue),
       rowId: this._editRow.id(),
       formulaError: error,
       editValue,
@@ -332,8 +345,7 @@ export class FieldEditor extends Disposable {
         // If we typed '=' an empty column, convert it to a formula.
         this.rebuildEditor(editor.getTextValue(), 0);
         return false;
-      }
-      else {
+      } else {
         // If we typed '=' on a non-empty column, only suggest to convert it to a formula.
         this._offerToMakeFormula();
       }
@@ -423,13 +435,11 @@ export class FieldEditor extends Disposable {
               this._editRow.updateColValues({}) : undefined),
           ]);
         }
-      }
-      else {
+      } else {
         const value = editor.getCellValue();
         if (col.isRealFormula()) {
           console.warn(t("It should be impossible to save a plain data value into a formula column"));
-        }
-        else {
+        } else {
           // This could still be an isFormula column if it's empty (isEmpty is true), but we don't
           // need to toggle isFormula in that case, since the data engine takes care of that.
           waitPromise = setAndSave(this._editRow, this._field, value);
@@ -475,9 +485,16 @@ function setupReadonlyEditorCleanup(
  * - Arrange for UnsavedChange protection against leaving the page with unsaved changes.
  */
 export function setupEditorCleanup(
-  owner: MultiHolder, gristDoc: GristDoc, editingFormula: ko.Computed<boolean>, _saveEdit: () => Promise<unknown>,
+  owner: MultiHolder,
+  gristDoc: GristDoc,
+  editingFormula: KoReactive<boolean>,
+  _saveEdit: () => Promise<unknown>,
+  shouldSkipSaveOnFocus?: () => boolean,
 ) {
-  const saveEdit = () => _saveEdit().catch(reportError);
+  const saveEdit = () => {
+    if (shouldSkipSaveOnFocus?.()) { return; }
+    return _saveEdit().catch(reportError);
+  };
 
   // Whenever focus returns to the Clipboard component, close the editor by saving the value.
   gristDoc.app.on("clipboard_focus", saveEdit);
@@ -491,4 +508,13 @@ export function setupEditorCleanup(
     // Unset field.editingFormula flag when the editor closes.
     editingFormula(false);
   });
+}
+
+function onlyCurrent(cellValue: CellValue): CellValue {
+  if (isVersions(cellValue)) {
+    const versions = cellValue[1];
+    if (versions.local !== undefined) { return versions.local; }
+    if (versions.parent !== undefined) { return versions.parent; }
+  }
+  return cellValue;
 }

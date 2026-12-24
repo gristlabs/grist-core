@@ -1,5 +1,5 @@
 import * as gu from "test/nbrowser/gristUtils";
-import { server, setupTestSuite } from "test/projects/testUtils";
+import { openFixture, setupTestSuite } from "test/projects/testUtils";
 
 import { assert, driver, Key, Origin, stackWrapFunc } from "mocha-webdriver";
 
@@ -9,6 +9,10 @@ async function checkLeftPanelIsCollapsed() {
 
 async function checkLeftPanelIsExpanded() {
   assert.isAbove((await driver.find(".test-pp-left-panel").rect()).width, 120);
+}
+
+async function waitForLeftPanel(state: "expanded" | "collapsed") {
+  await driver.findWait(`.test-pp-left-panel[data-fully-${state}]`, 5000);
 }
 
 async function checkLeftPanelIsOverlapping() {
@@ -24,13 +28,16 @@ describe("PagePanels", function() {
 
   before(async function() {
     this.timeout(60000);      // Set a longer default timeout.
-    await driver.get(`${server.getHost()}/PagePanels`);
-    // Wait for some element to load
-    await driver.findWait(".test-pp-addNew", 100);
+    await openFixture("PagePanels");
   });
 
-  function dragByX(x: number) {
-    return driver.withActions(a => a.press().move({ x, origin: Origin.POINTER }).release());
+  async function dragByX(x: number) {
+    await driver.withActions((a) => {
+      a.press()
+        .move({ x, origin: Origin.POINTER, duration: 20 })
+        .pause(500) // Required at least since Chrome version 146
+        .release();
+    });
   }
 
   // Available test elements:
@@ -74,6 +81,14 @@ describe("PagePanels", function() {
     await dragByX(-300);
     assert.isBelow((await driver.find(".test-pp-left-panel").rect()).width, origWidth);
     assert.isAbove((await driver.find(".test-pp-left-panel").rect()).width, 100);
+  });
+
+  it("should mark left panel as settled only when a reversed transition ends", async function() {
+    await waitForLeftPanel("expanded");
+    await driver.executeScript("const opener = document.querySelector('.test-pp-left-opener'); " +
+      "opener.click(); opener.click();");
+    assert.isFalse(await driver.find(".test-pp-left-panel").matches("[data-fully-expanded], [data-fully-collapsed]"));
+    await waitForLeftPanel("expanded");
   });
 
   it("should allow collapsing right panel if shown", async function() {
@@ -140,6 +155,8 @@ describe("PagePanels", function() {
     after(async () => {
       const { width, height } = oldDimensions;
       await gu.setViewportDimensions(width, height);
+      await driver.findWait(".test-pp-screen-resizing", 1000);
+      await driver.wait(async () => !await driver.find(".test-pp-screen-resizing").isPresent(), 5000);
     });
 
     it("should show bottom bar if narrow screen", async function() {
@@ -149,7 +166,7 @@ describe("PagePanels", function() {
 
       // shrink window <768px and check the bottom bar is displayed
       await gu.setViewportDimensions(760, oldDimensions.height);
-      assert.equal(await driver.find(".test-pp-bottom-footer").isDisplayed(), true);
+      assert.equal(await driver.findWait(".test-pp-bottom-footer", 1000).isDisplayed(), true);
 
       // check that only openers for narrow screen (-ns) shows.
       assert.equal(await driver.find(".test-pp-left-opener").isDisplayed(), false);
@@ -298,8 +315,10 @@ describe("PagePanels", function() {
       await gu.setViewportDimensions(760, oldDimensions.height);
 
       // Check that left and right are closed
-      assert.equal(await isSidePanelOpen("left"), false);
-      assert.equal(await isSidePanelOpen("right"), false);
+      await gu.waitToPass(async () => {
+        assert.equal(await isSidePanelOpen("left"), false);
+        assert.equal(await isSidePanelOpen("right"), false);
+      }, 1000);
 
       // check the overlay disappeard
       assert.equal(await driver.find(".test-pp-overlay").isDisplayed(), false);
@@ -335,7 +354,7 @@ describe("PagePanels", function() {
       // shrink window again
       await gu.setViewportDimensions(760, oldDimensions.height);
 
-      await driver.find(".test-pp-right-opener-ns").click();
+      await driver.findWait(".test-pp-right-opener-ns", 1000).click();
       await driver.sleep(500);
 
       // check that left is closed and right opened
@@ -379,7 +398,9 @@ describe("PagePanels", function() {
       assert.isTrue(await driver.findWait(".test-wselect-data", 100).isDisplayed());
     });
     const assertNoPicker = stackWrapFunc(async function() {
-      assert.isFalse(await driver.find(".test-wselect-data").isPresent());
+      await gu.waitToPass(async () => {
+        assert.isFalse(await driver.find(".test-wselect-data").isPresent());
+      }, 1000);
     });
 
     it("should trigger properly from the add new menu", async () => {
@@ -434,6 +455,8 @@ describe("PagePanels", function() {
       await driver.find(".test-pp-addNewPage").doClick();
       await waitAssertPickerShown();
       await driver.findContent(".test-wselect-table", /New Table/).doClick();
+      // We press Enter twice: once to make the keyboard focus the submit button, once to submit
+      await driver.sendKeys(Key.ENTER);
       await driver.sendKeys(Key.ENTER);
 
       // check that the picker is gone
@@ -459,7 +482,7 @@ describe("PagePanels", function() {
       await driver.find(".test-pp-right-panel").mouseMove();
       await closeLeftPanel();
       await driver.find(".test-pp-left-panel").mouseMove();
-      await driver.sleep(500 + 450);
+      await waitForLeftPanel("expanded");
       await checkLeftPanelIsExpanded();
 
       // check panel is overlaping
@@ -468,7 +491,7 @@ describe("PagePanels", function() {
 
     it("should collapsed on mouse leave", async function() {
       await driver.find(".test-pp-right-panel").mouseMove();
-      await driver.sleep(500);
+      await waitForLeftPanel("collapsed");
       await checkLeftPanelIsCollapsed();
     });
 
@@ -502,7 +525,7 @@ describe("PagePanels", function() {
 
       // move mouse in
       await driver.find(".test-pp-left-panel").mouseMove();
-      await driver.sleep(500);
+      await waitForLeftPanel("expanded");
 
       // check disbaled resizer is visible
       assert.equal(await driver.find(".test-pp-left-disabled-resizer").isDisplayed(), true);
@@ -510,7 +533,7 @@ describe("PagePanels", function() {
 
       // leave mouse
       await driver.find(".test-pp-right-panel").mouseMove();
-      await driver.sleep(500);
+      await waitForLeftPanel("collapsed");
 
       // check disbaled resizer is visible
       assert.equal(await driver.find(".test-pp-left-disabled-resizer").isDisplayed(), true);
@@ -518,7 +541,7 @@ describe("PagePanels", function() {
 
       // let's check resizers when clicking the left opener
       await driver.executeScript("document.getElementsByClassName('test-pp-left-opener')[0].click()");
-      await driver.sleep(500);
+      await waitForLeftPanel("expanded");
 
       // check real resizer is visible
       assert.equal(await driver.find(".test-pp-left-disabled-resizer").isDisplayed(), false);
@@ -526,7 +549,7 @@ describe("PagePanels", function() {
 
       // click opener again
       await driver.executeScript("document.getElementsByClassName('test-pp-left-opener')[0].click()");
-      await driver.sleep(500);
+      await waitForLeftPanel("collapsed");
 
       // check real resizer is visible
       assert.equal(await driver.find(".test-pp-left-disabled-resizer").isDisplayed(), true);
@@ -536,7 +559,7 @@ describe("PagePanels", function() {
     it("should correctly overlap on this edge case", async function() {
       // move mouse in and wait for full expansion
       await driver.find(".test-pp-left-panel").mouseMove();
-      await driver.sleep(500);
+      await waitForLeftPanel("expanded");
 
       // briefly leave mouse and quickly move mouse back-in
       await driver.find(".test-pp-right-panel").mouseMove();
@@ -544,14 +567,14 @@ describe("PagePanels", function() {
       await driver.find(".test-pp-left-panel").mouseMove();
 
       // wait for panel to expand again
-      await driver.sleep(500);
+      await waitForLeftPanel("expanded");
 
       // check that panel is overlapping
       await checkLeftPanelIsOverlapping();
 
       // leave mouse and wait for full collapse
       await driver.find(".test-pp-right-panel").mouseMove();
-      await driver.sleep(500);
+      await waitForLeftPanel("collapsed");
 
       // check panels state
       await checkLeftPanelIsCollapsed();
@@ -560,7 +583,7 @@ describe("PagePanels", function() {
     it("should not collapse when a menu is expanded", async function() {
       // move mouse in and wait for full expansion
       await driver.find(".test-pp-left-panel").mouseMove();
-      await driver.sleep(500 + 450);
+      await waitForLeftPanel("expanded");
       await checkLeftPanelIsExpanded();
 
       // open menu
@@ -568,7 +591,7 @@ describe("PagePanels", function() {
       await driver.find(".test-docpage-dots").click();
 
       // move mouse to the middle of the menu
-      await driver.find(".grist-floating-menu").mouseMove();
+      await driver.findWait(".grist-floating-menu", 2000).mouseMove();
       await driver.sleep(500);
 
       // check panel is still expanded
@@ -586,7 +609,7 @@ describe("PagePanels", function() {
 
       // click outside
       await driver.find(".test-pp-right-panel").click();
-      await driver.sleep(500);
+      await waitForLeftPanel("collapsed");
 
       // check panel is collapsed
       await checkLeftPanelIsCollapsed();
@@ -598,7 +621,7 @@ describe("PagePanels", function() {
     it("should not collapse when renaming page (or any other input has focus)", async function() {
       // move mouse in and wait for full expansion
       await driver.find(".test-pp-left-panel").mouseMove();
-      await driver.sleep(500 + 450);
+      await waitForLeftPanel("expanded");
       await checkLeftPanelIsExpanded();
 
       // open 3-dot menu and click rename
@@ -609,9 +632,8 @@ describe("PagePanels", function() {
       // using driver.findContent(...).click(). But it does when using a script call.
       await driver.executeScript(
         (el: any) => el.click(),
-        driver.findContent(".grist-floating-menu li", "Rename"),
+        driver.findContentWait(".grist-floating-menu li", "Rename", 2000),
       );
-      await driver.sleep(20);
 
       // move the mouse out
       await driver.find(".test-pp-right-panel").mouseMove();
@@ -625,7 +647,7 @@ describe("PagePanels", function() {
 
       // click outside
       await driver.find(".test-pp-right-panel").click();
-      await driver.sleep(500);
+      await waitForLeftPanel("collapsed");
 
       // check the pane is collapsed
       await checkLeftPanelIsCollapsed();
@@ -639,6 +661,6 @@ describe("PagePanels", function() {
 async function closeLeftPanel() {
   if ((await driver.find(".test-pp-left-panel").rect()).width > 50) {
     await driver.executeScript("document.getElementsByClassName('test-pp-left-opener')[0].click()");
-    await driver.sleep(500);
+    await waitForLeftPanel("collapsed");
   }
 }

@@ -9,8 +9,8 @@
  * (4) RowModels (defined in {Data,Meta}TableModel.js) maintains data for one record in a table.
  *     For built-in tables, the records are defined in this module, below.
  */
-import { KoArray } from "app/client/lib/koArray";
 import * as koArray from "app/client/lib/koArray";
+import { KoArray } from "app/client/lib/koArray";
 import * as koUtil from "app/client/lib/koUtil";
 import DataTableModel from "app/client/models/DataTableModel";
 import { DocData } from "app/client/models/DocData";
@@ -22,8 +22,10 @@ import { createDocInfoRec, DocInfoRec } from "app/client/models/entities/DocInfo
 import { createFilterRec, FilterRec } from "app/client/models/entities/FilterRec";
 import { createPageRec, PageRec } from "app/client/models/entities/PageRec";
 import { createShareRec, ShareRec } from "app/client/models/entities/ShareRec";
+import { createSyncRec, SyncRec } from "app/client/models/entities/SyncRec";
 import { createTabBarRec, TabBarRec } from "app/client/models/entities/TabBarRec";
 import { createTableRec, TableRec } from "app/client/models/entities/TableRec";
+import { createTriggerRec, TriggerRec } from "app/client/models/entities/TriggerRec";
 import { createValidationRec, ValidationRec } from "app/client/models/entities/ValidationRec";
 import { createViewFieldRec, ViewFieldRec } from "app/client/models/entities/ViewFieldRec";
 import { createViewRec, ViewRec } from "app/client/models/entities/ViewRec";
@@ -49,8 +51,8 @@ import memoize from "lodash/memoize";
 
 // Re-export all the entity types available. The recommended usage is like this:
 //    import {ColumnRec, ViewFieldRec} from 'app/client/models/DocModel';
-export type { ColumnRec, DocInfoRec, FilterRec, PageRec, TabBarRec, TableRec, ValidationRec,
-  ViewFieldRec, ViewRec, ViewSectionRec, CellRec };
+export type { ColumnRec, DocInfoRec, FilterRec, PageRec, SyncRec, TabBarRec, TableRec, ValidationRec,
+  ViewFieldRec, ViewRec, ViewSectionRec, CellRec, TriggerRec };
 
 /**
  * Creates the type for a MetaRowModel containing a KoSaveableObservable for each field listed in
@@ -126,9 +128,11 @@ export class DocModel extends Disposable {
   public validations: MTM<ValidationRec> = this._metaTableModel("_grist_Validations", createValidationRec);
   public pages: MTM<PageRec> = this._metaTableModel("_grist_Pages", createPageRec);
   public shares: MTM<ShareRec> = this._metaTableModel("_grist_Shares", createShareRec);
+  public syncs: MTM<SyncRec> = this._metaTableModel("_grist_Syncs", createSyncRec);
   public rules: MTM<ACLRuleRec> = this._metaTableModel("_grist_ACLRules", createACLRuleRec);
   public filters: MTM<FilterRec> = this._metaTableModel("_grist_Filters", createFilterRec);
   public cells: MTM<CellRec> = this._metaTableModel("_grist_Cells", createCellRec);
+  public triggers: MTM<TriggerRec> = this._metaTableModel("_grist_Triggers", createTriggerRec);
 
   public docInfoRow: DocInfoRec;
 
@@ -136,6 +140,9 @@ export class DocModel extends Disposable {
   public visibleTables: KoArray<TableRec>;
   public rawDataTables: KoArray<TableRec>;
   public rawSummaryTables: KoArray<TableRec>;
+
+  public hasSharedTables: ko.Computed<boolean>;
+  public hasSyncedTables: ko.Computed<boolean>;
 
   public allTableIds: KoArray<string>;
   public visibleTableIds: KoArray<string>;
@@ -148,6 +155,8 @@ export class DocModel extends Disposable {
 
   public allTabs: KoArray<TabBarRec> = this.autoDispose(this.tabBar.createAllRowsModel("tabPos"));
 
+  public allSyncs: KoArray<SyncRec> = this.autoDispose(this.syncs.createAllRowsModel("id"));
+
   public allPages: ko.Computed<PageRec[]>;
   /** Pages that are shown in the menu. These can include censored pages if they have children. */
   public menuPages: ko.Computed<PageRec[]>;
@@ -156,6 +165,12 @@ export class DocModel extends Disposable {
 
   // Flag for tracking whether document is in formula-editing mode
   public editingFormula: ko.Observable<boolean> = ko.observable(false);
+
+  // Table of the column whose formula is currently being edited, when there is one. It is kept
+  // apart from editingFormula, because an editor does not have to belong to a table (e.g. code
+  // that is not saved in a column). Holds an object, not a plain id, so that an editor being
+  // disposed can tell whether the entry is still its own.
+  public editingFormulaTableId = ko.observable<{ tableId: string } | null>(null);
 
   // If the doc has a docTour. Used also to enable the UI button to restart the tour.
   public readonly hasDocTour: ko.Computed<boolean>;
@@ -207,6 +222,11 @@ export class DocModel extends Disposable {
     // Observable arrays of raw data and summary tables, sorted by tableId.
     this.rawDataTables = this.autoDispose(this._createRawDataTablesArray());
     this.rawSummaryTables = this.autoDispose(this._createRawSummaryTablesArray());
+
+    this.hasSharedTables = this.autoDispose(ko.pureComputed(() =>
+      this.rawDataTables.all().some(table => Boolean(table.allowSyncing()))));
+    this.hasSyncedTables = this.autoDispose(ko.pureComputed(() =>
+      this.rawDataTables.all().some(table => table.isSynced())));
 
     // An observable array of all tableIds. A shortcut mapped from allTables.
     const allTableIds = this.autoDispose(ko.computed(() => this.allTables.all().map(t => t.tableId())));

@@ -67,16 +67,25 @@ export function extractInfoFromColType(colType: string): GristTypeInfo {
 
 /**
  * Re-encodes a CellValue of a given Grist type as a value suitable to use in an Any column. E.g.
- *    reencodeAsAny(123, 'Numeric') -> 123
- *    reencodeAsAny(123, 'Date') -> ['d', 123]
- *    reencodeAsAny(123, 'Reference', 'Table1') -> ['R', 'Table1', 123]
+ *    reencodeAsTypedCellValue(123, {type: "Numeric"}) -> 123
+ *    reencodeAsTypedCellValue(123, {type: "Date"}) -> ["d", 123]
+ *    reencodeAsTypedCellValue(123, {type: "Ref", tableId: "Table1"}) -> ["R", "Table1", 123]
+ *    reencodeAsTypedCellValue(["L", 123], {type: "RefList", tableId: "Table1"}) -> ["r", "Table1", [123]]
+ *    reencodeAsTypedCellValue(["L", 123], {type: "Attachments"}) -> ["r", "_grist_Attachments", [123]]
  */
-export function reencodeAsAny(value: CellValue, typeInfo: GristTypeInfo): CellValue {
+export function reencodeAsTypedCellValue(value: CellValue, typeInfo: GristTypeInfo): CellValue {
   if (typeof value === "number") {
     switch (typeInfo.type) {
       case "Date": return [GristObjCode.Date, value];
       case "DateTime": return [GristObjCode.DateTime, value, typeInfo.timezone];
       case "Ref": return [GristObjCode.Reference, typeInfo.tableId, value];
+    }
+  } else if (isList(value) || value === null) {
+    const items = value ? value.slice(1) : [];
+    switch (typeInfo.type) {
+      case "ChoiceList": return [GristObjCode.List, ...items];
+      case "RefList": return [GristObjCode.ReferenceList, typeInfo.tableId, items];
+      case "Attachments": return [GristObjCode.ReferenceList, "_grist_Attachments", items];
     }
   }
   return value;
@@ -324,6 +333,27 @@ export function isRefListType(type: string) {
   return type === "Attachments" || type?.startsWith("RefList:");
 }
 
+/**
+ * Whether a column type refers to records of another table, i.e. is Ref or RefList.
+ */
+export function isRefType(type: string) {
+  const pureType = extractTypeFromColType(type);
+  return pureType === "Ref" || pureType === "RefList";
+}
+
+/**
+ * Whether a column is a real formula column, i.e. one that computes its own values and
+ * rejects writes.
+ *
+ * `isFormula` alone is not enough to tell. A column with `isFormula` set and an empty formula
+ * is an "empty" column: it is still writable, and is converted to a data column on first write
+ * (see _ensure_column_accepts_data in useractions.py). A column with a formula but without
+ * `isFormula` is a trigger formula, which is also writable.
+ */
+export function isRealFormulaColumn(column: { isFormula?: boolean, formula?: unknown }) {
+  return Boolean(column.isFormula) && Boolean(column.formula);
+}
+
 export function isListType(type: string) {
   return type === "ChoiceList" || isRefListType(type);
 }
@@ -334,6 +364,10 @@ export function isNumberType(type: string | undefined) {
 
 export function isDateLikeType(type: string) {
   return type === "Date" || type.startsWith("DateTime");
+}
+
+export function isDateOnlyType(type: string) {
+  return type === "Date";
 }
 
 export function isFullReferencingType(type: string) {

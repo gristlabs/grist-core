@@ -1,5 +1,6 @@
 import { get as getBrowserGlobals } from "app/client/lib/browserGlobals";
 import { simpleStringHash } from "app/client/lib/textUtils";
+import { isSyntheticRowId } from "app/client/models/DataTableModelWithDiff";
 import TableModel from "app/client/models/TableModel";
 import { safeJsonParse } from "app/common/gutil";
 import { tsvEncode } from "app/common/tsvFormat";
@@ -126,7 +127,7 @@ export function parsePasteHtml(data: string): RichPasteObject[][] {
       const col = cols[colIdx];
       const colType = col?.getAttribute("data-grist-col-type");
       const colRef = col && Number(col.getAttribute("data-grist-col-ref"));
-      const o: RichPasteObject = { displayValue: cell.textContent!, docIdHash, colType, colRef };
+      const o: RichPasteObject = { displayValue: cell.textContent, docIdHash, colType, colRef };
 
       if (cell.hasAttribute("data-grist-raw-value")) {
         o.rawValue = safeJsonParse(cell.getAttribute("data-grist-raw-value")!,
@@ -183,16 +184,20 @@ export function makeDeleteAction(selection: CopySelection): BulkUpdateRecord | n
  * Fills currently selected grid with the contents of the top row in that selection.
  */
 export function fillSelectionDown(selection: CopySelection, tableModel: TableModel) {
-  const rowIds = selection.rowIds.filter((r): r is number => (typeof r === "number"));
+  // Filter out "new" row and synthetic rows used for diff display.
+  const rowIds = selection.rowIds.filter((r): r is number => (typeof r === "number" && !isSyntheticRowId(r)));
   if (rowIds.length <= 1) {
     return;
   }
-  const nonFormulaColumns = selection.fields.map(f => f.column.peek()).filter(col => !col.isFormula.peek());
-  if (nonFormulaColumns.length === 0) {
+  const editableColumns = selection.fields
+    .filter(f => !f.disableEditData.peek())
+    .map(f => f.column.peek())
+    .filter(col => !col.isFormula.peek());
+  if (editableColumns.length === 0) {
     return;
   }
   const colInfo: BulkColValues = {};
-  for (const col of nonFormulaColumns) {
+  for (const col of editableColumns) {
     const colId = col.colId.peek();
     const val = tableModel.tableData.getValue(rowIds[0], colId)!;
     colInfo[colId] = rowIds.map(() => val);

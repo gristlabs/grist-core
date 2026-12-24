@@ -1,10 +1,12 @@
-import { ShareInfo } from "app/common/ActiveDocAPI";
-import { ApiError, LimitType } from "app/common/ApiError";
+import { ShareInfo, SyncRecord, SyncStatus } from "app/common/ActiveDocAPI";
+import { ApiError, ApiTip, LimitType } from "app/common/ApiError";
 import { mapGetOrSet, mapSetOrClear, MapWithTTL } from "app/common/AsyncCreate";
 import { ConfigKey, ConfigValue } from "app/common/Config";
 import { getDataLimitInfo } from "app/common/DocLimits";
 import { DocStateComparison } from "app/common/DocState";
-import { createEmptyOrgUsageSummary, DocumentUsage, OrgUsageSummary } from "app/common/DocUsage";
+import {
+  createEmptyOrgUsageSummary, DocumentUsage, editorsBypassRules, OrgUsageSummary,
+} from "app/common/DocUsage";
 import { normalizeEmail } from "app/common/emails";
 import {
   ANONYMOUS_PLAN,
@@ -13,12 +15,14 @@ import {
   isFreePlan,
   mergedFeatures,
   PERSONAL_FREE_PLAN,
+  SUSPENDED_PLAN,
 } from "app/common/Features";
 import { buildUrlId, MIN_URLID_PREFIX_LENGTH, parseUrlId } from "app/common/gristUrls";
 import { UserProfile } from "app/common/LoginSessionAPI";
 import { checkSubdomainValidity } from "app/common/orgNameUtils";
 import { DocPrefs, FullDocPrefs } from "app/common/Prefs";
 import * as roles from "app/common/roles";
+import { WebHookSecret } from "app/common/Triggers";
 import { UserType } from "app/common/User";
 import {
   ANONYMOUS_USER_EMAIL,
@@ -34,6 +38,7 @@ import {
   PREVIEWER_EMAIL,
   Proposal as ApiProposal,
   ProposalStatus,
+  SiteReadOnlyReason,
   UserAccessData,
   UserOptions,
   WorkspaceProperties,
@@ -59,6 +64,7 @@ import { Proposal } from "app/gen-server/entity/Proposal";
 import { Secret } from "app/gen-server/entity/Secret";
 import { ServiceAccount } from "app/gen-server/entity/ServiceAccount";
 import { Share } from "app/gen-server/entity/Share";
+import { Sync, SyncHomeConfig } from "app/gen-server/entity/Sync";
 import { User } from "app/gen-server/entity/User";
 import { Workspace } from "app/gen-server/entity/Workspace";
 import { HomeDBCaches } from "app/gen-server/lib/homedb/Caches";
@@ -76,6 +82,7 @@ import {
   PreviousAndCurrent,
   QueryResult,
   Resource,
+  ResourceFilter,
   RoleGroupDescriptor,
   ServiceAccountProperties,
   UserProfileChange,
@@ -91,6 +98,8 @@ import {
   getRawAndEntities,
   hasAtLeastOneOfTheseIds,
   hasOnlyTheseIdsOrNull,
+  jsonFieldIsTrue,
+  lockForUpdate,
   makeJsonArray,
   now,
   readJson,
@@ -98,14 +107,15 @@ import {
 import { appSettings } from "app/server/lib/AppSettings";
 import { getOrCreateConnection } from "app/server/lib/dbUtils";
 import { StorageCoordinator } from "app/server/lib/GristServer";
+import { getPersonalOrgsEnabled } from "app/server/lib/gristSettings";
 import { makeId } from "app/server/lib/idUtils";
 import { EmitNotifier, INotifier } from "app/server/lib/INotifier";
 import log from "app/server/lib/log";
+import { trackHomeDbPool } from "app/server/lib/metrics";
 import { Permit } from "app/server/lib/Permit";
 import { IPubSubManager } from "app/server/lib/PubSubManager";
 import { getScope } from "app/server/lib/requestUtils";
 import { expectedResetDate } from "app/server/lib/serverUtils";
-import { WebHookSecret } from "app/server/lib/Triggers";
 
 import { Request } from "express";
 import { flatten, pick, size } from "lodash";
@@ -115,6 +125,7 @@ import {
   DatabaseType,
   DataSource,
   EntityManager,
+  FindManyOptions,
   ObjectLiteral,
   SelectQueryBuilder,
   WhereExpressionBuilder,
@@ -171,6 +182,14 @@ const DOC_AUTH_CACHE_TTL = appSettings.section("access").flag("docAuthCacheTTL")
   envVar: "GRIST_TEST_DOC_AUTH_CACHE_TTL",
   defaultValue: 5000,
 });
+
+// How a site stands against the member limit of its plan.
+export interface UserLimitStatus {
+  // Billable members, counted as getOrgBillableMemberCount does.
+  count: number;
+  // Whether there are more of them than the plan allows.
+  overLimit: boolean;
+}
 
 // Maps from userId to group name, or null to inherit.
 export interface UserIdDelta {
@@ -230,6 +249,7 @@ export interface Scope {
   showRemoved?: boolean;         // When set, query is scoped to removed workspaces/docs.
   showAll?: boolean;             // When set, return both removed and regular resources.
   specialPermit?: Permit;        // When set, extra rights are granted on a specific resource.
+  filter?: ResourceFilter;       // When set, resources are filtered.
 }
 
 // Flag for whether we are listing resources or opening them.  This makes a difference
@@ -364,10 +384,12 @@ export class HomeDBManager implements HomeDBAuth {
 
   public async connect(): Promise<void> {
     this._connection = await getOrCreateConnection();
+    trackHomeDbPool(this._connection);
   }
 
   public connectTo(connection: DataSource) {
     this._connection = connection;
+    trackHomeDbPool(this._connection);
   }
 
   // make sure special users and workspaces are available
@@ -458,8 +480,8 @@ export class HomeDBManager implements HomeDBAuth {
     return this._usersManager.getUser(userId, options);
   }
 
-  public async getUsers() {
-    return this._usersManager.getUsers();
+  public async getUsers(options?: { type?: UserType }) {
+    return this._usersManager.getUsers(options);
   }
 
   public async getFullUser(userId: number) {
@@ -532,6 +554,10 @@ export class HomeDBManager implements HomeDBAuth {
     return await this._usersManager.getExistingUsersByLogin(emails, manager);
   }
 
+  public async findUsers(findOpts: FindManyOptions<User>, manager?: EntityManager) {
+    return await this._usersManager.findUsers(findOpts, manager);
+  }
+
   public async createGroup(groupDescriptor: GroupWithMembersDescriptor, optManager?: EntityManager) {
     return this._groupsManager.createGroup(groupDescriptor, optManager);
   }
@@ -582,22 +608,73 @@ export class HomeDBManager implements HomeDBAuth {
   /**
    * Returns the number of users in any non-guest role in the given org.
    * Note that this does not require permissions and should not be exposed to the client.
-   *
-   * If an Organization is provided, all of orgs.acl_rules, orgs.acl_rules.group,
-   * and orgs.acl_rules.group.memberUsers should be included.
    */
-  public async getOrgMemberCount(org: string | number | Organization): Promise<number> {
-    return (await this._getOrgMembers(org)).length;
+  public async getOrgMemberCount(org: string | number, manager?: EntityManager): Promise<number> {
+    return this._countOrgMembers(org, { manager });
   }
 
   /**
-   * Returns the number of billable users in the given org.
+   * Returns the number of billable users in the given org: its members, less consultants and
+   * the special users (support, anonymous, and so on).  This is the number seats are sold by,
+   * and the number the member limit of a plan applies to.
    */
-  public async getOrgBillableMemberCount(org: string | number | Organization): Promise<number> {
-    return (await this._getOrgMembers(org))
-      .filter(u => !u.options?.isConsultant) // remove consultants.
-      .filter(u => !this._usersManager.getExcludedUserIds().includes(u.id)) // remove support user and other
-      .length;
+  public async getOrgBillableMemberCount(org: string | number, manager?: EntityManager): Promise<number> {
+    return this._countOrgMembers(org, { billableOnly: true, manager });
+  }
+
+  /**
+   * As getOrgBillableMemberCount, but cached, for when the count is needed on a page load
+   * rather than as part of a billing operation. Invalidated where membership changes; the
+   * cache TTL covers the paths with no invalidation, such as flagging a member as a
+   * consultant.
+   */
+  public async getCachedOrgBillableMemberCount(orgId: number): Promise<number> {
+    return this.caches ?
+      await this.caches.getOrgBillableMemberCount(orgId) :
+      await this.getOrgBillableMemberCount(orgId);
+  }
+
+  /**
+   * How a site stands against the member limit of its plan, or undefined for a plan that does
+   * not limit members. This is derived rather than stored: there is no flag to set when a site
+   * goes over, and so none to leave behind when it comes back under.
+   */
+  public async getUserLimitStatus(
+    org: Organization, manager?: EntityManager,
+  ): Promise<UserLimitStatus | undefined> {
+    // The merged org can't count members (since its org.id is 0), and shouldn't, even if a member
+    // cap somehow reaches a personal org's plan.
+    if (this.isMergedOrg(org.id)) { return undefined; }
+    const limit = org.billingAccount?.getEffectiveFeatures().maxUsersPerOrg;
+    if (limit === undefined) { return undefined; }
+    // A caller in a transaction counts within it. The cache is shared between requests, so
+    // filling it from inside one would publish figures that are not committed yet, and a miss
+    // would take a second connection while this one is held.
+    const count = manager ?
+      await this.getOrgBillableMemberCount(org.id, manager) :
+      await this.getCachedOrgBillableMemberCount(org.id);
+    return { count, overLimit: count > limit };
+  }
+
+  /**
+   * Why a site's documents are held read-only, or undefined if they are not. Everything that
+   * holds a site read-only is decided here, so that what a user is told cannot drift from what
+   * is enforced. Causes are checked cheapest first, which leaves the member count until last.
+   *
+   * Pass userLimit if the caller has already looked the count up, so that the site is
+   * counted once and the two answers cannot come from different reads.
+   */
+  public async getSiteReadOnlyReason(
+    org: Organization,
+    options: { manager?: EntityManager, userLimit?: UserLimitStatus } = {},
+  ): Promise<SiteReadOnlyReason | undefined> {
+    const billingAccount = org.billingAccount;
+    if (billingAccount.getEffectiveFeatures().readOnlyDocs) {
+      return billingAccount.product?.name === SUSPENDED_PLAN ? "suspended" : "plan";
+    }
+    if (!billingAccount.inGoodStanding) { return "billing"; }
+    const userLimit = options.userLimit ?? await this.getUserLimitStatus(org, options.manager);
+    return userLimit?.overLimit ? "users" : undefined;
   }
 
   /**
@@ -610,6 +687,13 @@ export class HomeDBManager implements HomeDBAuth {
 
   public async overwriteUser(userId: number, props: UserProfile) {
     return this._usersManager.overwriteUser(userId, props);
+  }
+
+  /**
+   * @see UsersManager.prototype.updateUserEmail
+   */
+  public async updateUserEmail(email: string, newEmail: string, transaction?: EntityManager): Promise<void> {
+    return this._usersManager.updateUserEmail(email, newEmail, transaction);
   }
 
   /**
@@ -634,7 +718,7 @@ export class HomeDBManager implements HomeDBAuth {
         name: "Anonymous",
         owner: this.makeFullUser(this._usersManager.getAnonymousUser()),
         access: "viewers",
-        billingAccount: {
+        billingAccount: Object.assign(new BillingAccount(), {
           id: 0,
           individual: true,
           product: {
@@ -645,10 +729,15 @@ export class HomeDBManager implements HomeDBAuth {
           isManager: false,
           inGoodStanding: true,
           features: {},
-        },
+        }) as BillingAccount as any,
         host: null,
       };
       return { status: 200, data: anonOrg as any };
+    }
+    // If the request is for the user's personal org but personal orgs are disabled,
+    // surface a clear message rather than silently producing an empty query result.
+    if (this.isMergedOrg(orgKey) && !getPersonalOrgsEnabled()) {
+      return { status: 404, errMessage: "Personal orgs are disabled" };
     }
     let qb = this.org(scope, orgKey, {
       ...(options?.requirePermissions ? {
@@ -677,6 +766,7 @@ export class HomeDBManager implements HomeDBAuth {
     qb = qb.addOrderBy("coalesce(prefs.org_id, 0)", "DESC");
     qb = qb.addOrderBy("coalesce(prefs.user_id, 0)", "DESC");
     const result: QueryResult<any> = await this._verifyAclPermissions(qb, {
+      scope,
       markedPermissions: options?.requirePermissions !== undefined,
     });
     if (result.status === 200) {
@@ -853,9 +943,9 @@ export class HomeDBManager implements HomeDBAuth {
       needRealOrg: true,
     });
     orgQuery = this._addFeatures(orgQuery);
-    const orgQueryResult = await verifyEntity(orgQuery);
+    const orgQueryResult = await verifyEntity(scope, orgQuery);
     const org: Organization = this.unwrapQueryResult(orgQueryResult);
-    const productFeatures = org.billingAccount.getFeatures();
+    const productFeatures = org.billingAccount.getEffectiveFeatures();
 
     // Grab all the non-removed documents in the org.
     let docsQuery = this._docs()
@@ -931,10 +1021,13 @@ export class HomeDBManager implements HomeDBAuth {
    * The anonymous user is treated specially, to avoid advertising organizations
    * with anonymous access.
    */
-  public async getOrgs(users: AvailableUsers, domain: string | null,
-    options?: { ignoreEveryoneShares?: boolean }): Promise<QueryResult<Organization[]>> {
+  public async getOrgs(
+    scope: Scope,
+    options?: { ignoreEveryoneShares?: boolean },
+  ): Promise<QueryResult<Organization[]>> {
     let queryBuilder = this._orgs()
       .leftJoinAndSelect("orgs.owner", "users", "orgs.owner_id = users.id");
+    const users: AvailableUsers = scope.users ?? scope.userId;
     if (UsersManager.isSingleUser(users)) {
       // When querying with a single user in mind, we keep our api promise
       // of returning their personal org first in the list.
@@ -947,6 +1040,7 @@ export class HomeDBManager implements HomeDBAuth {
       .addOrderBy("orgs.name");
     queryBuilder = this._withAccess(queryBuilder, users, "orgs");
     // Add a direct, efficient filter to remove irrelevant personal orgs from consideration.
+    const domain = scope.org ?? null;
     queryBuilder = this._filterByOrgGroups(queryBuilder, users, domain, options);
     if (this._usersManager.isAnonymousUser(users) && !listPublicSites) {
       // The anonymous user is a special case.  It may have access to potentially
@@ -958,22 +1052,38 @@ export class HomeDBManager implements HomeDBAuth {
       // users can only be presented when the user has proven login access to each.
       if (domain && !this.isMergedOrg(domain)) {
         queryBuilder = this._whereOrg(queryBuilder, domain);
-      }
-      else {
+      } else {
         return { status: 200, data: [] };
       }
     }
-    return this._verifyAclPermissions(queryBuilder, { emptyAllowed: true });
+    return this._verifyAclPermissions(queryBuilder, { emptyAllowed: true, scope });
   }
 
   // As for getOrgs, but all personal orgs are merged into a single entry.
-  public async getMergedOrgs(userId: number, users: AvailableUsers,
-    domain: string | null): Promise<QueryResult<Organization[]>> {
-    const result = await this.getOrgs(users, domain);
+  public async getMergedOrgs(scope: Scope): Promise<QueryResult<Organization[]>> {
+    const result = await this.getOrgs(scope);
     if (result.status === 200) {
-      return { status: 200, data: this._mergePersonalOrgs(userId, result.data!) };
+      return { status: 200, data: this._mergePersonalOrgs(scope.userId, result.data!) };
     }
     return result;
+  }
+
+  // Returns whether the user is a non-guest member of at least one org on a paid
+  // plan. Entitlement for paid-only account features (e.g. SMS two-factor auth) is
+  // by org membership rather than by a single org context, since a user may belong
+  // to several orgs. "Paid" is the same calculated flag surfaced elsewhere.
+  //
+  // Guests don't qualify: they are free to add in unlimited numbers (anyone shared
+  // on a single doc becomes one), while non-guest members are seats the org pays
+  // for. Access via a public share with everyone@ doesn't qualify either.
+  public async isUserOnPaidPlan(userId: number): Promise<boolean> {
+    let qb = this._orgs();
+    qb = this._filterByOrgGroups(qb, userId, null, { ignoreEveryoneShares: true });
+    qb = qb.andWhere("groups.name IN (:...nonGuestGroups)",
+      { nonGuestGroups: this.defaultNonGuestGroupNames });
+    qb = this._addBillingAccount(qb, userId);
+    const orgs = await qb.getMany();
+    return orgs.some(org => Boolean(org.billingAccount?.paid));
   }
 
   // Returns the doc with access information for the calling user only.
@@ -1044,13 +1154,15 @@ export class HomeDBManager implements HomeDBAuth {
         access,
       } as any;
 
-      // Use free personal account features for documents opened this way.
+      // The workspace above is only borrowed, so use anonymous features here, not the ones
+      // of the support user who owns it. Those features should only set limits that don't
+      // depend on an org or a billing account, or the usage would be counted for the
+      // support user.
       doc.workspace.org.billingAccount = patch(new BillingAccount(), {
         features: getAnonymousFeatures(),
         product: patch(new Product(), { name: PERSONAL_FREE_PLAN }),
       });
-    }
-    else {
+    } else {
       // We can't delegate filtering of removed documents to the db, since we'll be
       // caching authentication.  But we also don't need to delegate filtering, since
       // it is very simple at the single-document level.  So we direct the db to include
@@ -1082,11 +1194,14 @@ export class HomeDBManager implements HomeDBAuth {
       if (docs.length === 0) { throw new ApiError("document not found", 404); }
       if (docs.length > 1) { throw new ApiError("ambiguous document request", 400); }
       doc = docs[0];
-      const features = doc.workspace.org.billingAccount?.getFeatures() || {};
-      if (features.readOnlyDocs || this.isReadonly()) {
-        // Don't allow any access to docs that is stronger than "viewers".
-        doc.access = roles.getWeakestRole("viewers", doc.access);
+      if (!doc.workspace.org.billingAccount.product) {
+        throw new ApiError("billing account has no product", 500);
       }
+      // Record that the document is held read-only; don't weaken the role to impose it. The
+      // role governs reading, access rules and downloads, which should not be affected.
+      // Edits are refused in GranularAccess.checkUserActions.
+      doc.readOnlyReason = this.isReadonly() ? "installRestricted" :
+        await this.getSiteReadOnlyReason(doc.workspace.org, { manager: transaction });
       // Place ownership information in the doc's workspace.
       (doc.workspace as any).owner = doc.workspace.org.owner;
     }
@@ -1120,10 +1235,13 @@ export class HomeDBManager implements HomeDBAuth {
     const promise = this.getDocImpl(key, transaction);
     await mapSetOrClear(this._docAuthCache, stringifyDocAuthKey(key), makeDocAuthResult(promise));
     const doc = await promise;
+    if (scope.filter?.([doc]).length === 0) {
+      throw new ApiError("document not found", 404);
+    }
     // Filter the result for removed / non-removed documents.
-    if (!scope.showAll && scope.showRemoved ?
+    if (!scope.showAll && (scope.showRemoved ?
       (doc.removedAt === null && doc.workspace.removedAt === null) :
-      (doc.removedAt || doc.workspace.removedAt)) {
+      (doc.removedAt || doc.workspace.removedAt))) {
       throw new ApiError("document not found", 404);
     }
     return doc;
@@ -1247,8 +1365,7 @@ export class HomeDBManager implements HomeDBAuth {
       if (domain) {
         try {
           checkSubdomainValidity(domain);
-        }
-        catch (e) {
+        } catch (e) {
           return {
             status: 400,
             errMessage: `Domain is not permitted: ${e.message}`,
@@ -1310,8 +1427,7 @@ export class HomeDBManager implements HomeDBAuth {
           });
           Object.assign(billingAccount, billing);
         }
-      }
-      else {
+      } else {
         log.warn("Creating org with shared billing account");
         // Use the billing account from the user's personal org to start with.
         billingAccount = await manager.createQueryBuilder()
@@ -1360,8 +1476,7 @@ export class HomeDBManager implements HomeDBAuth {
       try {
         const result = await manager.save([org, ...org.aclRules, ...groups, ...billingAccountEntities]);
         savedOrg = result[0] as Organization;
-      }
-      catch (e) {
+      } catch (e) {
         if (e.name === "QueryFailedError" && e.message?.match(/unique constraint/i)) {
           throw new ApiError("Domain already in use", 400);
         }
@@ -1390,8 +1505,8 @@ export class HomeDBManager implements HomeDBAuth {
    *       not, throws an error.
    * - For setting userPrefs or userOrgPrefs:
    *     - These are user-specific setting, so are allowed with VIEW access
-   *       (that includes guests). Prefs are replaced in their entirety, not
-   *       merged.
+   *       (that includes guests, but not the anonymous user). Prefs are
+   *       replaced in their entirety, not merged.
    * - For setting orgPrefs:
    *     - These are not user-specific, so require UPDATE permissions.
    *
@@ -1414,12 +1529,14 @@ export class HomeDBManager implements HomeDBAuth {
         // will affect other users.
         markPermissions = Permissions.SCHEMA_EDIT;
         modifyPrefs = true;
-      }
-      else if (key === "userPrefs" || key === "userOrgPrefs") {
-        // These keys only affect the current user.
+      } else if (key === "userPrefs" || key === "userOrgPrefs") {
+        // These keys only affect the current user. The anonymous user is shared by all
+        // logged-out visitors, so it can't have any.
+        if (scope.userId === this._usersManager.getAnonymousUserId()) {
+          throw new ApiError("anonymous user cannot save preferences", 403);
+        }
         modifyPrefs = true;
-      }
-      else {
+      } else {
         markPermissions = Permissions.SCHEMA_EDIT;
         modifyOrg = true;
       }
@@ -1432,7 +1549,7 @@ export class HomeDBManager implements HomeDBAuth {
         markPermissions,
         needRealOrg: true,
       });
-      const queryResult = await verifyEntity(orgQuery);
+      const queryResult = await verifyEntity(scope, orgQuery);
       if (queryResult.status !== 200) {
         // If the query for the org failed, return the failure result.
         return queryResult;
@@ -1448,8 +1565,7 @@ export class HomeDBManager implements HomeDBAuth {
           }
           try {
             checkSubdomainValidity(props.domain);
-          }
-          catch (e) {
+          } catch (e) {
             return {
               status: 400,
               errMessage: `Domain is not permitted: ${e.message}`,
@@ -1510,7 +1626,7 @@ export class HomeDBManager implements HomeDBAuth {
         .leftJoinAndSelect("docs.aclRules", "doc_acl_rules")
         .leftJoinAndSelect("doc_acl_rules.group", "doc_group")
         .leftJoinAndSelect("orgs.billingAccount", "billing_accounts");
-      const queryResult = await verifyEntity(orgQuery);
+      const queryResult = await verifyEntity(scope, orgQuery);
       if (queryResult.status !== 200) {
         // If the query for the org failed, return the failure result.
         return queryResult;
@@ -1567,13 +1683,13 @@ export class HomeDBManager implements HomeDBAuth {
         .leftJoinAndSelect("acl_rules.group", "org_group")
         .leftJoinAndSelect("orgs.workspaces", "workspaces");  // we may want to count workspaces.
       orgQuery = this._addFeatures(orgQuery);  // add features to access optional workspace limit.
-      const queryResult = await verifyEntity(orgQuery);
+      const queryResult = await verifyEntity(scope, orgQuery);
       if (queryResult.status !== 200) {
         // If the query for the organization failed, return the failure result.
         return queryResult;
       }
       const org: Organization = queryResult.data;
-      const features = org.billingAccount.getFeatures();
+      const features = org.billingAccount.getEffectiveFeatures();
       if (features.maxWorkspacesPerOrg !== undefined) {
         // we need to count how many workspaces are in the current org, and if we
         // are already at or above the limit, then fail.
@@ -1613,7 +1729,7 @@ export class HomeDBManager implements HomeDBAuth {
         markPermissions: Permissions.SCHEMA_EDIT,
       })
         .leftJoinAndSelect("workspaces.org", "orgs");
-      const queryResult = await verifyEntity(wsQuery);
+      const queryResult = await verifyEntity(scope, wsQuery);
       if (queryResult.status !== 200) {
         // If the query for the workspace failed, return the failure result.
         return queryResult;
@@ -1648,7 +1764,7 @@ export class HomeDBManager implements HomeDBAuth {
         .leftJoinAndSelect("docs.aclRules", "doc_acl_rules")
         .leftJoinAndSelect("doc_acl_rules.group", "doc_groups")
         .leftJoinAndSelect("workspaces.org", "orgs");
-      const queryResult = await verifyEntity(wsQuery);
+      const queryResult = await verifyEntity(scope, wsQuery);
       if (queryResult.status !== 200) {
         // If the query for the workspace failed, return the failure result.
         return queryResult;
@@ -1706,7 +1822,7 @@ export class HomeDBManager implements HomeDBAuth {
         .leftJoinAndSelect("workspaces.aclRules", "acl_rules")
         .leftJoinAndSelect("acl_rules.group", "workspace_group");
       wsQuery = this._addFeatures(wsQuery);
-      const queryResult = await verifyEntity(wsQuery);
+      const queryResult = await verifyEntity(scope, wsQuery);
       if (queryResult.status !== 200) {
         // If the query for the organization failed, return the failure result.
         return queryResult;
@@ -1748,8 +1864,7 @@ export class HomeDBManager implements HomeDBAuth {
         doc.aliases = [alias];
         alias.urlId = doc.urlId;
         alias.orgId = workspace.org.id;
-      }
-      else {
+      } else {
         doc.aliases = [];
       }
       doc.workspace = workspace;
@@ -1905,15 +2020,14 @@ export class HomeDBManager implements HomeDBAuth {
           manager,
           allowSpecialPermit: options?.allowSpecialPermit,
         });
-      }
-      else {
+      } else {
         query = this._doc(scope, {
           manager,
           markPermissions,
           allowSpecialPermit: options?.allowSpecialPermit,
         });
       }
-      const queryResult = await verifyEntity(query);
+      const queryResult = await verifyEntity(scope, query);
       if (queryResult.status !== 200) {
         // If the query for the doc or fork failed, return the failure result.
         return queryResult;
@@ -1977,7 +2091,7 @@ export class HomeDBManager implements HomeDBAuth {
           manager,
           allowSpecialPermit: true,
         });
-        const queryResult = await verifyEntity(forkQuery);
+        const queryResult = await verifyEntity(scope, forkQuery);
         if (queryResult.status !== 200) {
           // If the query for the fork failed, return the failure result.
           return queryResult;
@@ -1986,8 +2100,7 @@ export class HomeDBManager implements HomeDBAuth {
         const data = structuredClone(fork);
         await manager.remove(fork);
         return { status: 200, data };
-      }
-      else {
+      } else {
         const docQuery = this._doc(scope, {
           manager,
           markPermissions: Permissions.REMOVE | Permissions.SCHEMA_EDIT,
@@ -1997,7 +2110,7 @@ export class HomeDBManager implements HomeDBAuth {
         // Join the workspace and org to get their ids.
           .leftJoinAndSelect("docs.aclRules", "acl_rules")
           .leftJoinAndSelect("acl_rules.group", "groups");
-        const queryResult = await verifyEntity(docQuery);
+        const queryResult = await verifyEntity(scope, docQuery);
         if (queryResult.status !== 200) {
           // If the query for the doc failed, return the failure result.
           return queryResult;
@@ -2111,8 +2224,7 @@ export class HomeDBManager implements HomeDBAuth {
             notifications.push(this._billingManagerNotification(userId, memberUserId,
               billingAccount.orgs));
           }
-        }
-        else {
+        } else {
           if (manager) {
             // Don't allow a user to remove themselves as a manager, to be consistent
             // with ACL behavior.
@@ -2136,6 +2248,7 @@ export class HomeDBManager implements HomeDBAuth {
   ): Promise<QueryResult<OrgAccessChanges>> {
     const { userId } = scope;
     const notifications: (() => Promise<void>)[] = [];
+    let userLimitCleared = false;
     const result = await this._connection.transaction(async (manager) => {
       const analysis = await this._usersManager.verifyAndLookupDeltaEmails(userId, delta, true, manager);
       let orgQuery = this.org(scope, orgKey, {
@@ -2149,7 +2262,7 @@ export class HomeDBManager implements HomeDBAuth {
         .leftJoinAndSelect("org_groups.memberUsers", "org_member_users");
       orgQuery = this._addFeatures(orgQuery);
       orgQuery = this._withAccess(orgQuery, userId, "orgs");
-      const queryResult = await verifyEntity(orgQuery);
+      const queryResult = await verifyEntity(scope, orgQuery);
       if (queryResult.status !== 200) {
         // If the query for the organization failed, return the failure result.
         return queryResult;
@@ -2169,9 +2282,18 @@ export class HomeDBManager implements HomeDBAuth {
       const groups = getNonGuestGroups(org);
       if (userIdDelta) {
         const membersBefore = UsersManager.getUsersWithRole(groups, this._usersManager.getExcludedUserIds());
-        const countBefore = removeRole(membersBefore).length;
+        const usersBefore = removeRole(membersBefore);
         await this._updateUserPermissions(groups, userIdDelta, manager);
         this._checkUserChangeAllowed(userId, groups);
+        // Careful, _updateUserPermissions has mutated groups, so this is the membership
+        // the site would be left with.
+        const membersAfter = UsersManager.getUsersWithRole(groups, this._usersManager.getExcludedUserIds());
+        const usersAfter = removeRole(membersAfter);
+        const features = org.billingAccount.getEffectiveFeatures();
+        this._restrictOrgMembers(features, usersBefore, usersAfter);
+        // Removing a member is the only way a site comes back under the cap just checked.
+        userLimitCleared = this._isOverUserLimit(features, usersBefore) &&
+          !this._isOverUserLimit(features, usersAfter);
         await manager.save(groups);
         // Fully remove any users being removed from the org.
         for (const deltaUser in userIdDelta) {
@@ -2184,11 +2306,10 @@ export class HomeDBManager implements HomeDBAuth {
         // Get docIds to invalidate, but publish the invalidation once the transaction commits.
         this.caches?.addInvalidationDocAccess(notifications,
           await this._getDocsInheritingFrom(manager, { orgId: org.id }));
+        this.caches?.addInvalidationOrgBillableMemberCount(notifications, [org.id]);
 
         // Emit an event if the number of org users is changing.
-        const membersAfter = UsersManager.getUsersWithRole(groups, this._usersManager.getExcludedUserIds());
-        const countAfter = removeRole(membersAfter).length;
-        notifications.push(this._userChangeNotification(userId, org, countBefore, countAfter,
+        notifications.push(this._userChangeNotification(userId, org, usersBefore.length, usersAfter.length,
           membersBefore, membersAfter));
         // Notify any added users that they've been added to this resource.
         notifications.push(this._inviteNotification(userId, org, userIdDelta, membersBefore));
@@ -2200,6 +2321,7 @@ export class HomeDBManager implements HomeDBAuth {
           accessChanges: {
             users: getUserAccessChanges({ users, userIdDelta }),
           },
+          userLimitCleared,
         },
       };
     });
@@ -2223,7 +2345,7 @@ export class HomeDBManager implements HomeDBAuth {
       };
       let wsQuery = this._buildWorkspaceWithACLRules(scope, wsId, options);
       wsQuery = this._withAccess(wsQuery, userId, "workspaces");
-      const wsQueryResult = await verifyEntity(wsQuery);
+      const wsQueryResult = await verifyEntity(scope, wsQuery);
 
       if (wsQueryResult.status !== 200) {
         // If the query for the workspace failed, return the failure result.
@@ -2272,7 +2394,7 @@ export class HomeDBManager implements HomeDBAuth {
         await this._updateUserPermissions(groups, userIdDelta, manager);
         this._checkUserChangeAllowed(userId, groups);
         const nonOrgMembersAfter = this._usersManager.getUserDifference(groups, orgGroups);
-        const features = org.billingAccount.getFeatures();
+        const features = org.billingAccount.getEffectiveFeatures();
         const limit = features.maxSharesPerWorkspace;
         if (limit !== undefined) {
           this._restrictShares(null, limit, removeRole(nonOrgMembersBefore),
@@ -2349,7 +2471,7 @@ export class HomeDBManager implements HomeDBAuth {
         await this._updateUserPermissions(groups, userIdDelta, manager);
         this._checkUserChangeAllowed(userId, groups);
         const nonOrgMembersAfter = this._usersManager.getUserDifference(groups, orgGroups);
-        const features = org.billingAccount.getFeatures();
+        const features = org.billingAccount.getEffectiveFeatures();
         this._restrictAllDocShares(features, nonOrgMembersBefore, nonOrgMembersAfter);
       }
       await manager.save(groups);
@@ -2391,6 +2513,7 @@ export class HomeDBManager implements HomeDBAuth {
       return {
         ...this.makeFullUser(u),
         loginEmail: undefined,    // Not part of PermissionData.
+        disabledReason: undefined,  // Only the disabled user and admins get to know the reason.
         access,
         isMember: access !== "guests",
       };
@@ -2419,7 +2542,7 @@ export class HomeDBManager implements HomeDBAuth {
       }
 
       const orgQuery = this._buildOrgWithACLRulesQuery(scope, wsQueryResult.data.org.id, { manager });
-      const orgQueryResult = await verifyEntity(orgQuery, { skipPermissionCheck: true });
+      const orgQueryResult = await verifyEntity(scope, orgQuery, { skipPermissionCheck: true });
       if (orgQueryResult.status !== 200) {
         // If the query for the org failed, return the failure result.
         return { queryFailure: orgQueryResult };
@@ -2448,6 +2571,7 @@ export class HomeDBManager implements HomeDBAuth {
       return {
         ...this.makeFullUser(u),
         loginEmail: undefined,    // Not part of PermissionData.
+        disabledReason: undefined,  // Only the disabled user and admins get to know the reason.
         access: wsMap[u.id] || null,
         parentAccess: roles.getEffectiveRole(orgMap[u.id] || null),
         isMember: orgAccess && orgAccess !== "guests",
@@ -2463,6 +2587,25 @@ export class HomeDBManager implements HomeDBAuth {
         users,
       },
     };
+  }
+
+  /**
+   * The number of users granted access directly on the document, in any non-guest role.
+   * Reported in telemetry; the count is needed even for documents the caller cannot list
+   * shares of, so this reads the groups directly rather than going through getDocAccess().
+   */
+  public async getDocShareCount(docId: string): Promise<number> {
+    const doc = await this._connection.createQueryBuilder()
+      .select("docs")
+      .from(Document, "docs")
+      .leftJoinAndSelect("docs.aclRules", "acl_rules")
+      .leftJoinAndSelect("acl_rules.group", "groups")
+      .leftJoinAndSelect("groups.memberUsers", "users")
+      .where("docs.id = :docId", { docId })
+      .getOne();
+    if (!doc) { return 0; }
+    const userIds = getNonGuestGroups(doc).flatMap(group => group.memberUsers.map(user => user.id));
+    return new Set(userIds).size;
   }
 
   // Returns UserAccessData for all users with any permissions on the ORG, as well as the
@@ -2533,6 +2676,7 @@ export class HomeDBManager implements HomeDBAuth {
         ...this.makeFullUser(u),
         firstLoginAt: undefined, // Not part of PermissionData.
         loginEmail: undefined,    // Not part of PermissionData.
+        disabledReason: undefined,  // Only the disabled user and admins get to know the reason.
         access: docMap[u.id] || null,
         parentAccess: roles.getEffectiveRole(
           roles.getStrongestRole(wsMap[u.id] || null, inheritFromOrg),
@@ -2557,14 +2701,12 @@ export class HomeDBManager implements HomeDBAuth {
     // Previewer user can see everyone on the list.
     if (scope.userId === this._usersManager.getPreviewerUserId()) {
       // No need to filter users, just return all of them.
-    }
-    else {
+    } else {
       const isPublic = !thisUser || thisUser.anonymous || !docRealAccess;
       if (!isPublic && roles.canEdit(docRealAccess)) {
         if (roles.canEditAccess(orgMap[scope.userId] ?? null)) {
           // If this user is an org owner, return all users unfiltered.
-        }
-        else if (roles.canEditAccess(thisUser?.parentAccess ?? null)) {
+        } else if (roles.canEditAccess(thisUser?.parentAccess ?? null)) {
           const canViewWorkspace = (user: UserAccessData) => roles.canView(getRealAccess({
             // Figure out the access level on workspace (including inherited access from org).
             access: wsMapWithMembership[user.id] || null,
@@ -2572,8 +2714,7 @@ export class HomeDBManager implements HomeDBAuth {
           }, { maxInheritedRole: wsMaxInheritedRole }));
           // If user is owner of the workspace, return all users on the workspace and on the document.
           users = users.filter(user => canViewDoc(user) || canViewWorkspace(user));
-        }
-        else {
+        } else {
           // For any other editor/owner non-public user, we return all users who can see the document.
           users = users.filter(user => canViewDoc(user));
         }
@@ -2583,8 +2724,7 @@ export class HomeDBManager implements HomeDBAuth {
           personalMetadata.public = false;
           personalMetadata.personal = true;
         }
-      }
-      else {
+      } else {
         users = thisUser ? [thisUser] : [];
         personalMetadata.public = isPublic;
         personalMetadata.personal = true;
@@ -2612,12 +2752,17 @@ export class HomeDBManager implements HomeDBAuth {
       }
     }
 
+    // Owners get to know if Editors can bypass access rules, judging by what the doc worker
+    // last cached about them.
+    const bypass = roles.canEditAccess(docRealAccess) && editorsBypassRules(doc.usage?.acl);
+
     return {
       status: 200,
       data: {
         ...personalMetadata,
         maxInheritedRole: maxInheritedRole,
         users,
+        ...(bypass ? { editorsBypassRules: true as const } : {}),
       },
     };
   }
@@ -2651,26 +2796,10 @@ export class HomeDBManager implements HomeDBAuth {
         };
       }
       // Get the destination workspace
-      let wsQuery = this._workspace(scope, wsId, {
-        manager,
+      const workspace = await this._loadWorkspaceAccess(scope, wsId, {
         markPermissions: Permissions.ADD,
-      })
-      // Join the workspaces's ACL rules (with 1st level groups listed) so we can include
-      // them in the doc.
-        .leftJoinAndSelect("workspaces.aclRules", "acl_rules")
-        .leftJoinAndSelect("acl_rules.group", "workspace_groups")
-        .leftJoinAndSelect("workspace_groups.memberUsers", "workspace_users")
-        .leftJoinAndSelect("workspaces.org", "orgs")
-        .leftJoinAndSelect("orgs.aclRules", "org_acl_rules")
-        .leftJoinAndSelect("org_acl_rules.group", "org_groups")
-        .leftJoinAndSelect("org_groups.memberUsers", "org_users");
-      wsQuery = this._addFeatures(wsQuery);
-      const wsQueryResult = await verifyEntity(wsQuery);
-      if (wsQueryResult.status !== 200) {
-        // If the query for the organization failed, return the failure result.
-        return wsQueryResult;
-      }
-      const workspace: Workspace = wsQueryResult.data;
+        transaction: manager,
+      });
       // Collect all first-level users of the doc being moved.
       const firstLevelUsers = UsersManager.getResourceUsers(doc);
       const docGroups = doc.aclRules.map(rule => rule.group);
@@ -2685,7 +2814,7 @@ export class HomeDBManager implements HomeDBAuth {
           const destOrgGroups = getNonGuestGroups(destOrg);
           const nonOrgMembersBefore = this._usersManager.getUserDifference(docGroups, sourceOrgGroups);
           const nonOrgMembersAfter = this._usersManager.getUserDifference(docGroups, destOrgGroups);
-          const features = destOrg.billingAccount.getFeatures();
+          const features = destOrg.billingAccount.getEffectiveFeatures();
           this._restrictAllDocShares(features, nonOrgMembersBefore, nonOrgMembersAfter, false);
         }
       }
@@ -2705,7 +2834,7 @@ export class HomeDBManager implements HomeDBAuth {
       // no conflict.  Be careful about the merged personal org.
       if (oldWs.org.id !== doc.workspace.org.id) {
         doc.urlId = null;
-        await manager.delete(Alias, { doc: doc.id });
+        await manager.delete(Alias, { docId: doc.id });
       }
       // Forcibly remove the aliases relation from the document object, so that TypeORM
       // doesn't try to save it.  It isn't safe to do that because it was filtered by
@@ -2749,7 +2878,7 @@ export class HomeDBManager implements HomeDBAuth {
         manager,
       })
         .addSelect(this._markIsPermitted("orgs", scope.userId, "open", permissions), "is_permitted");
-      const docQueryResult = await verifyEntity(docQuery);
+      const docQueryResult = await verifyEntity(scope, docQuery);
       if (docQueryResult.status !== 200) {
         // If the query for the doc failed, return the failure result.
         return docQueryResult;
@@ -2868,6 +2997,27 @@ export class HomeDBManager implements HomeDBAuth {
       .getOne() || undefined;
   }
 
+  /**
+   * Retrieves the document's organization's numeric id and the domain to address it by in a URL.
+   */
+  public async getDocOrg(docId: string): Promise<{ orgId: number, orgDomain: string }> {
+    const doc = await this._connection.createQueryBuilder()
+      .select("docs")
+      .from(Document, "docs")
+      .innerJoinAndSelect("docs.workspace", "workspace")
+      .innerJoinAndSelect("workspace.org", "org")
+      .leftJoinAndSelect("org.owner", "owner")
+      .where("docs.id = :docId", { docId })
+      .getOne();
+    if (!doc) { throw new ApiError("document not found", 404); }
+    const org = doc.workspace.org;
+    return {
+      orgId: org.id,
+      // A personal org has no domain of its own, and normalizes to the merged org's.
+      orgDomain: this.normalizeOrgDomain(org.id, org.domain, org.owner?.id),
+    };
+  }
+
   public getAnonymousUser() {
     return this._usersManager.getAnonymousUser();
   }
@@ -2920,7 +3070,7 @@ export class HomeDBManager implements HomeDBAuth {
     if (ownerId) {
       // An org with an ownerId set is a personal org.  Historically, those orgs
       // have a subdomain like docs-NN where NN is the user ID.
-      const personalDomain = `docs-${this._idPrefix}${ownerId}`;
+      const personalDomain = this.personalOrgDomain(ownerId);
       // In most cases now we pool all personal orgs as a single virtual org.
       // So when mergePersonalOrgs is on, and the subdomain is either not set
       // (as it is in the database for personal orgs) or set to something
@@ -2932,8 +3082,7 @@ export class HomeDBManager implements HomeDBAuth {
       if (!domain) {
         domain = personalDomain;
       }
-    }
-    else if (suppressDomain || !domain) {
+    } else if (suppressDomain || !domain) {
       // If no subdomain is set, or custom subdomains or forbidden, return something
       // uninspiring but unique, like o-NN where NN is the org ID.
       domain = `o-${this._idPrefix}${orgId}`;
@@ -2953,6 +3102,12 @@ export class HomeDBManager implements HomeDBAuth {
     if (qr.status !== 200) {
       throw new ApiError(qr.errMessage || "an error occurred", qr.status);
     }
+  }
+
+  // Returns the API-facing domain of one user's personal org. Unlike the merged org, which
+  // stands for every personal org at once, this names the single org that user owns.
+  public personalOrgDomain(userId: number): string {
+    return `docs-${this._idPrefix}${userId}`;
   }
 
   // Get the domain name for the merged organization.  In production, this is 'docs',
@@ -3002,17 +3157,18 @@ export class HomeDBManager implements HomeDBAuth {
     return await this._getOrCreateLimitAndReset(accountId, limitType, false);
   }
 
-  public async removeLimit(scope: Scope, limitType: LimitType): Promise<void> {
-    await this._connection.transaction(async (manager) => {
-      const org = await this._org(scope, false, scope.org ?? null, { manager, needRealOrg: true })
-        .innerJoinAndSelect("orgs.billingAccount", "billing_account")
-        .innerJoinAndSelect("billing_account.product", "product")
-        .leftJoinAndSelect("billing_account.limits", "limit", "limit.type = :limitType", { limitType })
-        .getOne();
-      const existing = org?.billingAccount?.limits?.[0];
-      if (existing) {
-        await manager.remove(existing);
-      }
+  public async removeLimit(
+    accountId: number,
+    limitType: LimitType,
+    transaction?: EntityManager,
+  ): Promise<void> {
+    await this.runInTransaction(transaction, async (manager) => {
+      await manager.createQueryBuilder()
+        .delete()
+        .from(Limit)
+        .where("billing_account_id = :accountId", { accountId })
+        .andWhere("type = :limitType", { limitType })
+        .execute();
     });
   }
 
@@ -3039,7 +3195,7 @@ export class HomeDBManager implements HomeDBAuth {
         // This API shouldn't be called, it should be checked first if the org is valid.
         throw new ApiError(`Can't create a limit for non-existing organization`, 500);
       }
-      const features = org?.billingAccount?.getFeatures();
+      const features = org?.billingAccount?.getEffectiveFeatures();
       if (!features) {
         throw new ApiError(`No product found for org ${org.id}`, 500);
       }
@@ -3125,6 +3281,97 @@ export class HomeDBManager implements HomeDBAuth {
     });
   }
 
+  /**
+   * Updates sync statuses and deletes syncs that no longer exist for a given document.
+   *
+   * Avoids inserting or modifying config, owner or source doc id: these columns are authorization
+   * and should only be added explicitly via an endpoint call.
+   */
+  public async syncSyncs(docId: string, syncs: Pick<SyncRecord, "syncId" | "status">[]) {
+    for (const sync of syncs) {
+      try {
+        await this._connection.createQueryBuilder()
+          .update(Sync)
+          .set({ status: sync.status })
+          .where("dest_doc_id = :docId and sync_id = :syncId", { docId, syncId: sync.syncId })
+          .execute();
+      } catch (e) {
+        log.warn(`syncSyncs failed to update status of doc ${docId} sync ${sync.syncId}: ${e}`);
+      }
+    }
+    const dbSyncs = await this._connection.createQueryBuilder()
+      .select("syncs")
+      .from(Sync, "syncs")
+      .where("dest_doc_id = :docId", { docId })
+      .getMany();
+    const activeSyncIds = new Set(syncs.map(sync => sync.syncId));
+    const oldSyncs = dbSyncs.filter(sync => !activeSyncIds.has(sync.syncId));
+    if (oldSyncs.length > 0) {
+      await this._connection.createQueryBuilder()
+        .delete()
+        .from("syncs")
+        .whereInIds(oldSyncs.map(sync => sync.id))
+        .execute();
+    }
+  }
+
+  /**
+   * Creates a sync or updates a sync's settings in the home database.
+   * Should only be called after auth: this row grants permissions for documents
+   * to impersonate users and fetch specific tables on their behalf.
+   */
+  public async createOrRepairSync(params: {
+    destDocId: string,
+    syncId: string,
+    sourceDocId: string | null,
+    ownerId: number | null,
+    options: SyncHomeConfig,
+    status: SyncStatus,
+  }) {
+    const { destDocId, syncId, sourceDocId, ownerId, status } = params;
+    // Stored canonicalized so ordering and duplicates aren't ever concerns.
+    const options: SyncHomeConfig = {
+      authorizedTableIds: [...new Set(params.options.authorizedTableIds)].sort(),
+    };
+    await this._connection.createQueryBuilder()
+      .insert()
+      .into(Sync)
+      .values({ destDocId, syncId, sourceDocId, ownerId, options, status })
+      .orUpdate(["source_doc_id", "owner_id", "options", "status"], ["dest_doc_id", "sync_id"])
+      .execute();
+  }
+
+  public async getSync(destDocId: string, syncId: string): Promise<Sync | null> {
+    return this._connection.createQueryBuilder()
+      .select("syncs")
+      .from(Sync, "syncs")
+      .where("syncs.dest_doc_id = :destDocId and syncs.sync_id = :syncId", { destDocId, syncId })
+      .getOne();
+  }
+
+  /**
+   * Lists all syncs that are downstream of a given source document - excludes downstream documents in the trash.
+   */
+  public async getSyncsBySourceDoc(sourceDocId: string): Promise<Sync[]> {
+    return this._connection.createQueryBuilder()
+      .select("syncs")
+      .from(Sync, "syncs")
+      .innerJoin("syncs.destDoc", "destDoc")
+      .innerJoin("destDoc.workspace", "workspace")
+      .where("syncs.source_doc_id = :sourceDocId", { sourceDocId })
+      .andWhere("destDoc.removedAt IS NULL")
+      .andWhere("workspace.removedAt IS NULL")
+      .getMany();
+  }
+
+  public async deleteSync(destDocId: string, syncId: string) {
+    await this._connection.createQueryBuilder()
+      .delete()
+      .from(Sync)
+      .where("dest_doc_id = :destDocId and sync_id = :syncId", { destDocId, syncId })
+      .execute();
+  }
+
   public async getShareByKey(key: string) {
     return this._connection.createQueryBuilder()
       .select("shares")
@@ -3156,55 +3403,63 @@ export class HomeDBManager implements HomeDBAuth {
       const query = this._installConfig(key, {
         manager,
       });
-      return verifyEntity(query, { skipPermissionCheck: true });
+      // Install-level config has no per-user/per-resource scope.
+      return verifyEntity(null, query, { skipPermissionCheck: true });
     });
   }
 
   /**
-   * Updates the value of the config with the specified `key`.
-   *
-   * If a config with the specified `key` does not exist, returns a query
-   * result with status 201 and a new config on success.
-   *
-   * Otherwise, returns a query result with status 200 and the previous and
-   * current versions of the config on success.
+   * Whole-value replace behind the install-config REST endpoint. Returns 201 + the new config if
+   * the key didn't exist, else 200 + previous and current. Wraps `transformInstallConfig` (so the
+   * write is locked) and signals streaming-destination listeners (e.g. the audit log).
    */
   public async updateInstallConfig(
     key: ConfigKey,
     value: ConfigValue,
   ): Promise<QueryResult<Config | PreviousAndCurrent<Config>>> {
-    const events: (() => Promise<void>)[] = [];
-    const result = await this._connection.transaction(async (manager) => {
-      const queryResult = await this.getInstallConfig(key, {
-        transaction: manager,
-      });
-      if (queryResult.status === 404) {
-        const config: Config = new Config();
-        config.key = key;
-        config.value = value;
-        await manager.save(config);
-        events.push(this._streamingDestinationsChange());
-        return {
-          status: 201,
-          data: config,
-        };
+    const { created, previous, current } =
+      await this.transformInstallConfig(key, value, () => value);
+    // Signal listeners (e.g. audit-log streaming destinations) that this key may have changed.
+    await this._streamingDestinationsChange()();
+    return created ?
+      { status: 201, data: current } :
+      { status: 200, data: { previous: previous!, current } };
+  }
+
+  /**
+   * Atomically read-modify-write the install config for `key`: ensure a row exists (seeded with
+   * `seed`), then under a lock read, `transform`, and save. Returns whether the row was created,
+   * the current config, and `previous` (the pre-transform clone, null when the row was created).
+   *
+   * Concurrency-safe — a config holds one whole JSON value, so a plain read-modify-write could
+   * drop a concurrent writer's change. An existing row is taken under `lockForUpdate`; the first
+   * writer (no row to lock) seeds one with `orIgnore()` and re-reads under the lock.
+   */
+  public async transformInstallConfig(
+    key: ConfigKey,
+    seed: ConfigValue,
+    transform: (value: ConfigValue) => ConfigValue,
+  ): Promise<{ created: boolean; previous: Config | null; current: Config }> {
+    return this._connection.transaction(async (manager) => {
+      const lock = () => lockForUpdate(this._dbType, this._installConfig(key, { manager })).getOne();
+      let current = await lock();
+      const created = !current;
+      const previous = current ? structuredClone(current) : null;
+      if (!current) {
+        // No row to lock yet: seed one. orIgnore() turns a concurrent creator's race into a
+        // no-op; re-reading under the lock yields the winning row.
+        await manager.createQueryBuilder()
+          .insert()
+          .into(Config)
+          .values({ key, value: seed })
+          .orIgnore()
+          .execute();
+        current = (await lock())!;
       }
-      else {
-        const config: Config = this.unwrapQueryResult(queryResult);
-        const previous = structuredClone(config);
-        config.value = value;
-        await manager.save(config);
-        events.push(this._streamingDestinationsChange());
-        return {
-          status: 200,
-          data: { previous, current: config },
-        };
-      }
+      current.value = transform(current.value);
+      await manager.save(current);
+      return { created, previous, current };
     });
-    for (const event of events) {
-      await event();
-    }
-    return result;
   }
 
   /**
@@ -3253,7 +3508,7 @@ export class HomeDBManager implements HomeDBAuth {
       const query = this._orgConfig(scope, org, key, {
         manager,
       });
-      return verifyEntity(query);
+      return verifyEntity(scope, query);
     });
   }
 
@@ -3282,7 +3537,7 @@ export class HomeDBManager implements HomeDBAuth {
         needRealOrg: true,
         manager,
       });
-      const orgQueryResult = await verifyEntity(orgQuery);
+      const orgQueryResult = await verifyEntity(scope, orgQuery);
       const org: Organization = this.unwrapQueryResult(orgQueryResult);
       const configQueryResult = await this.getOrgConfig(scope, orgKey, key, {
         manager,
@@ -3298,8 +3553,7 @@ export class HomeDBManager implements HomeDBAuth {
           status: 201,
           data: config,
         };
-      }
-      else {
+      } else {
         const config: Config = this.unwrapQueryResult(configQueryResult);
         const previous = structuredClone(config);
         config.value = value;
@@ -3335,7 +3589,7 @@ export class HomeDBManager implements HomeDBAuth {
       const query = this._orgConfig(scope, org, key, {
         manager,
       });
-      const queryResult = await verifyEntity(query);
+      const queryResult = await verifyEntity(scope, query);
       const config: Config = this.unwrapQueryResult(queryResult);
       const deletedConfig = structuredClone(config);
       await manager.remove(config);
@@ -3352,26 +3606,35 @@ export class HomeDBManager implements HomeDBAuth {
   }
 
   /**
-   * Gets the config with the specified `key` and `orgId`.
+   * Gets the config with the specified `key`, for the org identified by domain or id, or for the
+   * install when `org` is null.
+   *
+   * Unscoped: the server reads these settings on behalf of any user, not just owners.
+   *
+   * The org must name exactly one. The merged org is rejected: it stands for every personal org
+   * at once, which would make this return an arbitrary user's row. A caller holding the merged
+   * org has to pick the personal org it means.
+   *
+   * Pass `features` to load the org's plan features alongside.
    *
    * Returns `null` if no matching config is found.
    */
-  public async getConfigByKeyAndOrgId(
+  public async getConfigByKeyAndOrg(
     key: ConfigKey,
-    orgId: number | null = null,
-    { manager }: { manager?: EntityManager } = {},
+    org: string | number | null,
+    { includeFeatures, manager }: { includeFeatures?: boolean; manager?: EntityManager } = {},
   ) {
-    let query = this._configs(manager).where("configs.key = :key", { key });
-    if (orgId !== null) {
-      query = query
-        .leftJoinAndSelect("configs.org", "orgs")
-        .andWhere("configs.org_id = :orgId", { orgId });
-      query = this._addFeatures(query);
+    const query = this._configs(manager).where("configs.key = :key", { key });
+    if (org === null) {
+      // The join below would exclude the install's own row, whose org_id is null.
+      return query.andWhere("configs.org_id IS NULL").getOne();
     }
-    else {
-      query = query.andWhere("configs.org_id IS NULL");
+    if (this.isMergedOrg(org)) {
+      throw new Error("getConfigByKeyAndOrg: the merged org has no configs of its own");
     }
-    return query.getOne();
+    const withOrg = query.leftJoinAndSelect("configs.org", "orgs");
+    const scoped = this._whereOrg(withOrg, org);
+    return (includeFeatures ? this._addFeatures(scoped) : scoped).getOne();
   }
 
   public async getNewUserInvitesCount(
@@ -3502,6 +3765,9 @@ export class HomeDBManager implements HomeDBAuth {
       const proposal = await manager.createQueryBuilder()
         .from(Proposal, "proposals")
         .select("proposals")
+        .leftJoinAndSelect("proposals.srcDoc", "src_doc")
+        .leftJoinAndSelect("src_doc.creator", "src_creator")
+        .leftJoinAndSelect("src_creator.logins", "src_logins")
         .where("proposals.dest_doc_id = :destDocId", { destDocId: options.destDocId })
         .andWhere("proposals.src_doc_id = :srcDocId", { srcDocId: options.srcDocId })
         .getOneOrFail();
@@ -3646,7 +3912,7 @@ export class HomeDBManager implements HomeDBAuth {
     const { urlId: docId, userId } = scope;
     const docQb = this._doc(scope, { accessStyle: "openNoPublic", manager });
     // The following combination throws ApiError for insufficient access.
-    const doc = this.unwrapQueryResult(await this._verifyAclPermissions(docQb))[0];
+    const doc = this.unwrapQueryResult(await this._verifyAclPermissions(docQb, { scope }))[0];
 
     const records = await manager.createQueryBuilder()
       .select("doc_pref")
@@ -3697,9 +3963,10 @@ export class HomeDBManager implements HomeDBAuth {
       .where("configs.key = :key", { key })
       .leftJoinAndSelect("configs.org", "orgs");
     if (this.isMergedOrg(org)) {
-      query = query.where("orgs.owner_id = :userId", { userId: scope.userId });
-    }
-    else {
+      // andWhere, not where: the latter would replace the key filter above, so a request for one
+      // key would read and overwrite whichever config row the personal site happened to have.
+      query = query.andWhere("orgs.owner_id = :userId", { userId: scope.userId });
+    } else {
       query = this._whereOrg(query, org, false);
     }
     const effectiveUserId = scope.userId;
@@ -3718,16 +3985,36 @@ export class HomeDBManager implements HomeDBAuth {
       .from(Config, "configs");
   }
 
-  private async _getOrgMembers(org: string | number | Organization) {
-    if (!(org instanceof Organization)) {
-      const result = await this._orgMembers(org).getRawAndEntities();
-      if (result.entities.length === 0) {
-        // If the query for the org failed, return the failure result.
-        throw new ApiError("org not found", 404);
-      }
-      org = result.entities[0];
-    }
-    return UsersManager.getResourceUsers(org, this.defaultNonGuestGroupNames);
+  // Counts the members of an org with a COUNT query, rather than by loading every member row
+  // and counting those, since the count is wanted on page loads. Members are the users in the
+  // org's owners, editors and viewers groups; guests are not members, and are limited by the
+  // share limits instead. With billableOnly, counts only the users seats are sold for.
+  private async _countOrgMembers(
+    org: string | number,
+    options: { billableOnly?: boolean, manager?: EntityManager } = {},
+  ): Promise<number> {
+    // Every condition below belongs to a join rather than to the where clause. In a where
+    // clause they would refer to the left-joined tables, making the joins inner ones, so an
+    // org with nobody to count would return no rows at all.
+    const excludedUserIds = this._usersManager.getExcludedUserIds();
+    const result = await this._org(null, false, org, { needRealOrg: true, manager: options.manager })
+      .select("COUNT(DISTINCT org_member_users.id)", "count")
+      .leftJoin("orgs.aclRules", "acl_rules")
+      .leftJoin("acl_rules.group", "org_groups",
+        "org_groups.name IN (:...groupNames)", { groupNames: this.defaultNonGuestGroupNames })
+      .leftJoin("org_groups.memberUsers", "org_member_users",
+        // Consultants are not billable, nor are the special users: support, anonymous,
+        // and everyone.
+        options.billableOnly ?
+          `NOT ${jsonFieldIsTrue(this._dbType, "org_member_users.options", "isConsultant")}
+           AND org_member_users.id NOT IN (:...excludedUserIds)` :
+          "1 = 1", { excludedUserIds })
+      // Counting over no rows gives zero, so an org that does not exist would look like one
+      // with no members. Grouping by the org tells the two apart: a missing org gives no row.
+      .groupBy("orgs.id")
+      .getRawOne();
+    if (!result) { throw new ApiError("org not found", 404); }
+    return Number(result.count);
   }
 
   private _orgMembers(
@@ -3815,7 +4102,7 @@ export class HomeDBManager implements HomeDBAuth {
       existing = new Limit();
       existing.billingAccountId = ba.id;
       existing.type = limitType;
-      existing.limit = ba.getFeatures().baseMaxAssistantCalls ?? 0;
+      existing.limit = ba.getEffectiveFeatures().baseMaxAssistantCalls ?? 0;
       existing.usage = 0;
       await manager.save(existing);
       return existing;
@@ -3829,10 +4116,13 @@ export class HomeDBManager implements HomeDBAuth {
     // merged pseudo-org must become personal org.
     if (org === null || (options.needRealOrg && this.isMergedOrg(org))) {
       if (!scope?.userId) { throw new Error("_org: requires userId"); }
-      query = query.where("orgs.owner_id = :userId", { userId: scope.userId });
-    }
-    else {
+      query = query.andWhere("orgs.owner_id = :userId", { userId: scope.userId });
+    } else {
       query = this._whereOrg(query, org, includeSupport);
+    }
+    if (!getPersonalOrgsEnabled()) {
+      // Filter out any personal orgs - treat them as not existing.
+      query.andWhere("orgs.owner_id is NULL");
     }
     if (options.markPermissions) {
       if (!scope?.userId) {
@@ -3921,15 +4211,13 @@ export class HomeDBManager implements HomeDBAuth {
       // This is the support user.  Some of their documents end up as examples on team sites.
       // so urlIds need to be checked globally, which corresponds to placing no extra where
       // clause here.
-    }
-    else if (org.ownerId) {
+    } else if (org.ownerId) {
       // This is a personal org, so look for conflicts in any personal org
       // (needed to ensure consistency in merged personal org).
       // We don't need to do anything special about examples since they are stored in a personal
       // org.
       aliasQuery = aliasQuery.andWhere("orgs.owner_id is not null");
-    }
-    else {
+    } else {
       // For team sites, just check within the team site.
       // We also need to check within the support@ org for conflict with examples, which
       // currently have an existence within team sites.
@@ -4145,23 +4433,19 @@ export class HomeDBManager implements HomeDBAuth {
     if (doc.type === "tutorial") {
       if (ids.userId === this._usersManager.getPreviewerUserId()) {
         res.access = "viewers";
-      }
-      else if (ids.forkUserId && ids.forkUserId === ids.userId) {
+      } else if (ids.forkUserId && ids.forkUserId === ids.userId) {
         res.access = "owners";
-      }
-      else {
+      } else {
         res.access = null;
       }
-    }
-    else {
+    } else {
       // Forks without a user id are editable by anyone with view access to the trunk.
       if (ids.forkUserId === undefined && roles.canView(res.access)) { res.access = "owners"; }
       if (ids.forkUserId !== undefined) {
         // A fork user id is known, so only that user should get to edit the fork.
         if (ids.userId === ids.forkUserId) {
           if (roles.canView(res.access)) { res.access = "owners"; }
-        }
-        else {
+        } else {
           // reduce to viewer if not already viewer
           res.access = roles.getWeakestRole("viewers", res.access);
         }
@@ -4222,7 +4506,7 @@ export class HomeDBManager implements HomeDBAuth {
     const { foundUserDelta, foundUsers, notFoundUserDelta } = analysis;
 
     const max =
-      billingAccount.getFeatures().maxNewUserInvitesPerOrg ??
+      billingAccount.getEffectiveFeatures().maxNewUserInvitesPerOrg ??
       Deps.defaultMaxNewUserInvitesPerOrg.value;
     if (max === undefined) { return; }
 
@@ -4304,8 +4588,7 @@ export class HomeDBManager implements HomeDBAuth {
     const args = [...Object.keys(content).map(key => [`'${key}'`, content[key]])];
     if (this._dbType === "postgres") {
       return `json_agg(json_build_object(${args.join(",")}))`;
-    }
-    else {
+    } else {
       return `json_group_array(json_object(${args.join(",")}))`;
     }
   }
@@ -4417,8 +4700,7 @@ export class HomeDBManager implements HomeDBAuth {
           "docs.id = :permitForkId",
           "is_permitted",
         );
-    }
-    else {
+    } else {
       query = query
         .setParameter("forkUserId", scope.userId)
         .setParameter("forkAnonId", this._usersManager.getAnonymousUserId())
@@ -4452,11 +4734,9 @@ export class HomeDBManager implements HomeDBAuth {
     const onDefault = "docs.workspace_id = workspaces.id";
     if (scope.showAll) {
       return onDefault;
-    }
-    else if (scope.showRemoved) {
+    } else if (scope.showRemoved) {
       return `${onDefault} AND (workspaces.removed_at IS NOT NULL OR docs.removed_at IS NOT NULL)`;
-    }
-    else {
+    } else {
       return `${onDefault} AND (workspaces.removed_at IS NULL AND docs.removed_at IS NULL)`;
     }
   }
@@ -4486,9 +4766,15 @@ export class HomeDBManager implements HomeDBAuth {
   }
 
   private _orgs(manager?: EntityManager) {
-    return (manager || this._connection).createQueryBuilder()
+    let query = (manager || this._connection).createQueryBuilder()
       .select("orgs")
       .from(Organization, "orgs");
+
+    if (!getPersonalOrgsEnabled()) {
+      query = query.where("orgs.owner_id is NULL");
+    }
+
+    return query;
   }
 
   // Adds a where clause to filter orgs by domain or id.
@@ -4509,8 +4795,7 @@ export class HomeDBManager implements HomeDBAuth {
       const supportId = this._usersManager.getSpecialUserId(SUPPORT_EMAIL);
       return qb.andWhere(new Brackets(q =>
         this._wherePlainOrg(q, org).orWhere("orgs.owner_id = :supportId", { supportId })));
-    }
-    else {
+    } else {
       return this._wherePlainOrg(qb, org);
     }
   }
@@ -4523,13 +4808,11 @@ export class HomeDBManager implements HomeDBAuth {
       // this is someone's personal org
       const ownerId = org.split(`docs-${this._idPrefix}`)[1];
       qb = qb.andWhere("orgs.owner_id = :ownerId", { ownerId });
-    }
-    else if (org.startsWith(`o-${this._idPrefix}`)) {
+    } else if (org.startsWith(`o-${this._idPrefix}`)) {
       // this is an org identified by org id
       const orgId = org.split(`o-${this._idPrefix}`)[1];
       qb = qb.andWhere("orgs.id = :orgId", { orgId });
-    }
-    else {
+    } else {
       // this is a regular domain
       qb = qb.andWhere("orgs.domain = :org", { org });
     }
@@ -4683,10 +4966,7 @@ export class HomeDBManager implements HomeDBAuth {
       checkDisabledUser?: boolean,
     } = {},
   ): Promise<QueryResult<T[]>> {
-    if (Deps.usePreparedStatements) {
-      const sql = options.rawQueryBuilder?.getSql() || queryBuilder.getSql();
-      maybePrepareStatement(sql);
-    }
+    prepareStatementIfPossible(options.rawQueryBuilder ?? queryBuilder);
     const results = await (options.rawQueryBuilder ?
       getRawAndEntities(options.rawQueryBuilder, queryBuilder) :
       queryBuilder.getRawAndEntities());
@@ -4715,6 +4995,9 @@ export class HomeDBManager implements HomeDBAuth {
         };
       }
     }
+    if (options.scope?.filter) {
+      results.entities = options.scope.filter(results.entities);
+    }
     if (results.entities.length === 0 ||
       (results.entities.length === 1 && results.entities[0].filteredOut)) {
       if (options.emptyAllowed) { return { status: 200, data: [] }; }
@@ -4725,8 +5008,7 @@ export class HomeDBManager implements HomeDBAuth {
     });
     if (resources.length === 0 && !options.emptyAllowed) {
       return { errMessage: "access denied", status: 403 };
-    }
-    else {
+    } else {
       return {
         status: 200,
         data: resources,
@@ -4779,7 +5061,7 @@ export class HomeDBManager implements HomeDBAuth {
     if (value.billingAccount) {
       // This is an organization with billing account information available.  Check limits.
       const org = value as Organization;
-      const features = org.billingAccount.getFeatures();
+      const features = org.billingAccount.getEffectiveFeatures();
       if (!features.vanityDomain) {
         // Vanity domain not allowed for this org.
         options = { ...options, suppressDomain: true };
@@ -4832,11 +5114,9 @@ export class HomeDBManager implements HomeDBAuth {
         for (const pref of prefs) {
           if (pref.orgId && pref.userId) {
             value.userOrgPrefs = pref.prefs;
-          }
-          else if (pref.orgId) {
+          } else if (pref.orgId) {
             value.orgPrefs = pref.prefs;
-          }
-          else if (pref.userId) {
+          } else if (pref.userId) {
             value.userPrefs = pref.prefs;
           }
         }
@@ -4852,8 +5132,7 @@ export class HomeDBManager implements HomeDBAuth {
         if (subValue & Permissions.PUBLIC) {
           value.public = true;
         }
-      }
-      else {
+      } else {
         // Resource may be accessed by multiple users, encoded in JSON.
         const accessOptions: AccessOption[] = readJson(this._dbType, subValue);
         value.accessOptions = accessOptions.map(option => ({
@@ -4902,8 +5181,7 @@ export class HomeDBManager implements HomeDBAuth {
       const getBasicPermissions = (q: SelectQueryBuilder<any>) => {
         if (permissions !== null) {
           q = q.select("acl_rules.permissions");
-        }
-        else {
+        } else {
           const everyoneId = this._usersManager.getSpecialUserId(EVERYONE_EMAIL);
           const anonId = this._usersManager.getSpecialUserId(ANONYMOUS_USER_EMAIL);
           // Overall permissions are the bitwise-or of all individual
@@ -4957,8 +5235,7 @@ export class HomeDBManager implements HomeDBAuth {
         q = q.andWhere(`acl_rules.${idColumn} = ${resType}.id`);
         if (permissions !== null) {
           q = q.andWhere(`(acl_rules.permissions & :permissions) = :permissions`, { permissions }).limit(1);
-        }
-        else if (!UsersManager.isSingleUser(users)) {
+        } else if (!UsersManager.isSingleUser(users)) {
           q = q.addSelect("profiles.id");
           q = q.addSelect("profiles.display_email");
           q = q.addSelect("profiles.name");
@@ -4972,8 +5249,7 @@ export class HomeDBManager implements HomeDBAuth {
       };
       if (UsersManager.isSingleUser(users)) {
         return getBasicPermissions(qb.subQuery());
-      }
-      else {
+      } else {
         return qb.subQuery()
           .from(subQb => getBasicPermissions(subQb.subQuery()), "options")
           .select(this._aggJsonObject({ id: "options.id",
@@ -5029,8 +5305,7 @@ export class HomeDBManager implements HomeDBAuth {
             cond = cond.orWhere(`acl_rules.permissions = :${permissionsVariable}`,
               { [permissionsVariable]: Permissions.VIEW });
           }
-        }
-        else {
+        } else {
           cond = cond.where(`profiles.id IN (gu0.user_id, gu1.user_id, gu2.user_id, gu3.user_id)`);
         }
         return cond;
@@ -5045,8 +5320,7 @@ export class HomeDBManager implements HomeDBAuth {
           "on users.id = logins.user_id where logins.email in (:...emails))",
         "profiles", "1 = 1");
         qb = qb.setParameter("emails", [...emails]);
-      }
-      else {
+      } else {
         // Add a dummy user with id 0, for simplicity.  This user will
         // not match any group.  The casts are needed for a postgres 9.5 issue
         // where type inference fails (we use 9.5 on jenkins).
@@ -5126,8 +5400,7 @@ export class HomeDBManager implements HomeDBAuth {
       if (limit.showRemoved) {
         qb = qb.addSelect("docs.id IS NULL AND workspaces.removed_at IS NULL",
           "workspaces_filtered_out");
-      }
-      else {
+      } else {
         qb = qb.addSelect("docs.id IS NULL AND workspaces.removed_at IS NOT NULL",
           "workspaces_filtered_out");
       }
@@ -5145,6 +5418,36 @@ export class HomeDBManager implements HomeDBAuth {
     return [personalOrg].concat(regularOrgs);
   }
 
+  // Emit a meaningful ApiError if `after` is past a limit that `before` was within.
+  // If checkChange is set, only complain when someone is actually being added, since the
+  // limit may have arrived after the users did.
+  // The message is built from the pluralization the limit calls for: " more" for a limit
+  // there is any room under, and nothing at all for a limit of zero.
+  private _restrictUsers(options: {
+    limit: number,
+    before: User[],
+    after: User[],
+    checkChange: boolean,
+    message: (more: string) => string,
+    tips: ApiTip[],
+    subquantity?: string,
+  }) {
+    const { limit, before, after, checkChange, tips, subquantity } = options;
+    if (after.length <= limit) { return; }
+    const existingUserIds = new Set(before.map(user => user.id));
+    if (checkChange && !after.some(user => !existingUserIds.has(user.id))) { return; }
+    throw new ApiError(options.message(limit > 0 ? " more" : ""), 403, {
+      limit: {
+        quantity: "collaborators",
+        subquantity,
+        maximum: limit,
+        value: before.length,
+        projectedValue: after.length,
+      },
+      tips,
+    });
+  }
+
   // Check if shares are about to exceed a limit, and emit a meaningful
   // ApiError if so.
   // If checkChange is set, issue an error only if a new share is being
@@ -5152,31 +5455,53 @@ export class HomeDBManager implements HomeDBAuth {
   private _restrictShares(role: roles.NonGuestRole | null, limit: number,
     before: User[], after: User[], checkChange: boolean, kind: string,
     features: Features) {
-    const existingUserIds = new Set(before.map(user => user.id));
-    // Do not emit error if users are not added, even if the number is past the limit.
-    if (after.length > limit &&
-      (!checkChange || after.some(user => !existingUserIds.has(user.id)))) {
-      const more = limit > 0 ? " more" : "";
-      throw new ApiError(
-        checkChange ? `No${more} external ${kind} ${role || "shares"} permitted` :
-          `Too many external ${kind} ${role || "shares"}`,
-        403, {
-          limit: {
-            quantity: "collaborators",
-            subquantity: role || undefined,
-            maximum: limit,
-            value: before.length,
-            projectedValue: after.length,
-          },
-          tips: canAddOrgMembers(features) ? [{
-            action: "add-members",
-            message: "add users as team members to the site first",
-          }] : [{
-            action: "upgrade",
-            message: "pay for more team members",
-          }],
-        });
-    }
+    this._restrictUsers({
+      limit, before, after, checkChange,
+      subquantity: role || undefined,
+      message: more => checkChange ?
+        `No${more} external ${kind} ${role || "shares"} permitted` :
+        `Too many external ${kind} ${role || "shares"}`,
+      tips: canAddOrgMembers(features) ? [{
+        action: "add-members",
+        message: "add users as team members to the site first",
+      }] : [{
+        action: "upgrade",
+        message: "pay for more team members",
+      }],
+    });
+  }
+
+  // Check if org members are about to exceed a limit, and emit a meaningful
+  // ApiError if so.  A site that is already over the limit is left alone until
+  // someone new is added, since the limit may have arrived after the members did.
+  private _restrictOrgMembers(features: Features, before: User[], after: User[]) {
+    const limit = features.maxUsersPerOrg;
+    if (limit === undefined) { return; }
+    this._restrictUsers({
+      limit,
+      before: this._billableUsers(before),
+      after: this._billableUsers(after),
+      checkChange: true,
+      message: more => `No${more} team members permitted`,
+      tips: [{
+        action: "upgrade",
+        message: "pay for more team members",
+      }],
+    });
+  }
+
+  // Whether this membership puts a site over the member limit of its plan.
+  private _isOverUserLimit(features: Features, users: User[]) {
+    const limit = features.maxUsersPerOrg;
+    return limit !== undefined && this._billableUsers(users).length > limit;
+  }
+
+  // The users among these that are billed for, which is the population the member limit
+  // applies to.  Mirrors the conditions getOrgBillableMemberCount asks the database for,
+  // and is the answer to the same question about a membership held in memory.
+  private _billableUsers(users: User[]): User[] {
+    const excludedUserIds = new Set(this._usersManager.getExcludedUserIds());
+    return users.filter(user => !user.options?.isConsultant && !excludedUserIds.has(user.id));
   }
 
   // Check if document shares exceed any of the share limits, and emit a meaningful
@@ -5206,7 +5531,15 @@ export class HomeDBManager implements HomeDBAuth {
 
   // Throw an error if there's no room for adding another document.
   private async _checkRoomForAnotherDoc(workspace: Workspace, manager: EntityManager) {
-    const features = workspace.org.billingAccount.getFeatures();
+    const features = workspace.org.billingAccount.getEffectiveFeatures();
+    const readOnlyReason = await this.getSiteReadOnlyReason(workspace.org, { manager });
+    if (readOnlyReason === "billing") {
+      throw new ApiError("Site is in readonly mode due to billing issues", 429);
+    }
+    if (readOnlyReason) {
+      // Send payment required error.
+      throw new ApiError("Site is in readonly mode", 402);
+    }
     if (features.maxDocsPerOrg !== undefined) {
       // we need to count how many docs are in the current org, and if we
       // are already at or above the limit, then fail.
@@ -5240,7 +5573,7 @@ export class HomeDBManager implements HomeDBAuth {
     transaction?: EntityManager): Promise<Document> {
     return await this.runInTransaction(transaction, async (manager) => {
       const docQuery = this._doc(scope, { manager, markPermissions });
-      const queryResult = await verifyEntity(docQuery);
+      const queryResult = await verifyEntity(scope, docQuery);
       this.checkQueryResult(queryResult);
       const doc = getDocResult(queryResult);
 
@@ -5258,9 +5591,20 @@ export class HomeDBManager implements HomeDBAuth {
         .leftJoinAndSelect("doc_group_users.logins", "doc_user_logins");
       const aclDoc: Document = (await aclQuery.getOne())!;
       doc.aclRules = aclDoc.aclRules;
+      // The filter applies to the doc only; its workspace and org are loaded as parents.
+      doc.workspace = await this._loadWorkspaceAccess({ ...scope, filter: undefined }, doc.workspace.id,
+        { transaction: manager });
+      return doc;
+    });
+  }
 
+  private async _loadWorkspaceAccess(
+    scope: DocScope, wsId: number, options: { markPermissions?: Permissions, transaction?: EntityManager } = {},
+  ) {
+    const { markPermissions, transaction } = options;
+    return await this.runInTransaction(transaction, async (manager) => {
       // Load the workspace's member groups/users.
-      const workspaceQuery = this._workspace(scope, doc.workspace.id, { manager })
+      const workspaceQuery = this._workspace(scope, wsId, { manager, markPermissions })
         .leftJoinAndSelect("workspaces.aclRules", "workspace_acl_rules")
         .leftJoinAndSelect("workspace_acl_rules.group", "workspace_groups")
         .leftJoinAndSelect("workspace_groups.memberUsers", "workspace_group_users")
@@ -5270,17 +5614,21 @@ export class HomeDBManager implements HomeDBAuth {
       // SQL results are flattened, and multiplying the number of rows we have already
       // by the number of org users could get excessive.
         .leftJoinAndSelect("workspaces.org", "org");
-      doc.workspace = (await workspaceQuery.getOne())!;
+      const wsQueryResult = await verifyEntity(scope, workspaceQuery, { skipPermissionCheck: !markPermissions });
+      if (wsQueryResult.status !== 200) {
+        throw new ApiError(wsQueryResult.errMessage!, wsQueryResult.status);
+      }
+      const workspace: Workspace = wsQueryResult.data;
 
       // Load the org's member groups/users.
-      let orgQuery = this.org(scope, doc.workspace.org.id, { manager })
+      let orgQuery = this.org(scope, workspace.org.id, { manager })
         .leftJoinAndSelect("orgs.aclRules", "org_acl_rules")
         .leftJoinAndSelect("org_acl_rules.group", "org_groups")
         .leftJoinAndSelect("org_groups.memberUsers", "org_group_users")
         .leftJoinAndSelect("org_group_users.logins", "org_user_logins");
       orgQuery = this._addFeatures(orgQuery);
-      doc.workspace.org = (await orgQuery.getOne())!;
-      return doc;
+      workspace.org = (await orgQuery.getOne())!;
+      return workspace;
     });
   }
 
@@ -5339,7 +5687,7 @@ export class HomeDBManager implements HomeDBAuth {
         markPermissions: Permissions.REMOVE | Permissions.SCHEMA_EDIT,
       })
         .leftJoinAndSelect("workspaces.org", "orgs");
-      const workspace: Workspace = this.unwrapQueryResult(await verifyEntity(wsQuery));
+      const workspace: Workspace = this.unwrapQueryResult(await verifyEntity(scope, wsQuery));
       workspace.removedAt = removedAt;
       await manager.createQueryBuilder()
         .update(Workspace).set({ removedAt }).where({ id: workspace.id })
@@ -5371,7 +5719,7 @@ export class HomeDBManager implements HomeDBAuth {
       if (!value) {
         docQuery = this._addFeatures(docQuery);  // pull in billing information for doc count limits
       }
-      const doc: Document = this.unwrapQueryResult(await verifyEntity(docQuery));
+      const doc: Document = this.unwrapQueryResult(await verifyEntity(scope, docQuery));
       if (!value) {
         await this._checkRoomForAnotherDoc(doc.workspace, manager);
       }
@@ -5431,7 +5779,7 @@ export class HomeDBManager implements HomeDBAuth {
       markPermissions: Permissions.VIEW,
       ...options,
     });
-    return verifyEntity(query);
+    return verifyEntity(scope, query);
   }
 
   private _buildOrgWithACLRulesQuery(scope: Scope, org: number | string, opts: Partial<QueryOptions> = {}) {
@@ -5451,7 +5799,7 @@ export class HomeDBManager implements HomeDBAuth {
       markPermissions: Permissions.VIEW,
       allowSpecialPermit: true,
     });
-    return verifyEntity(orgQuery);
+    return verifyEntity(scope, orgQuery);
   }
 }
 
@@ -5468,27 +5816,30 @@ export class HomeDBManager implements HomeDBAuth {
 //
 // Returns the resource fetched by the queryBuilder.
 async function verifyEntity(
+  scope: Scope | null,
   queryBuilder: SelectQueryBuilder<any>,
   options: { skipPermissionCheck?: boolean } = {},
 ): Promise<QueryResult<any>> {
-  if (Deps.usePreparedStatements) {
-    const sql = queryBuilder.getSql();
-    maybePrepareStatement(sql);
-  }
+  prepareStatementIfPossible(queryBuilder);
   const results = await queryBuilder.getRawAndEntities();
   if (results.entities.length === 0) {
     return {
       status: 404,
       errMessage: `${getFrom(queryBuilder)} not found`,
     };
-  }
-  else if (results.entities.length > 1) {
+  } else if (results.entities.length > 1) {
     return {
       status: 400,
       errMessage: `ambiguous ${getFrom(queryBuilder)} request`,
     };
   }
-  else if (!options.skipPermissionCheck && !results.raw[0].is_permitted) {
+  if (scope?.filter?.([results.entities[0]]).length === 0) {
+    return {
+      status: 404,
+      errMessage: `${getFrom(queryBuilder)} not found`,
+    };
+  }
+  if (!options.skipPermissionCheck && !results.raw[0].is_permitted) {
     return {
       status: 403,
       errMessage: "access denied",
@@ -5518,10 +5869,11 @@ export async function makeDocAuthResult(docPromise: Promise<Document>): Promise<
     const doc = await docPromise;
     const removed = Boolean(doc.removedAt || doc.workspace.removedAt);
     const disabled = Boolean(doc.disabledAt);
-    return { docId: doc.id, access: doc.access, removed, disabled, cachedDoc: doc };
-  }
-  catch (error) {
-    return { docId: null, access: null, removed: null, disabled: null, error };
+    return { docId: doc.id, access: doc.access, removed, disabled,
+      readOnlyReason: doc.readOnlyReason ?? null, cachedDoc: doc };
+  } catch (error) {
+    return { docId: null, access: null, removed: null, disabled: null,
+      readOnlyReason: null, error };
   }
 }
 
@@ -5586,4 +5938,12 @@ function getDocResult(queryResult: QueryResult<any>) {
 
 function patch<T extends object>(obj: T, ...patches: Partial<T>[]): T {
   return Object.assign(obj, ...patches);
+}
+
+export function prepareStatementIfPossible(builder: SelectQueryBuilder<any>) {
+  if (Deps.usePreparedStatements) {
+    const sql = builder.getSql();
+    maybePrepareStatement(sql);
+  }
+  return builder;
 }

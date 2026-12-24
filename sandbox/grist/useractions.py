@@ -13,6 +13,8 @@ import depend
 import gencode
 from dropdown_condition import parse_dropdown_conditions
 import dropdown_condition
+from trigger_expression import parse_conditions_in_triggers
+from trigger_expression import perform_trigger_condition_renames
 import actions
 import column
 import sort_specs
@@ -246,14 +248,89 @@ class UserActions(object):
       self._indirection_level -= 1
       assert self._indirection_level >= 0
 
+  def _locks_bypassed(self):
+    """
+    Whether the current session can modify locked tables.
+    """
+    user = self._engine._user
+    return bool(user and user._SystemOnly.CanEditLockedTables)
+
+  def _table_locked(self, ref=None, table_id=None):
+    """
+    Checks whether the table specified by ref (row id) or tableId is locked. False if the table
+    doesn't exist.
+    """
+    tables_model = self._docmodel.tables
+    if ref is not None and ref in tables_model.table.row_ids:
+      return bool(tables_model.table.get_record(ref).locked)
+
+    if table_id is not None and (table_meta := tables_model.lookupOne(tableId=table_id)):
+      return bool(table_meta.locked)
+
+    return False
+
+  def _first_locked_ref(self, row_ids):
+    """The first of these _grist_Tables row ids that is a locked table, or None."""
+    return next((row_id for row_id in row_ids if self._table_locked(ref=row_id)), None)
+
+  def _check_locks(self, action):
+    """Refuses actions that modify locked tables, unless they're indirect or the user has
+    lock-bypassing enabled"""
+    if self._locks_bypassed():
+      return
+
+    # Indirect actions are engine-created consequences - always allow them, especially as rejecting
+    # them can result in the engine erroring (e.g. failing undo_to_checkpoint).
+    # This includes allowing summary tables to be automatically removed, even if locked.
+    if self._indirection_level != DIRECT_ACTION:
+      return
+
+    columns = getattr(action, 'columns', None)
+    table_id = getattr(action, 'table_id', None)
+    # All row ids affected by the action. Normalized to an array for both actions and bulk actions
+    row_ids = [action.row_id] if hasattr(action, 'row_id') else getattr(action, 'row_ids', [])
+
+    if table_id == '_grist_Tables':
+      # RemoveRecord needs to be rejected on _grist_Tables for locked tables, because if the
+      # _grist_Tables row is removed before RemoveTable is emitted, the table_id lookup for
+      # RemoveTable will show it as not locked.
+      if isinstance(action, (actions.RemoveRecord, actions.BulkRemoveRecord)):
+        if locked_ref := self._first_locked_ref(row_ids):
+          locked_table_id = self._docmodel.tables.table.get_record(locked_ref).tableId
+          raise ValueError(f"Cannot modify locked table {locked_table_id}")
+
+      # Only exceptional / bypass sessions can modify a table's 'locked' flag
+      if columns and 'locked' in columns:
+        raise ValueError("Only the system may change a table's locked flag")
+
+    # Actions that modify table/column metadata in _grist_Tables and _grist_Tables_column aren't
+    # blocked, as any that would materially change the table or data (tableId, colId, formula, etc)
+    # are accompanied by schema actions (e.g. ModifyColumn)
+
+    table_name = (action.old_table_id if isinstance(action, actions.RenameTable) else table_id)
+    if table_name and self._table_locked(table_id=table_name):
+      raise ValueError("Cannot modify locked table %s" % table_name)
+
   def _do_doc_action(self, action):
     if hasattr(action, 'simplify'):
       # Convert bulk actions to single actions if possible, or None if it affects no rows.
       action = action.simplify()
     if action:
-      self._engine.out_actions.stored.append(action)
-      self._engine.out_actions.direct.append(self._indirection_level == DIRECT_ACTION)
+      self._check_locks(action)
+      out = self._engine.out_actions
+      out.stored.append(action)
+      out.direct.append(self._indirection_level == DIRECT_ACTION)
+      stored_index = len(out.stored) - 1
+      undo_start = len(out.undo)
       self._engine.apply_doc_action(action)
+      # Every undo action appended while applying this stored action is its inverse. Record the
+      # correspondence so the server need not re-infer it (see ActionGroup.undo_owner). Applying
+      # one doc action only ever appends to the undo list (the reorderings happen later, during
+      # calc flush), so the new tail is exactly this action's undos. setdefault, not assignment: if
+      # applying a doc action ever re-enters here (it does not today, checked by instrumenting the
+      # test suite), the inner call's tag is the more specific one and must win.
+      for undo_action in out.undo[undo_start:]:
+        out.undo_owner.setdefault(id(undo_action), stored_index)
 
   def _do_extra_doc_action(self, action):
     # It this is Update, Add (or Bulks), run thouse actions through ensure_column_accepts_data
@@ -457,6 +534,11 @@ class UserActions(object):
 
     return filled_row_ids
 
+  @override_action('BulkAddRecord', '_grist_Triggers')
+  def _addTriggers(self, table_id, row_ids, col_values):
+    parse_conditions_in_triggers(col_values)
+    return self.doBulkAddOrReplace(table_id, row_ids, col_values)
+
   @override_action('BulkAddRecord', '_grist_ACLRules')
   def _addACLRules(self, table_id, row_ids, col_values):
     parse_acl_formulas(col_values)
@@ -616,6 +698,11 @@ class UserActions(object):
 
     method = self._overrides.get(('BulkUpdateRecord', table_id), self.doBulkUpdateRecord)
     method(table_id, row_ids, columns)
+
+  @override_action('BulkUpdateRecord', '_grist_Triggers')
+  def _updateTriggerRecords(self, table_id, row_ids, col_values):
+    parse_conditions_in_triggers(col_values)
+    self.doBulkUpdateRecord(table_id, row_ids, col_values)
 
   @override_action('BulkUpdateRecord', '_grist_Validations')
   def _updateValidationRecords(self, table_id, row_ids, col_values):
@@ -830,6 +917,7 @@ class UserActions(object):
     if renames:
       acl.perform_acl_rule_renames(self, renames)
       dropdown_condition.perform_dropdown_condition_renames(self, renames)
+      perform_trigger_condition_renames(self, renames)
 
     for table_id in rebuild_summary_tables:
       table = self._engine.tables[table_id]
@@ -1096,8 +1184,15 @@ class UserActions(object):
     if not require and not allow_empty_require:
       raise ValueError("require is empty but allow_empty_require isn't set")
 
+    # Return value for the bulk add/update operation
+    result = {
+      'recordIds': [],
+      'addRecordIds': [],
+      'updateRecordIds': [],
+    }
+
     if not require and not col_values:
-      return  # nothing to do
+      return result
 
     lengths = {}
     lengths.update({'require ' + k:
@@ -1135,6 +1230,12 @@ class UserActions(object):
     update_record_ids = []
     update_record_values = {k: [] for k in col_keys - {'id'}}
 
+    # Need a placeholder array so the values can be set by index later.
+    result['recordIds'] = [[] for i in range(length)]
+    # Indexes in recordIds where new record ids will be inserted later,
+    # as we don't know them until the records are created.
+    new_record_indexes = []
+
     for i in range(length):
       current_require = {key: vals[i] for key, vals in decoded_require.items()}
       records = list(table.lookup_records(**current_require))
@@ -1144,6 +1245,7 @@ class UserActions(object):
         add_record_ids.append(values.pop("id", None))
         for key, value in values.items():
           add_record_values[key].append(value)
+        new_record_indexes.append(i)
 
       if records and update:
         if len(records) > 1:
@@ -1157,11 +1259,21 @@ class UserActions(object):
           for key, vals in col_values.items():
             update_record_values[key].append(vals[i])
 
+        matched_record_ids = [record.id for record in records]
+        result['recordIds'][i] = matched_record_ids
+        result['updateRecordIds'].append(matched_record_ids)
+
     if add_record_ids:
-      self.BulkAddRecord(table_id, add_record_ids, add_record_values)
+      new_record_ids = self.BulkAddRecord(table_id, add_record_ids, add_record_values)
+      # Fill in recordIds with the IDs of the new records
+      for i, new_record_index in enumerate(new_record_indexes):
+        result['recordIds'][new_record_index] = [new_record_ids[i]]
+        result['addRecordIds'].append(new_record_ids[i])
 
     if update_record_ids:
       self.BulkUpdateRecord(table_id, update_record_ids, update_record_values)
+
+    return result
 
   @useraction
   def AddOrUpdateRecord(self, table_id, require, col_values, options):
@@ -1173,9 +1285,36 @@ class UserActions(object):
 
     See `BulkAddOrUpdateRecord` for more details.
     """
+    if not require and not col_values:
+      return {
+        'recordIds': [],
+        'action': 'NONE',
+      }
+
     require = {k: [v] for k, v in require.items()}
     col_values = {k: [v] for k, v in col_values.items()}
-    self.BulkAddOrUpdateRecord(table_id, require, col_values, options)
+    result = self.BulkAddOrUpdateRecord(table_id, require, col_values, options)
+    # No result, or a failure to update (e.g. on_many is "none" and multiple rows are matched)
+    if len(result['recordIds']) == 0 or result['recordIds'] == [None]:
+      return {
+        'recordIds': [],
+        'action': 'NONE',
+      }
+
+    ids = result['recordIds'][0]
+
+    action = 'NONE'
+    # Only one change was requested, so only one of these arrays should have entries - it was either added or updated
+    if len(result['updateRecordIds']) > 0:
+      action = 'UPDATE'
+    elif len(result['addRecordIds']) > 0:
+      action = 'ADD'
+
+
+    return {
+      'recordIds': ids,
+      'action': action
+    }
 
   #----------------------------------------
   # RemoveRecords & co.
@@ -1195,6 +1334,10 @@ class UserActions(object):
     row_id_set = set(row_ids)
     for ref_col in sorted(table._back_references, key=lambda c: c.node):
       if ref_col.is_formula() or not isinstance(ref_col, column.BaseReferenceColumn):
+        continue
+      if self._engine.tables[ref_col.table_id]._summary_source_table:
+        # Skip summary tables: their group-by values are written only by the summary machinery,
+        # and will get cleaned when source rows' references are cleared.
         continue
       updates = ref_col.get_updates_for_removed_target_rows(row_id_set)
       if updates:
@@ -1647,7 +1790,11 @@ class UserActions(object):
         self._docmodel.update([field_rec], displayCol=display_col_ref)
 
     if col_ref:
-      col_rec = self._docmodel.columns.table.get_record(col_ref)
+      # Accept either a numeric rowId or a string colId.
+      if isinstance(col_ref, str):
+        col_rec = self._docmodel.get_column_rec(table_id, col_ref)
+      else:
+        col_rec = self._docmodel.columns.table.get_record(col_ref)
       old_display_col_rec = col_rec.displayCol
       display_col_ref = self._add_or_update_helper_col(table_rec, old_display_col_rec, formula)
       if display_col_ref is not None:
@@ -1946,7 +2093,7 @@ class UserActions(object):
     """
     Adds an empty conditional style rule to a field, column, or raw view section.
     """
-    self.doAddRule(table_id, field_ref, col_ref)
+    return self.doAddRule(table_id, field_ref, col_ref)
 
 
   def doAddRule(self, table_id, field_ref, col_ref, formula=''):
@@ -1974,6 +2121,7 @@ class UserActions(object):
     existing_rules = rule_owner.rules._get_encodable_row_ids() if rule_owner.rules else []
     updated_rules = existing_rules + [new_rule]
     self._docmodel.update([rule_owner], rules=[encode_object(updated_rules)])
+    return col_info
 
   @useraction
   def AddReverseColumn(self, table_id, col_id):
@@ -2515,9 +2663,14 @@ class UserActions(object):
     section_type = section_rec.parentKey
     is_card = section_type in ('single', 'detail')
     is_record_card = section_rec == table_rec.recordCardViewSectionRef
-    if is_card and not is_record_card:
+    record_card_section = table_rec.recordCardViewSectionRef
+    try:
+      record_card_disabled = json.loads(record_card_section.options or '{}').get('disabled', False)
+    except ValueError:
+      # Normally unreachable, but exercise caution when calling json.loads.
+      record_card_disabled = False
+    if is_card and not is_record_card and not record_card_disabled:
       # Copy settings from the table's record card section to the new section.
-      record_card_section = table_rec.recordCardViewSectionRef
       self._docmodel.add(section_rec.fields, colRef=[f.colRef for f in record_card_section.fields])
       self._copy_record_card_settings(record_card_section, section_rec)
     else :

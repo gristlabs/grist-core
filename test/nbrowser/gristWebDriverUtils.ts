@@ -12,7 +12,7 @@ import { CommandName } from "app/client/components/commandList";
 import { DocAction, UserAction } from "app/common/DocActions";
 
 import escapeRegExp from "lodash/escapeRegExp";
-import { WebDriver, WebElement, WebElementPromise } from "mocha-webdriver";
+import { error, WebDriver, WebElement, WebElementPromise } from "mocha-webdriver";
 
 type SectionTypes = "Table" | "Card" | "Card List" | "Chart" | "Custom" | "Form";
 
@@ -50,14 +50,9 @@ export class GristWebDriverUtils {
     );
   }
 
-  public async waitForSidePanel() {
-    // 0.4 is the duration of the transition setup in app/client/ui/PagePanels.ts for opening the
-  // side panes
-    const transitionDuration = 0.4;
-
-    // let's add an extra delay of 0.1 for even more robustness
-    const delta = 0.1;
-    await this.driver.sleep((transitionDuration + delta) * 1000);
+  public async waitForSidePanel(which: "left" | "right", state: "expanded" | "collapsed") {
+    // This part is fragile, makes tests flaky and should be replaced.
+    await this.driver.findWait(`.test-${which}-panel[data-fully-${state}]`, 5000);
   }
 
   /*
@@ -65,8 +60,8 @@ export class GristWebDriverUtils {
    * argument can specify the desired state.
    */
   public async toggleSidePanel(which: "right" | "left", goal: "open" | "close" | "toggle" = "toggle") {
-    if ((goal === "open" && await this.isSidePanelOpen(which)) ||
-      (goal === "close" && !await this.isSidePanelOpen(which))) {
+    const isOpen = await this.isSidePanelOpen(which);
+    if ((goal === "open" && isOpen) || (goal === "close" && !isOpen)) {
       return;
     }
 
@@ -75,7 +70,8 @@ export class GristWebDriverUtils {
 
     // click the opener and wait for the duration of the transition
     await this.driver.find(`.test-${which}-opener${suffix}`).doClick();
-    await this.waitForSidePanel();
+    const newState = isOpen ? "collapsed" : "expanded";
+    await this.waitForSidePanel(which, newState);
   }
 
   /**
@@ -166,9 +162,10 @@ export class GristWebDriverUtils {
     const prompt = prompts[0];
     if (prompt) {
       if (tableName) {
+        await this.waitAppFocus(false);
         await prompt.doClear();
         await prompt.click();
-        await driver.sendKeys(tableName);
+        await prompt.sendKeys(tableName);
       }
       await driver.find(".test-modal-confirm").click();
     }
@@ -193,8 +190,7 @@ export class GristWebDriverUtils {
     while (i < max && await this.driver.find(".test-behavioral-prompt").isPresent()) {
       try {
         await this.driver.findWait(".test-behavioral-prompt-dismiss", 100).click();
-      }
-      catch (e) {
+      } catch (e) {
         if (await this.driver.find(".test-behavioral-prompt").isPresent()) {
           throw e;
         }
@@ -222,8 +218,7 @@ export class GristWebDriverUtils {
       await this.driver.wait(async () => {
         try {
           await check();
-        }
-        catch (e) {
+        } catch (e) {
           // Throttle operations a little bit.
           await this.driver.sleep(delay);
           if (delay < 50) { delay += 10; }
@@ -231,8 +226,7 @@ export class GristWebDriverUtils {
         }
         return true;
       }, timeMs);
-    }
-    catch (e) {
+    } catch (e) {
       await check();
     }
   }
@@ -252,8 +246,7 @@ export class GristWebDriverUtils {
   public async acceptAlert({ ignore } = { ignore: false }) {
     try {
       await (await this.driver.switchTo().alert()).accept();
-    }
-    catch (e) {
+    } catch (e) {
       if (!ignore) {
         throw new Error(`Failed to accept alert: ${String(e)}`);
       }
@@ -269,8 +262,7 @@ export class GristWebDriverUtils {
     try {
       await this.driver.switchTo().alert();
       return true;
-    }
-    catch {
+    } catch {
       return false;
     }
   }
@@ -285,31 +277,61 @@ export class GristWebDriverUtils {
     await this.waitForServer();
   }
 
-  public async reloadDoc() {
+  public async reloadDoc(opt: { skipAlert?: boolean } = {}) {
     await this.driver.navigate().refresh();
+    if (opt.skipAlert && await this.isAlertShown()) { await this.acceptAlert(); }
     await this.waitForDocToLoad();
+  }
+
+  /**
+   * Goes back in browser history and waits for a live app. Going back to a separately loaded page
+   * restores it from the browser's cache with its app already disposed, and the page then reloads
+   * itself (see onpageshow in app.js). back() can return before the reload.
+   */
+  public async goBack(opt: { skipAlert?: boolean } = {}) {
+    // A back step within the same page load fires popstate on this window, even when the URL
+    // doesn't change. Otherwise the window is replaced, and the new one has no marker for this
+    // call (a page restored from the cache may have a stale one, and must reload to pass).
+    const token = String(Math.random());
+    await this.driver.executeScript((tok: string) => {
+      const marker = (window as any).testGoBack = { token: tok, done: false };
+      window.addEventListener("popstate", () => { marker.done = true; }, { once: true });
+    }, token);
+    await this.driver.navigate().back();
+    if (opt.skipAlert && await this.isAlertShown()) { await this.acceptAlert(); }
+    await this.driver.wait(() => this.driver.executeScript((tok: string) => {
+      const marker = (window as any).testGoBack;
+      const app = (window as any).gristApp;
+      const moved = marker ? (marker.token === tok && marker.done) : true;
+      // Pages other than the main app (e.g. forms) have a plain gristApp that is never disposed.
+      return moved && Boolean(app) && !app.isDisposed?.();
+    }, token).catch(() => false), 5000, "waiting for a live app after going back");
   }
 
   /**
    * Sends UserActions using client api from the browser.
    */
   public async sendActions(actions: (DocAction | UserAction)[], optTimeout: number = 5000) {
-    await this.driver.manage().setTimeouts({
-      script: optTimeout, /* milliseconds */
-    });
-
     // Make quick test that we have a list of actions not just a single action, by checking
     // if the first element is an array.
     if (actions.length && !Array.isArray(actions[0])) {
       throw new Error("actions argument should be a list of actions, not a single action");
     }
 
-    const result = await this.driver.executeAsyncScript(`
-    const done = arguments[arguments.length - 1];
-    const prom = gristDocPageModel.gristDoc.get().docModel.docData.sendActions(${JSON.stringify(actions)});
-    prom.then(() => done(null));
-    prom.catch((err) => done(String(err?.message || err)));
-  `);
+    // The browser outlives a test file, so put the script timeout back for whatever runs next.
+    const timeouts = await this.driver.manage().getTimeouts();
+    await this.driver.manage().setTimeouts({ script: optTimeout });
+    let result: unknown;
+    try {
+      result = await this.driver.executeAsyncScript(`
+        const done = arguments[arguments.length - 1];
+        const prom = gristDocPageModel.gristDoc.get().docModel.docData.sendActions(${JSON.stringify(actions)});
+        prom.then(() => done(null));
+        prom.catch((err) => done(String(err?.message || err)));
+      `);
+    } finally {
+      await this.driver.manage().setTimeouts(timeouts);
+    }
     if (result) {
       throw new Error(result as string);
     }
@@ -324,8 +346,7 @@ export class GristWebDriverUtils {
       const result = (window as any).gristApp.allCommands[name].run(argument);
       if (result?.finally) {
         result.finally(done);
-      }
-      else {
+      } else {
         done();
       }
     }, name, argument);
@@ -385,8 +406,7 @@ export class GristWebDriverUtils {
     // Note that the default (small) is 1024x640.
     if (size === "medium") {
       this.resizeWindowForSuite(1440, 900);
-    }
-    else {
+    } else {
       this.resizeWindowForSuite(1920, 1080);
     }
   }
@@ -415,18 +435,10 @@ export class GristWebDriverUtils {
   public async getVisibleGridCells<T>(
     colOrOptions: number | string | IColSelect<T> | IColsSelect<T>, _rowNums?: number[], _section?: string,
   ): Promise<T[]> {
-    if (typeof colOrOptions === "object" && "cols" in colOrOptions) {
-      const { rowNums, section, mapper } = colOrOptions;
-      const columns = await Promise.all(colOrOptions.cols.map(oneCol =>
-        this.getVisibleGridCells({ col: oneCol, rowNums, section, mapper })));
-      // This zips column-wise data into a flat row-wise array of values.
-      return ([] as T[]).concat(...rowNums.map((_r, i) => columns.map(c => c[i])));
-    }
-
-    const { col, rowNums, section, mapper = el => el.getText() }: IColSelect<any> = (
-      typeof colOrOptions === "object" ? colOrOptions :
-        { col: colOrOptions, rowNums: _rowNums!, section: _section }
-    );
+    const { cols, rowNums, section, mapper }: IColsSelect<any> =
+      typeof colOrOptions !== "object" ? { cols: [colOrOptions], rowNums: _rowNums!, section: _section } :
+        "cols" in colOrOptions ? colOrOptions :
+          { ...colOrOptions, cols: [colOrOptions.col] };
 
     if (rowNums.includes(0)) {
       // Row-numbers should be what the users sees: 0 is a mistake, so fail with a helpful message.
@@ -434,15 +446,28 @@ export class GristWebDriverUtils {
     }
 
     const sectionElem = section ? await this.getSection(section) : await this.driver.findWait(".active_section", 4000);
-    const colIndex = (typeof col === "number" ? col :
-      await sectionElem.findContent(".column_name", this.exactMatch(col)).index());
+    const colIndexes = await Promise.all(cols.map(async col => typeof col === "number" ? col :
+      await sectionElem.findContentWait(".column_name", this.exactMatch(col), 1000).index()));
 
-    const visibleRowNums: number[] = await sectionElem.findAll(".gridview_data_row_num",
-      async el => parseInt(await el.getText(), 10));
+    // Take each cell from the row that shows its number. Reading the row numbers and the cells in
+    // separate passes, and lining the two up by position, gives a cell from a layout that is gone
+    // when the section is rebuilt in between. Wait out any pending scroll to the cursor first.
+    const findCells = () => this.driver.executeScript<(WebElement | null)[] | false>(
+      (elem: HTMLElement, wanted: number[], nthChildren: number[]) => {
+        if ((window as any).gristApp?.testNumPendingScrolls?.()) { return false; }
+        return wanted.flatMap((rowNum) => {
+          const row = Array.from(elem.querySelectorAll(".gridview_row")).find(r =>
+            parseInt(r.querySelector<HTMLElement>(".gridview_data_row_num")?.innerText ?? "", 10) === rowNum);
+          return nthChildren.map(nth =>
+            row?.querySelector(`.record:not(.column_names) .field:nth-child(${nth})`) ?? null);
+        });
+      }, sectionElem, rowNums, colIndexes.map(i => i + 1));
+    const cells = await this.driver.wait(findCells, 2000, "Timed out waiting for the grid to scroll") as
+      (WebElement | null)[];
 
-    const selector = `.gridview_data_scroll .record:not(.column_names) .field:nth-child(${colIndex + 1})`;
-    const fields = mapper ? await sectionElem.findAll(selector, mapper) : await sectionElem.findAll(selector);
-    return rowNums.map(n => fields[visibleRowNums.indexOf(n)]);
+    // A row number that is not on screen has no cell, and read as undefined before this too.
+    const read = mapper ?? ((el: WebElement) => el.getText());
+    return Promise.all(cells.map(async cell => cell === null ? undefined : await read(cell))) as Promise<T[]>;
   }
 
   /**
@@ -458,7 +483,21 @@ export class GristWebDriverUtils {
     const options: IColSelect<WebElement> = (typeof colOrOptions === "object" ?
       { col: colOrOptions.col, rowNums: [colOrOptions.rowNum], section: colOrOptions.section, mapper } :
       { col: colOrOptions, rowNums: [rowNum!], section, mapper });
-    return new WebElementPromise(this.driver, this.getVisibleGridCells(options).then(elems => elems[0]));
+    return new WebElementPromise(this.driver, this.getVisibleGridCells(options).then((elems) => {
+      if (!elems[0]) {
+        throw new error.NoSuchElementError(`Row ${options.rowNums[0]} is not rendered in the grid`);
+      }
+      return elems[0];
+    }));
+  }
+
+  /** Waits for the app's hidden clipboard element to hold the focus, or to have given it up. */
+  public async waitAppFocus(yesNo: boolean = true): Promise<void> {
+    await this.driver.wait(async () => (await this.driver.find(".copypaste").hasFocus()) === yesNo, 5000);
+  }
+
+  public waitCellFocus(cell: WebElement | WebElementPromise, timeout: number = 1000) {
+    return cell.findWait(".has_cursor", timeout);
   }
 
   /**
@@ -492,8 +531,7 @@ export class GristWebDriverUtils {
       }
       // .test-viewsection is a special 1px width element added for tests only.
       await this.driver.findContent(`.test-viewsection-title`, title).find(".test-viewsection-blank").click();
-    }
-    catch (e) {
+    } catch (e) {
       // We might be in mobile view.
       await this.driver.findContent(`.test-viewsection-title`, title).findClosest(".view_leaf").click();
     }
@@ -511,8 +549,7 @@ export class GristWebDriverUtils {
     try {
       // .test-viewsection is a special 1px width element added for tests only.
       await section.find(".test-viewsection-blank").click();
-    }
-    catch (e) {
+    } catch (e) {
       // We might be in mobile view.
       await section.findClosest(".view_leaf").click();
     }

@@ -1,5 +1,5 @@
 import * as gu from "test/nbrowser/gristUtils";
-import { server, setupTestSuite } from "test/projects/testUtils";
+import { openFixture, setupTestSuite } from "test/projects/testUtils";
 
 import { assert, driver, Key, WebElement } from "mocha-webdriver";
 
@@ -9,7 +9,7 @@ describe("UserManager", () => {
 
   before(async function() {
     this.timeout(60000);      // Set a longer default timeout.
-    await driver.get(`${server.getHost()}/UserManager`);
+    await openFixture("UserManager");
   });
 
   async function getMemberEmail(member: WebElement) {
@@ -17,8 +17,7 @@ describe("UserManager", () => {
     // (whose value may be an email).
     try {
       return await member.find(".test-um-member-email").getText();
-    }
-    catch {
+    } catch {
       return await member.find(".test-um-member-name").getText();
     }
   }
@@ -40,23 +39,23 @@ describe("UserManager", () => {
   it("should render all emails and roles initially", async function() {
     await gu.waitToPass(async () => {
       assert.deepEqual(await getRenderedMembers(), [
-        ["foo@example.com", "Owner"],
         ["bar@example.com", "Editor"],
-        ["team@example.com", "Viewer"],
+        ["foo@example.com", "Owner"],
         ["guest@example.com", "Viewer"],
+        ["team@example.com", "Viewer"],
       ]);
     }, 5000);
     assert.deepEqual(JSON.parse(await driver.find(".test-result").getText()), {});
   });
 
   it("should reflect role changes", async function() {
-    await driver.find(".test-um-member .test-um-member-role").doClick();
-    await driver.findContent(".test-um-role-option", /Editor/).doClick();
+    await driver.findContentWait(".test-um-member", /foo@example\.com/, 100).find(".test-um-member-role").doClick();
+    await driver.findContentWait(".test-um-role-option", /Editor/, 100).doClick();
     assert.deepEqual(await getRenderedMembers(), [
-      ["foo@example.com", "Editor"],
       ["bar@example.com", "Editor"],
-      ["team@example.com", "Viewer"],
+      ["foo@example.com", "Editor"],
       ["guest@example.com", "Viewer"],
+      ["team@example.com", "Viewer"],
     ]);
 
     // Save and check output.
@@ -78,10 +77,10 @@ describe("UserManager", () => {
     await driver.findContentWait(".test-um-role-option", /Editor/, 100).doClick();
 
     assert.deepEqual(await getRenderedMembers(), [
-      ["foo@example.com", "Owner"],
       ["bar@example.com", "Editor"],
-      ["team@example.com", "Viewer"],
+      ["foo@example.com", "Owner"],
       ["guest@example.com", "Viewer"],
+      ["team@example.com", "Viewer"],
       ["bob@bob.tail", "Editor"],
       ["alice@a.com", "Viewer"],
       ["eve@a.com", "Editor"],
@@ -119,10 +118,10 @@ describe("UserManager", () => {
     await driver.findContent(".test-um-member", /bob@bob\.tail/).find(".test-um-member-delete").doClick();
 
     assert.deepEqual(await getRenderedMembers(), [
-      ["foo@example.com", "Owner"],
       ["bar@example.com", null],
-      ["team@example.com", "Viewer"],
+      ["foo@example.com", "Owner"],
       ["guest@example.com", "Viewer"],
+      ["team@example.com", "Viewer"],
     ]);
 
     // Save and check output.
@@ -142,10 +141,10 @@ describe("UserManager", () => {
     await driver.findContentWait(".test-um-role-option", /Owner/, 100).doClick();
 
     assert.deepEqual(await getRenderedMembers(), [
-      ["foo@example.com", null],
       ["bar@example.com", "Owner"],
-      ["team@example.com", "Viewer"],
+      ["foo@example.com", null],
       ["guest@example.com", "Viewer"],
+      ["team@example.com", "Viewer"],
       ["alice@bobtail.com", "Owner"],
     ]);
 
@@ -157,10 +156,10 @@ describe("UserManager", () => {
 
     // Check that everything is as at the start now.
     assert.deepEqual(await getRenderedMembers(), [
-      ["foo@example.com", "Owner"],
       ["bar@example.com", "Editor"],
-      ["team@example.com", "Viewer"],
+      ["foo@example.com", "Owner"],
       ["guest@example.com", "Viewer"],
+      ["team@example.com", "Viewer"],
     ]);
     assert.deepEqual(JSON.parse(await driver.find(".test-result").getText()), {});
   });
@@ -177,10 +176,10 @@ describe("UserManager", () => {
     await driver.find(".test-um-member-new input").doClear().sendKeys("foo2@example.com", Key.ENTER);
     assert.equal(await driver.find(".test-um-member-new input").getAttribute("validationMessage"), "");
     assert.deepEqual(await getRenderedMembers(), [
-      ["foo@example.com", "Owner"],
       ["bar@example.com", "Editor"],
-      ["team@example.com", "Viewer"],
+      ["foo@example.com", "Owner"],
       ["guest@example.com", "Viewer"],
+      ["team@example.com", "Viewer"],
       ["foo2@example.com", "Viewer"],
     ]);
 
@@ -194,10 +193,10 @@ describe("UserManager", () => {
     await driver.find(".test-um-member-new input").doClick().sendKeys(Key.ENTER);
     assert.equal(await driver.find(".test-um-member-new input").getAttribute("validationMessage"), "");
     assert.deepEqual(await getRenderedMembers(), [
-      ["foo@example.com", "Owner"],
       ["bar@example.com", "Editor"],
-      ["team@example.com", "Viewer"],
+      ["foo@example.com", "Owner"],
       ["guest@example.com", "Viewer"],
+      ["team@example.com", "Viewer"],
       ["foo2@example.com", "Viewer"],
     ]);
   });

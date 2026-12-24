@@ -1,10 +1,12 @@
 import { DocumentUsage } from "app/common/DocUsage";
 import { Role } from "app/common/roles";
+import { DocReadOnlyReason } from "app/common/UserAPI";
 import { Document } from "app/gen-server/entity/Document";
 import { RequestWithLogin } from "app/server/lib/Authorizer";
 import { AuthSession } from "app/server/lib/AuthSession";
 import { OptDocSession } from "app/server/lib/DocSession";
 import { ILogMeta } from "app/server/lib/log";
+import { getScope } from "app/server/lib/requestUtils";
 
 import { IncomingMessage } from "http";
 
@@ -18,7 +20,7 @@ export function isRequest(
 
 export function getAuthSession(requestOrSession: RequestOrSession | null): AuthSession {
   if (!requestOrSession) { return AuthSession.unauthenticated(); }
-  if (isRequest(requestOrSession)) { return AuthSession.fromReq(requestOrSession); }
+  if (isRequest(requestOrSession)) { return requestOrSession.authSession || AuthSession.unauthenticated(); }
   return requestOrSession;
 }
 
@@ -32,16 +34,13 @@ export function getRequest(requestOrSession: RequestOrSession): IncomingMessage 
   // API calls to document endpoints and WebSocket sessions.
   if (isRequest(requestOrSession)) {
     return requestOrSession;
-  }
-  else if (requestOrSession.req) {
+  } else if (requestOrSession.req) {
     // A REST API call to a document endpoint.
     return requestOrSession.req;
-  }
-  else if (requestOrSession.client) {
+  } else if (requestOrSession.client) {
     // A WebSocket session.
     return requestOrSession.client.getConnectionRequest();
-  }
-  else {
+  } else {
     return null;
   }
 }
@@ -54,8 +53,7 @@ export function getLogMeta(requestOrSession: RequestOrSession | undefined): ILog
   if (!requestOrSession) { return {}; }
   if (isRequest(requestOrSession)) {
     return getAuthSession(requestOrSession).getLogMeta();
-  }
-  else {
+  } else {
     return {
       ...requestOrSession.getLogMeta(),
       access: getDocSessionAccessOrNull(requestOrSession),
@@ -93,6 +91,16 @@ export function getDocSessionAccess(docSession: OptDocSession): Role {
   throw new Error("getDocSessionAccess could not find access information in DocSession");
 }
 
+/**
+ * Why edits are refused, whatever the user's role. Null if they are allowed. Read from the
+ * same cached authentication as getDocSessionAccess. Sessions the server makes for its own
+ * work have no such authentication, so their edits are never refused.
+ */
+export function getDocSessionReadOnlyReason(docSession: OptDocSession): DocReadOnlyReason | null {
+  if (docSession.authorizer) { return docSession.authorizer.getCachedAuth().readOnlyReason; }
+  return docSession.req?.docAuth?.readOnlyReason ?? null;
+}
+
 export function getDocSessionShare(docSession: OptDocSession): string | null {
   return _getCachedDoc(docSession)?.linkId || null;
 }
@@ -119,8 +127,7 @@ function _getCachedDoc(docSession: OptDocSession): Document | null {
 export function getDocSessionAccessOrNull(docSession: OptDocSession): Role | null {
   try {
     return getDocSessionAccess(docSession);
-  }
-  catch (err) {
+  } catch (err) {
     return null;
   }
 }
@@ -130,4 +137,12 @@ export function getDocSessionAccessOrNull(docSession: OptDocSession): Role | nul
  */
 export function getDocSessionCachedDoc(docSession: OptDocSession): Document | undefined {
   return (docSession.req)?.docAuth?.cachedDoc;
+}
+
+/**
+ * User ID to check permissions against. With restricted credentials (like OAuth) the request
+ * itself is anonymous, and the user comes from the credential via getScope().
+ */
+export function getDocSessionUserId(docSession: OptDocSession): number | null {
+  return docSession.req ? getScope(docSession.req).userId : docSession.userId;
 }

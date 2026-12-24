@@ -13,13 +13,13 @@ import { reportError } from "app/client/models/AppModel";
 import { reportWarning } from "app/client/models/errors";
 import { urlState } from "app/client/models/gristUrlState";
 import { KoSaveableObservable } from "app/client/models/modelUtil";
-import { AdminSection, AdminSectionItem } from "app/client/ui/AdminPanelCss";
 import { openFilePicker } from "app/client/ui/FileDialog";
 import { buildNotificationsConfig } from "app/client/ui/Notifications";
+import { cssSettingsPage, SectionCard, SectionItem } from "app/client/ui/SettingsLayout";
 import { hoverTooltip, showTransientTooltip, withInfoTooltip } from "app/client/ui/tooltips";
 import { bigBasicButton, bigPrimaryButton } from "app/client/ui2018/buttons";
 import { cssRadioCheckboxOptions, labeledSquareCheckbox, radioCheckboxOption } from "app/client/ui2018/checkbox";
-import { colors, mediaSmall, theme, vars } from "app/client/ui2018/cssVars";
+import { colors, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { cssLink } from "app/client/ui2018/links";
 import { loadingSpinner } from "app/client/ui2018/loaders";
@@ -83,20 +83,20 @@ export class DocSettingsPage extends Disposable {
     const isFork = docPageModel.currentDoc.get()?.isFork;
 
     return cssContainer({ tabIndex: "-1" },
-      dom.create(AdminSection, t("Document settings"), [
-        dom.create(AdminSectionItem, {
+      SectionCard(t("Document settings"), [
+        SectionItem({
           id: "timezone",
           name: t("Time zone"),
           description: t("Default for DateTime columns"),
           value: dom.create(cssTZAutoComplete, moment, fromKo(this._timezone), val => this._timezone.saveOnly(val)),
         }),
-        dom.create(AdminSectionItem, {
+        SectionItem({
           id: "locale",
           name: t("Locale"),
-          description: t("For number and date formats"),
+          description: t("For number formats"),
           value: dom.create(cssLocalePicker, this._locale),
         }),
-        dom.create(AdminSectionItem, {
+        SectionItem({
           id: "currency",
           name: t("Currency"),
           description: t("For currency columns"),
@@ -105,7 +105,7 @@ export class DocSettingsPage extends Disposable {
               { defaultCurrencyLabel: t("Local currency ({{currency}})", { currency: getCurrency(l) }) }),
           ),
         }),
-        dom.create(AdminSectionItem, {
+        SectionItem({
           id: "templateMode",
           name: t("Document type"),
           description: t("Default, template, or tutorial"),
@@ -121,9 +121,9 @@ export class DocSettingsPage extends Disposable {
           ),
           disabled: isDocOwner ? false : t("Only available to document owners"),
         }),
-        !isFork ? dom.create(AdminSectionItem, {
+        !isFork ? SectionItem({
           id: "acceptProposals",
-          name: [t("Suggestions"), betaTag(t("experiment"))],
+          name: [t("Suggestions"), betaTag(t("experiment"), { style: "margin-left: 4px;" })],
           description: withInfoTooltip(
             t("Allow others to suggest changes"),
             "suggestions",
@@ -143,11 +143,9 @@ export class DocSettingsPage extends Disposable {
                 const acceptProposals = !this._acceptProposals.get();
                 await docPageModel.appModel.api.updateDoc(docId, { options: { proposedChanges: { acceptProposals } } });
                 window.location.reload();
-              }
-              catch (e) {
+              } catch (e) {
                 reportError(e);
-              }
-              finally {
+              } finally {
                 this._working.set(false);
               }
             }),
@@ -158,10 +156,11 @@ export class DocSettingsPage extends Disposable {
         }) : null,
       ]),
 
-      dom.create(buildNotificationsConfig, this._gristDoc.docApi, docPageModel.currentDoc.get()),
+      dom.create(buildNotificationsConfig, this._gristDoc.appModel, this._gristDoc.docApi,
+        docPageModel.currentDoc.get()),
 
-      dom.create(AdminSection, t("Data engine"), [
-        dom.create(AdminSectionItem, {
+      SectionCard(t("Data engine"), [
+        SectionItem({
           id: "timings",
           name: t("Formula timer"),
           description: dom("div",
@@ -179,8 +178,7 @@ export class DocSettingsPage extends Disposable {
                   testId("timing-stop"),
                 ),
               );
-            }
-            else {
+            } else {
               return cssSmallButtonSettings(t("Start timing"),
                 dom.on("click", this._startTiming.bind(this)),
                 testId("timing-start"),
@@ -194,7 +192,7 @@ document is first opened, or when a document responds to changes.",
           )),
           disabled: isDocOwner ? false : t("Only available to document owners"),
         }),
-        dom.create(AdminSectionItem, {
+        SectionItem({
           id: "reload",
           name: t("Reload"),
           description: t("Hard reset of data engine"),
@@ -203,8 +201,8 @@ document is first opened, or when a document responds to changes.",
         }),
       ]),
 
-      dom.create(AdminSection, t("API"), [
-        dom.create(AdminSectionItem, {
+      SectionCard(t("API"), [
+        SectionItem({
           id: "documentId",
           name: t("Document ID"),
           description: t("ID for API use"),
@@ -243,7 +241,7 @@ document is first opened, or when a document responds to changes.",
             ]),
           ),
         }),
-        dom.create(AdminSectionItem, {
+        SectionItem({
           id: "api-console",
           name: t("API console"),
           description: t("Try API calls from the browser"),
@@ -252,7 +250,7 @@ document is first opened, or when a document responds to changes.",
             href: getApiConsoleLink(docPageModel),
           }),
         }),
-        this._gristDoc.docPageModel.isFork.get() ? null : dom.create(AdminSectionItem, {
+        this._gristDoc.docPageModel.isFork.get() ? null : SectionItem({
           id: "webhooks",
           name: t("Webhooks"),
           description: t("Notify other services on doc changes"),
@@ -304,18 +302,18 @@ document is first opened, or when a document responds to changes.",
         return;
       }
       const status = await this._gristDoc.docApi.getAttachmentTransferStatus();
-      if (transfer.get()) {
+      if (this.isDisposed() || transfer.get()) {
         return;
       }
       transfer.set(status);
     };
 
     const checkAvailableStores = () => this._gristDoc.docApi.getAttachmentStores().then((r) => {
+      if (this.isDisposed()) { return; }
       if (r.stores.length === 0) {
         // There are no external providers (for now there can be at most 1).
         stores.set([]);
-      }
-      else {
+      } else {
         stores.set([INTERNAL, EXTERNAL]);
       }
     });
@@ -330,11 +328,11 @@ document is first opened, or when a document responds to changes.",
       loadStatus(),
       checkAvailableStores(),
     ])
-      .then(() => attachmentsReady.set(true))
+      .then(() => { if (!this.isDisposed()) { attachmentsReady.set(true); } })
       .catch(reportError);
 
-    return dom.create(AdminSection, t("Attachment storage"), [
-      dom.create(AdminSectionItem, {
+    return SectionCard(t("Attachment storage"), [
+      SectionItem({
         id: PREFERRED_STORAGE_ANCHOR,
         name: withInfoTooltip(
           dom("span", t("Preferred storage for this document"), testId("transfer-header")),
@@ -408,8 +406,7 @@ document is first opened, or when a document responds to changes.",
           isUploadingObs.set(true);
           try {
             await this._uploadAttachmentsArchive(file);
-          }
-          finally {
+          } finally {
             if (!isUploadingObs.isDisposed()) {
               isUploadingObs.set(false);
             }
@@ -419,7 +416,7 @@ document is first opened, or when a document responds to changes.",
       testId("upload-attachment-archive"),
     );
 
-    return dom.create(AdminSectionItem, {
+    return SectionItem({
       id: "uploadAttachments",
       name: withInfoTooltip(
         dom("span", t("Upload missing attachments"), testId("transfer-header")),
@@ -448,8 +445,7 @@ document is first opened, or when a document responds to changes.",
         canUserClose: true,
         expireSec: 5,
       });
-    }
-    catch (err) {
+    } catch (err) {
       reportWarning(err.toString(), {
         key: "attachmentArchiveUploadError",
         title: "Attachments upload failed",
@@ -489,8 +485,7 @@ No data will be lost, except possibly currently pending actions.",
           await this._gristDoc.docApi.forceReload();
           ctl.close();
           urlState().pushUrl({ docPage: "timing" }).catch(reportError);
-        }
-        else {
+        } else {
           await this._gristDoc.docApi.startTiming();
           ctl.close();
         }
@@ -568,11 +563,9 @@ No data will be lost, except possibly currently pending actions.",
         let docType: DocumentType;
         if (selected.get() === DocTypeOption.Regular) {
           docType = DOCTYPE_NORMAL;
-        }
-        else if (selected.get() === DocTypeOption.Template) {
+        } else if (selected.get() === DocTypeOption.Template) {
           docType = DOCTYPE_TEMPLATE;
-        }
-        else {
+        } else {
           docType = DOCTYPE_TUTORIAL;
         }
 
@@ -751,8 +744,7 @@ function stillExternalCopy(inProgress: Observable<boolean>, ...args: IDomArgs<HT
     if (yes) {
       return cssMarkdownSpan(
         `${someExternal()} ${newInInternal()}\n\n${learnMore()}`, ...args, testId("transfer-message-in-progress"));
-    }
-    else {
+    } else {
       return cssMarkdownSpan(
         `${someExternal()} ${startToInternal()} ${newInInternal()}\n\n${learnMore()}`,
         ...args,
@@ -782,8 +774,7 @@ function stillInternalCopy(inProgress: Observable<boolean>, ...args: IDomArgs<HT
         testId("transfer-message-in-progress"),
         ...args,
       );
-    }
-    else {
+    } else {
       return cssMarkdownSpan(
         `${someInternal()} ${startToExternal()} ${newInExternal()}\n\n${learnMore()}`,
         testId("transfer-message-static"),
@@ -793,17 +784,9 @@ function stillInternalCopy(inProgress: Observable<boolean>, ...args: IDomArgs<HT
   });
 }
 
-const cssContainer = styled("div", `
-  overflow-y: auto;
-  position: relative;
-  height: 100%;
-  padding: 32px 64px 24px 64px;
-  color: ${theme.text};
-  @media ${mediaSmall} {
-    & {
-      padding: 32px 24px 24px 24px;
-    }
-  }
+// Unlike in SettingsPage, we didn't use to increase font-size here, so keep that difference unchanged.
+const cssContainer = styled(cssSettingsPage, `
+  font-size: revert;
 `);
 
 const cssCopyButton = styled("div", `

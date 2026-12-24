@@ -5,8 +5,9 @@
  */
 import * as commands from "app/client/components/commands";
 import { GristDoc } from "app/client/components/GristDoc";
-import { kbFocusHighlighterClass } from "app/client/components/KeyboardFocusHighlighter";
+import { ariaDisabled } from "app/client/lib/domUtils";
 import { FocusLayer } from "app/client/lib/FocusLayer";
+import { kbFocusHighlighterClass } from "app/client/lib/focusUtils";
 import { makeT } from "app/client/lib/localization";
 import { stripLinks } from "app/client/lib/markdown";
 import { ColumnFilter, NEW_FILTER_JSON } from "app/client/models/ColumnFilter";
@@ -57,6 +58,7 @@ export interface IFilterMenuOptions {
   valueCounts: Map<CellValue, IFilterCount>;
   rangeInputOptions?: IRangeInputOptions;
   showAllFiltersButton?: boolean;
+  showPinButton?: boolean;
   doCancel(): void;
   doSave(): void;
   renderValue(key: CellValue, value: IFilterCount): DomElementArg;
@@ -75,7 +77,8 @@ export type IColumnFilterViewType = "listView" | "calendarView";
  * For use with setPopupToCreateDom().
  */
 export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptions): HTMLElement {
-  const { model, doCancel, doSave, onClose, renderValue, valueParser, showAllFiltersButton } = opts;
+  const { model, doCancel, doSave, onClose, renderValue, valueParser, showAllFiltersButton,
+    showPinButton = true } = opts;
   const { columnFilter, filterInfo, gristDoc } = model;
   const valueFormatter = opts.valueFormatter || (val => val?.toString() || "");
 
@@ -272,14 +275,14 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
           return [
             cssSelectAll(
               dom.text(searchValue ? t("All shown") : t("All")),
-              dom.attr("aria-disabled", isEquivalentFilter(state, allSpec) ? "true" : "false"),
+              ariaDisabled(isEquivalentFilter(state, allSpec)),
               dom.on("click", () => !isEquivalentFilter(state, allSpec) && columnFilter.setState(allSpec)),
               testId("bulk-action"),
             ),
             cssDotSeparator("•"),
             cssSelectAll(
               searchValue ? t("All except") : t("None"),
-              dom.attr("aria-disabled", isEquivalentFilter(state, noneSpec) ? "true" : "false"),
+              ariaDisabled(isEquivalentFilter(state, noneSpec)),
               dom.on("click", () => !isEquivalentFilter(state, noneSpec) && columnFilter.setState(noneSpec)),
               testId("bulk-action"),
             ),
@@ -303,15 +306,17 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
               cssCheckboxSquare(
                 { type: "checkbox" },
                 dom.on("change", (_ev, elem) => {
-                  if (elem.checked) {
+                  // The listener above writes these boxes on a debounce, so just after All or
+                  // None they can still show the filter as it was. A click then toggles away
+                  // from a stale value and deletes what was meant to be added. Ask the filter.
+                  if (columnFilter.includes(key)) {
+                    columnFilter.delete(key);
+                  } else {
                     columnFilter.add(key);
                   }
-                  else {
-                    columnFilter.delete(key);
-                  }
+                  elem.checked = columnFilter.includes(key);
                 }),
                 (elem) => { elem.checked = columnFilter.includes(key); checkboxMap.set(key, elem); },
-                dom.style("position", "relative"),
               ),
               dom("span", renderValue(key, value), testId("value")),
               cssItemCount(value.count.toLocaleString(), testId("count")),
@@ -344,8 +349,7 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
               buildSummary(t("Other values"), concat(otherValues, valuesBeyondLimit), false, model),
               buildSummary(t("Future values"), [], true, model),
             ];
-          }
-          else {
+          } else {
             return anyOtherValues ? [
               buildSummary(t("Others"), otherValues, true, model),
             ] : [
@@ -355,19 +359,19 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
         }),
         cssFooterButtons(
           dom("div",
-            cssPrimaryButton("Close", testId("apply-btn"),
+            cssPrimaryButton(t("Close"), testId("apply-btn"),
               dom.on("click", () => {
                 onClose();
               }),
             ),
-            basicButton("Cancel", testId("cancel-btn"),
+            basicButton(t("Cancel"), testId("cancel-btn"),
               dom.on("click", () => {
                 cancel = true;
                 onClose();
               }),
             ),
             !showAllFiltersButton ? null : cssAllFiltersButton(
-              "All filters",
+              t("All filters"),
               dom.on("click", () => {
                 onClose();
                 commands.allCommands.sortFilterMenuOpen.run(filterInfo.viewSection.getRowId());
@@ -375,7 +379,7 @@ export function columnFilterMenu(owner: IDisposableOwner, opts: IFilterMenuOptio
               testId("all-filters-btn"),
             ),
           ),
-          dom("div",
+          !showPinButton ? null : dom("div",
             cssPinButton(
               icon("PinTilted"),
               cssPinButton.cls("-pinned", model.filterInfo.isPinned),
@@ -454,8 +458,7 @@ function attachRelativeDatesOptions(elem: HTMLElement, obs: Observable<number | 
   const onValueChange = () => {
     if (opts.isSelected.get()) {
       popupCtl.open();
-    }
-    else {
+    } else {
       popupCtl.close();
     }
   };
@@ -471,8 +474,7 @@ function attachRelativeDatesOptions(elem: HTMLElement, obs: Observable<number | 
         if (opts.isSelected.get()) {
           if (popupCtl.isOpen()) {
             opts.nextSelected?.();
-          }
-          else {
+          } else {
             popupCtl.open();
           }
         }
@@ -591,13 +593,11 @@ function buildSummary(label: string | Computed<string>, values: [CellValue, IFil
         { excluded: model.filteredKeys.get().filter(key => !columnFilter.includes(key)) } :
         { included: model.filteredKeys.get().filter(key => columnFilter.includes(key)) };
       columnFilter.setState(state);
-    }
-    else {
+    } else {
       const keys = values.map(([key]) => key);
       if (val) {
         columnFilter.addMany(keys);
-      }
-      else {
+      } else {
         columnFilter.deleteMany(keys);
       }
     }
@@ -634,8 +634,7 @@ function getEmptyCountMap(fieldOrColumn: ViewFieldRec | ColumnRec): Map<CellValu
   let values: any[] = [];
   if (columnType === "Bool") {
     values = [true, false];
-  }
-  else if (["Choice", "ChoiceList"].includes(columnType)) {
+  } else if (["Choice", "ChoiceList"].includes(columnType)) {
     const options = fieldOrColumn.origCol().widgetOptionsJson;
     values = options.prop("choices")() ?? [];
   }
@@ -645,6 +644,8 @@ function getEmptyCountMap(fieldOrColumn: ViewFieldRec | ColumnRec): Map<CellValu
 export interface IColumnFilterMenuOptions {
   /** If true, shows a button that opens the sort & filter widget menu. */
   showAllFiltersButton?: boolean;
+  /** If false, hides the pin/unpin button. Defaults to true. */
+  showPinButton?: boolean;
   /** Callback for when the filter menu is closed. */
   onClose?: () => void;
 }
@@ -670,6 +671,7 @@ export function createFilterMenu(params: ICreateFilterMenuParams) {
     tableData,
     gristDoc,
     showAllFiltersButton,
+    showPinButton,
     onClose = noop,
   } = params;
 
@@ -737,16 +739,15 @@ export function createFilterMenu(params: ICreateFilterMenuParams) {
       // it is the second pinned filter in the section, trigger a tip that explains how multiple
       // filters in the same section work.
       const isNewPinnedFilter = columnFilter.initialFilterJson === NEW_FILTER_JSON && isPinned();
-      if (isNewPinnedFilter && viewSection.pinnedActiveFilters.get().length === 2) {
-        viewSection.showNestedFilteringPopup.set(true);
+      if (isNewPinnedFilter && viewSection.pinnedActiveFilters?.get().length === 2) {
+        viewSection.showNestedFilteringPopup?.set(true);
       }
     },
     doCancel: () => {
       const { viewSection } = sectionFilter;
       if (columnFilter.initialFilterJson === NEW_FILTER_JSON) {
         viewSection.revertFilter(fieldOrColumn.origCol().origColRef());
-      }
-      else {
+      } else {
         const initialFilter = columnFilter.initialFilterJson;
         columnFilter.setState(initialFilter);
         viewSection.setFilter(
@@ -759,6 +760,7 @@ export function createFilterMenu(params: ICreateFilterMenuParams) {
     valueParser,
     valueFormatter,
     showAllFiltersButton,
+    showPinButton,
   });
 }
 
@@ -789,8 +791,7 @@ function getMapFuncs(columnType: string, tableData: TableData, fieldOrColumn: Vi
       const labels = isList(maybeLabels) ? maybeLabels.slice(1) : [maybeLabels];
       return labels.map(l => formatter.formatAny(l));
     };
-  }
-  else {
+  } else {
     // If this is Markdown widget, remove all formatting (mostly for links).
     const widget = fieldOrColumn.widget();
     const isMarkdown = widget === "Markdown";

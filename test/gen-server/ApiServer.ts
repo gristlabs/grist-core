@@ -9,6 +9,7 @@ import { Organization } from "app/gen-server/entity/Organization";
 import { Product } from "app/gen-server/entity/Product";
 import { HomeDBManager, UserChange } from "app/gen-server/lib/homedb/HomeDBManager";
 import { testGetPreparedStatementCount, testResetPreparedStatements } from "app/gen-server/lib/TypeORMPatches";
+import { getTemplateOrg } from "app/server/lib/gristSettings";
 import { TestServer } from "test/gen-server/apiUtils";
 import {
   configForApiKey, configForUser, configWithPermit, getRowCounts as getRowCountsForDb,
@@ -19,7 +20,7 @@ import axios, { AxiosRequestConfig, AxiosResponse } from "axios";
 import * as chai from "chai";
 import omit from "lodash/omit";
 
-const assert = chai.assert;
+const assert: Chai.AssertStatic = chai.assert;
 
 let server: TestServer;
 let dbManager: HomeDBManager;
@@ -54,6 +55,7 @@ describe("ApiServer", function() {
   before(async function() {
     oldEnv = new testUtils.EnvironmentSnapshot();
     process.env.GRIST_TEMPLATE_ORG = "templates";
+    getTemplateOrg.cache.clear();
     // ham (as in dramatic actor) is the admin
     process.env.GRIST_DEFAULT_EMAIL = hamEmail;
     process.env.GRIST_ENABLE_SERVICE_ACCOUNTS = "true";
@@ -82,6 +84,7 @@ describe("ApiServer", function() {
 
   after(async function() {
     oldEnv.restore();
+    getTemplateOrg.cache.clear();
     await server.stop();
   });
 
@@ -161,8 +164,7 @@ describe("ApiServer", function() {
         orgs = resp.data.map((o: any) => o.name);
         if (users.includes("everyone")) {
           assert.include(orgs, "Abyss");
-        }
-        else {
+        } else {
           assert.notInclude(orgs, "Abyss");
         }
         resp = await axios.get(`${homeUrl}/o/deep/api/session/access/all`,
@@ -171,8 +173,7 @@ describe("ApiServer", function() {
         assert.equal(resp.status, 200);
         orgs = resp.data.orgs.map((o: any) => o.name);
         assert.notInclude(orgs, "Abyss");
-      }
-      finally {
+      } finally {
         // Cleanup: remove anon from org
         let resp = await axios.patch(`${homeUrl}/api/orgs/${oid}/access`, {
           delta: { users: removeUsers },
@@ -197,7 +198,7 @@ describe("ApiServer", function() {
     assert.deepEqual(resp.data.map((org: any) => org.name),
       ["Chimpyland", "EmptyOrg", "EmptyWsOrg", "Fish", "Flightless",
         "FreeTeam", "NASA", "Primately", "TestAuditLogs", "TestDailyApiLimit",
-        "TestMaxNewUserInvites"]);
+        "TestHighDailyApiLimit", "TestMaxNewUserInvites"]);
     // personal orgs should have an owner and no domain
     // createdAt and updatedAt are omitted since exact times cannot be predicted.
     assert.deepEqual(
@@ -222,6 +223,16 @@ describe("ApiServer", function() {
     // regular orgs should have a domain and no owner
     assert.equal(resp.data[1].domain, "blankiest");
     assert.equal(resp.data[1].owner, null);
+  });
+
+  it("GET /dw/<worker>/v/<tag>/api/orgs strips prefixes and matches plain /api/orgs", async function() {
+    // Home servers intentionally accept /dw/<worker>/v/<tag>/-prefixed URLs, because a Fleet
+    // load balancer may send any URL shape to any server. Pins the strip behavior.
+    const tag = server.server.tag;
+    const plain = await axios.get(`${homeUrl}/api/orgs`, chimpy);
+    const prefixed = await axios.get(`${homeUrl}/dw/w1/v/${tag}/api/orgs`, chimpy);
+    assert.equal(prefixed.status, plain.status);
+    assert.deepEqual(prefixed.data, plain.data);
   });
 
   it("GET /api/orgs respects permissions", async function() {
@@ -1142,9 +1153,59 @@ describe("ApiServer", function() {
       assert.equal(resp.status, 200);
       await axios.get(`${homeUrl}/api/docs/${did}/records`, chimpy);
       assert.equal(resp.status, 200);
-    }
-    finally {
+    } finally {
       chimpyUser.disabledAt = null;
+      await chimpyUser.save();
+    }
+  });
+
+  it("POST /api/users/{uid}/disable tells the disabled user why", async function() {
+    const chimpyUser = await dbManager.getUserByLogin(chimpyEmail);
+    const chimpyId = chimpyUser.id;
+    const chimpylandOrgId = await dbManager.testGetId("Chimpyland");
+    const did = await dbManager.testGetId("Jupiter");
+    try {
+      // Ham wields the banHAMmer again, but this time explains himself.
+      let resp = await axios.post(`${homeUrl}/api/users/${chimpyId}/disable`,
+        { reason: "Too many bananas" }, ham);
+      assert.equal(resp.status, 200);
+      assert.equal((await dbManager.getUser(chimpyId))?.disabledReason, "Too many bananas");
+
+      // Chimpy is told the reason whenever a request of theirs is rejected.
+      resp = await axios.get(`${homeUrl}/api/docs/${did}`, chimpy);
+      assert.equal(resp.status, 403);
+      assert.equal(resp.data.error, "User is disabled (Reason: Too many bananas)");
+
+      // But the reason is not shared with Charon, who can only know that Chimpy is banned and when
+      resp = await axios.get(`${homeUrl}/api/orgs/${chimpylandOrgId}`, charon);
+      assert.equal(resp.status, 200);
+      assert.exists(resp.data.owner.disabledAt);
+      assert.notExists(resp.data.owner.disabledReason);
+
+      // Giving chimpy a second chance forgets the reason as well.
+      resp = await axios.post(`${homeUrl}/api/users/${chimpyId}/enable`, {}, ham);
+      assert.equal(resp.status, 200);
+      assert.isNull((await dbManager.getUser(chimpyId))?.disabledReason);
+
+      // The reason is optional: a stale one must not resurface when it is omitted.
+      resp = await axios.post(`${homeUrl}/api/users/${chimpyId}/disable`, {}, ham);
+      assert.equal(resp.status, 200);
+      assert.isNull((await dbManager.getUser(chimpyId))?.disabledReason);
+
+      resp = await axios.get(`${homeUrl}/api/docs/${did}`, chimpy);
+      assert.equal(resp.status, 403);
+      assert.equal(resp.data.error, "User is disabled (Reason: No reason provided)");
+
+      // Well, Ham changed their mind and now gives a reason
+      resp = await axios.post(`${homeUrl}/api/users/${chimpyId}/disable`, { reason: "You stole my banana, nasty one!" }, ham);
+      assert.equal(resp.status, 200);
+
+      resp = await axios.get(`${homeUrl}/api/docs/${did}`, chimpy);
+      assert.equal(resp.status, 403);
+      assert.equal(resp.data.error, "User is disabled (Reason: You stole my banana, nasty one!)");
+    } finally {
+      chimpyUser.disabledAt = null;
+      chimpyUser.disabledReason = null;
       await chimpyUser.save();
     }
   });
@@ -2253,6 +2314,20 @@ describe("ApiServer", function() {
     assert.deepEqual(countsAfter, countsBefore);
   });
 
+  it("DELETE /api/user/:uid cannot delete special users", async function() {
+    const anonId = dbManager.getAnonymousUserId();
+    let resp = await axios.delete(`${homeUrl}/api/users/${anonId}`, { data: { name: "" }, ...nobody });
+    assert.equal(resp.status, 403);
+    assert.match(resp.data.error, /not permitted/);
+    assert.exists(await dbManager.getUser(anonId));
+
+    // The support user can log in, and is equally needed by the server.
+    const supportId = dbManager.getSupportUserId();
+    resp = await axios.delete(`${homeUrl}/api/users/${supportId}`, { data: { name: "Support" }, ...support });
+    assert.equal(resp.status, 403);
+    assert.exists(await dbManager.getUser(supportId));
+  });
+
   describe("Service Accounts", function() {
     afterEach(async () => {
       await dbManager.testDeleteAllServiceAccounts();
@@ -2599,7 +2674,7 @@ describe("ApiServer", function() {
         const accessOfServiceAccountAfter = await axios.get(`${homeUrl}/api/orgs/${oid}`, serviceAccountReqConfig);
         assert.equal(accessOfServiceAccountAfter.status, 401,
           "Service Account should not be granted access to NASA org");
-        assert.match(accessOfServiceAccountAfter.data, /invalid API key/);
+        assert.match(accessOfServiceAccountAfter.data.error, /invalid API key/);
       });
 
       // outdated service account can't do api calls
@@ -2617,7 +2692,7 @@ describe("ApiServer", function() {
         // The error is checked below in any case.
         const accessToNasa = await axios.get(`${homeUrl}/api/orgs/${oid}`, serviceAccountConfig);
         assert.equal(accessToNasa.status, 401);
-        assert.equal(accessToNasa.data, "Service Account has expired");
+        assert.equal(accessToNasa.data.error, "Service Account has expired");
       });
 
       describe("On owner disabled", function() {
@@ -2637,8 +2712,7 @@ describe("ApiServer", function() {
             // Now its service account should no longer have access to resources
             const accessToOrgAfterBan = await axios.get(`${homeUrl}/api/orgs/${oid}`, serviceAccountReqConfig);
             assert.equal(accessToOrgAfterBan.status, 403, "Service Account should no longer list NASA org");
-          }
-          finally {
+          } finally {
             // Unban chimpy so the next tests work
             await axios.post(`${homeUrl}/api/users/${chimpyId}/enable`, { name: "Ham" }, ham);
           }
@@ -2660,10 +2734,11 @@ describe("ApiServer", function() {
       if (expected === "denied") {
         assert.equal(resp.status, 403);
         assert.deepEqual(resp.data, { error: "access denied" });
-      }
-      else {
+      } else {
         assert.equal(resp.status, 200);
-        assert.deepEqual(resp.data, expected);
+        // Only the fields the caller asked about, since these tests are about documents
+        // and attachments. The api and assistant limits have their own tests.
+        assert.deepEqual(omit(resp.data, "assistant", "apiCalls"), expected);
       }
     }
 
@@ -2853,8 +2928,7 @@ describe("ApiServer", function() {
       // Assert that the response does not include the new document.
       assert.lengthOf(resp3.data, 2);
       assert.deepEqual(resp3.data[0].docs.map((doc: any) => doc.name), ["Lightweight CRM"]);
-    }
-    finally {
+    } finally {
       // Remove the 'Grist Templates' org.
       if (oid) {
         await axios.delete(`${homeUrl}/api/orgs/${oid}/force-delete`, support);

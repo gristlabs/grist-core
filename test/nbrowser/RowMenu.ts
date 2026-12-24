@@ -1,7 +1,7 @@
 import * as gu from "test/nbrowser/gristUtils";
 import { setupTestSuite } from "test/nbrowser/testUtils";
 
-import { assert, driver, Key, WebElement } from "mocha-webdriver";
+import { assert, driver, WebElement } from "mocha-webdriver";
 
 describe("RowMenu", function() {
   this.timeout(20000);
@@ -25,9 +25,7 @@ describe("RowMenu", function() {
     await firstRow.find(".test-row-menu-trigger").click();
     assert.isTrue(await gu.findOpenMenu(1000).isDisplayed());
     // close the menu
-    await driver.sendKeys(Key.ESCAPE);
-    // make sure the menu is closed
-    assert.lengthOf(await driver.findAll(".grist-floating-menu"), 0);
+    await gu.closeOpenMenu();
   }
 
   async function assertRowMenuOpensWithRightClick() {
@@ -39,7 +37,7 @@ describe("RowMenu", function() {
     // close the menu by clicking the toggle
     await toggle.click();
     // make sure the menu is closed
-    assert.lengthOf(await driver.findAll(".grist-floating-menu"), 0);
+    await driver.wait(async () => (await driver.findAll(".grist-floating-menu")).length === 0, 2000);
   }
 
   before(async () => {
@@ -67,10 +65,7 @@ describe("RowMenu", function() {
     assert.isTrue(await gu.findOpenMenu(1000).isDisplayed());
 
     // send ESC to close the menu
-    await driver.sendKeys(Key.ESCAPE);
-
-    // check that the context menu is gone
-    assert.isFalse(await driver.find(".grist-floating-menu").isPresent());
+    await gu.closeOpenMenu();
   });
 
   it("can rename headers from the selected line", async function() {
@@ -85,8 +80,10 @@ describe("RowMenu", function() {
   it("should work even when no columns are visible", async function() {
     // Previously, a bug would cause an error to be thrown instead.
     await gu.openColumnMenu({ col: 0 }, "Hide column");
+    await gu.waitForServer();
     // After hiding the first column, the second one will be the new first column.
     await gu.openColumnMenu({ col: 0 }, "Hide column");
+    await gu.waitForServer();
     await assertRowMenuOpensAndCloses();
     await assertRowMenuOpensWithRightClick();
   });

@@ -175,11 +175,7 @@ describe("Search", function() {
     await gu.waitForDocToLoad();
 
     // open the search input
-    await gu.waitToPass(async () => {
-      await gu.searchIsClosed();
-      await driver.find(".test-tb-search-icon").doClick();
-      await gu.waitToPass(gu.searchIsOpened, 500);
-    }, 1500);
+    await gu.openSearch();
 
     // click the multipage option and check it is unchecked
     await gu.waitToPass(async () => {
@@ -224,15 +220,9 @@ describe("Search", function() {
     // switch to page country language
     await gu.getPageItem(/CountryLanguage/).click();
     await gu.waitForDocToLoad();
-    await gu.waitToPass(gu.searchIsClosed);
-    await driver.sleep(100);
 
     // open search bar
-    await gu.waitToPass(async () => {
-      await gu.searchIsClosed();
-      await driver.find(".test-tb-search-icon").doClick();
-      await gu.waitToPass(gu.searchIsOpened, 500);
-    }, 1500);
+    await gu.openSearch();
 
     // type in aruba
     await gu.selectAll();
@@ -246,11 +236,7 @@ describe("Search", function() {
     await gu.waitForDocToLoad();
 
     // open search bar
-    await gu.waitToPass(async () => {
-      await gu.searchIsClosed();
-      await driver.find(".test-tb-search-icon").doClick();
-      await gu.waitToPass(gu.searchIsOpened, 500);
-    }, 1500);
+    await gu.openSearch();
 
     // click next
     await gu.waitToPass(() => driver.find(".test-tb-search-next").click());
@@ -261,5 +247,22 @@ describe("Search", function() {
       assert.equal(await gu.getActiveSectionTitle(), "CITY");
       assert.deepEqual(await getActiveCellPos(), ["2614", "Country"]);
     }, 100);
+  });
+
+  it("should support accent-insensitive search", async function() {
+    // Check that the search with diacritics finds text that has none.
+    await gu.search("Àlbûquérquè");
+    await driver.sleep(120);
+
+    assert.deepEqual(await gu.getCursorPosition(), { rowNum: 631, col: "Name" });
+    assert.include(await gu.getActiveCell().getText(), "Albuquerque");
+
+    // Check that the search without diacritics ("Quebec") matches a value that contains one ("Québec").
+    await gu.search("Quebec");
+    await driver.sleep(120);
+
+    // Check that Québec is found.
+    assert.deepEqual(await gu.getCursorPosition(), { rowNum: 941, col: "District" });
+    assert.include(await gu.getActiveCell().getText(), "Québec");
   });
 });

@@ -60,6 +60,15 @@ export interface Features {
   maxWorkspacesPerOrg?: number;   // Maximum number of workspaces allowed per org.
   // (default: unlimited)
 
+  /**
+   * Maximum number of billable members of an org, counted as getOrgBillableMemberCount does.
+   * Fewer people than it sounds: users with access only to a workspace or doc are org guests
+   * rather than members, and are limited by maxSharesPerWorkspace / maxSharesPerDoc instead,
+   * while consultants and the special users (support, anonymous, everyone) are not billable.
+   * (default: unlimited)
+   */
+  maxUsersPerOrg?: number;
+
   readOnlyDocs?: boolean;   // if set, docs can only be read, not written.
 
   snapshotWindow?: SnapshotWindow;  // if set, controls how far back snapshots are kept.
@@ -72,6 +81,9 @@ export interface Features {
   baseMaxAttachmentsBytesPerDocument?: number;  // Similar maximum for total number of bytes used
   // for attached files in a document
   maxAttachmentsBytesPerOrg?: number; // Limit across a site.
+
+  // Maximum number of api calls across a site in a calendar month (UTC).
+  maxApiCallsPerOrgMonth?: number;
 
   gracePeriodDays?: number;  // Duration of the grace period in days, before entering delete-only mode
   noGraceBanner?: boolean;   // If set, a banner is hidden, used for enterprise plans.
@@ -87,12 +99,20 @@ export interface Features {
 
   teamAuditLogs?: boolean; // Access to team-level audit logging.
 
+  automations?: boolean; // Access to automations (triggers & actions).
+
+  importFromGrist?: boolean; // Access to importing tables from another Grist document.
+
   maxNewUserInvitesPerOrg?: number; // Maximum number of site/workspace/doc invites to new users before
   // additional requests are blocked (until invited users log in or are
   // uninvited).
 
   installationEnabled?: boolean; // Allows self hosted Grist plan. Grist will generate an activation
   // key for the installation, which will unblock enterprise features.
+
+  installationFleet?: boolean;  // Allows multi-server operation (Grist Fleet). All home / doc servers will
+  // transparently proxy requests and socket connections to the correct host. Enables simple deployment and auto scaling
+  // behind a load balancer.
 
   // The following features are used for self managed Grist instance (called installation).
 
@@ -189,14 +209,11 @@ export function parseMetadata(meta: Record<string, string>): Record<string, any>
     const value = copy[key];
     if (value === "") {
       copy[key] = null;
-    }
-    else if (value === "true" || value === "false") {
+    } else if (value === "true" || value === "false") {
       copy[key] = value === "true";
-    }
-    else if (!isNaN(parseFloat(value))) {
+    } else if (!isNaN(parseFloat(value))) {
       copy[key] = parseFloat(value);
-    }
-    else if (!isNaN(parseInt(value, 10))) {
+    } else if (!isNaN(parseInt(value, 10))) {
       copy[key] = parseInt(value, 10);
     }
 

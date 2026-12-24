@@ -1,5 +1,5 @@
 import { UserAPIImpl } from "app/common/UserAPI";
-import { WebhookSubscription } from "app/server/lib/DocApi";
+import { WebhookSubscription } from "app/server/lib/DocApiTriggers";
 import { configForUser } from "test/gen-server/testUtils";
 import { serveSomething, Serving } from "test/server/customUtil";
 import { prepareDatabase } from "test/server/lib/helpers/PrepareDatabase";
@@ -38,16 +38,6 @@ async function cleanRedisDatabase() {
   await cli.quitAsync();
 }
 
-function backupEnvironmentVariables() {
-  let oldEnv: testUtils.EnvironmentSnapshot;
-  before(() => {
-    oldEnv = new testUtils.EnvironmentSnapshot();
-  });
-  after(() => {
-    oldEnv.restore();
-  });
-}
-
 const webhooksTestPort = Number(process.env.WEBHOOK_TEST_PORT || 34365);
 const webhooksTestProxyPort = Number(process.env.WEBHOOK_TEST_PROXY_PORT || 22335);
 
@@ -62,7 +52,11 @@ describe("Webhooks-Proxy", function() {
   this.timeout(30000);
   testUtils.setTmpLogLevel("debug");
   // test might override environment values, therefore we need to backup current ones to restore them later
-  backupEnvironmentVariables();
+  const oldEnv = new testUtils.EnvironmentSnapshot();
+
+  after(function() {
+    oldEnv.restore();
+  });
 
   function setupMockServers(name: string, tmpDir: string, cb: () => Promise<void>) {
     let api: UserAPIImpl;
@@ -99,7 +93,10 @@ describe("Webhooks-Proxy", function() {
   function runServerConfigurations(additionaEnvConfiguration: NodeJS.ProcessEnv, subTestCall: Function) {
     additionaEnvConfiguration = {
       ALLOWED_WEBHOOK_DOMAINS: `example.com,localhost:${webhooksTestPort}`,
-      GRIST_DATA_DIR: dataDir,
+      // The "Proxy not configured" scenario delivers directly to the loopback test server,
+      // and internal addresses are blocked by default.
+      GRIST_EGRESS_ALLOWED_INTERNAL_IPS: "127.0.0.1,::1",
+      GRIST_DATA_DIR: dataDir!,
       ...additionaEnvConfiguration,
     };
 
@@ -109,7 +106,7 @@ describe("Webhooks-Proxy", function() {
         await cleanRedisDatabase();
       }
       await prepareFilesystemDirectoryForTests(tmpDir);
-      await prepareDatabase(tmpDir);
+      await prepareDatabase(tmpDir, oldEnv);
     });
     /**
      * Doc api tests are run against three different setup:
@@ -255,8 +252,7 @@ describe("Webhooks-Proxy", function() {
           await runTestCase();
           assert.isTrue(testProxyServer.wasProxyCalled());
         });
-      }
-      else {
+      } else {
         it("Should not call proxy", async function() {
           // Run standard subscribe-modify data-check response - unsubscribe scenario, we are not mutch
           // intrested in it, only want to check if proxy was used

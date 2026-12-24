@@ -13,7 +13,7 @@ import { getGristConfig } from "app/common/urlUtils";
 
 import { Computed, Disposable, dom, DomContents, Observable, styled } from "grainjs";
 
-const t = makeT("SupportGristNudge");
+const t = makeT("SupportGristButton");
 
 /**
  * Button that nudges users to support Grist by opting in to telemetry or sponsoring on Github.
@@ -141,7 +141,7 @@ document contents. Opt out any time from the {{supportGristLink}} in the user me
   }
 
   private _markDismissed() {
-    this._appModel.dismissPopup("supportGrist", true);
+    this._appModel.dismissPopup("supportGrist");
   }
 
   private async _optInToTelemetry() {

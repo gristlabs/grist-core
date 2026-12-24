@@ -9,11 +9,12 @@ import { viewCommands } from "app/client/components/RegionFocusSwitcher";
 import { SelectionSummary } from "app/client/components/SelectionSummary";
 import { KoArray } from "app/client/lib/koArray";
 import * as tableUtil from "app/client/lib/tableUtil";
+import { testPendingViewLoads } from "app/client/lib/testPendingOps";
 import BaseRowModel from "app/client/models/BaseRowModel";
 import { ClientColumnGetters } from "app/client/models/ClientColumnGetters";
 import { DataRowModel } from "app/client/models/DataRowModel";
 import DataTableModel from "app/client/models/DataTableModel";
-import { ExtraRows } from "app/client/models/DataTableModelWithDiff";
+import { ExtraRows, isSyntheticRowId } from "app/client/models/DataTableModelWithDiff";
 import { ColumnRec } from "app/client/models/entities/ColumnRec";
 import { TableRec } from "app/client/models/entities/TableRec";
 import { ViewFieldRec } from "app/client/models/entities/ViewFieldRec";
@@ -109,7 +110,7 @@ export default class BaseView extends DisposableWithEvents {
   private _filteredRowSource: rowset.FilteredRowSource;
   private _newRowSource: rowset.RowSource;
   private _isLoading: ko.Observable<boolean>;
-  private _pendingCursorPos: CursorPos | null;
+  private _pendingCursorPos: { cursorPos: CursorPos, showFirstRowIfRowMissing: boolean } | null;
   protected _isPrinting: ko.Observable<boolean>;
 
   constructor(
@@ -133,7 +134,7 @@ export default class BaseView extends DisposableWithEvents {
 
     // TODO: but accessing by tableId identifier may be problematic when the table is renamed.
     this.tableModel = this.gristDoc.getTableModelMaybeWithDiff(this.schemaModel.tableId());
-    this.extraRows = new ExtraRows(this.schemaModel.tableId(), this.comparison?.details);
+    this.extraRows = this.tableModel.getExtraRows?.() ?? new ExtraRows();
 
     // We use a DynamicQuerySet as the underlying RowSource, with ColumnFilters applies on top of
     // it. It filters based on section linking, re-querying as needed in case of onDemand tables.
@@ -144,7 +145,17 @@ export default class BaseView extends DisposableWithEvents {
       // Assign extra row ids for any rows added in the remote (right) table or removed in the
       // local (left) table.
       const extraRowIds = this.extraRows.getExtraRows();
-      this._mainRowSource = rowset.ExtendedRowSource.create(this, this._mainRowSource, extraRowIds);
+      const extendedRowSource = rowset.ExtendedRowSource.create(this, this._mainRowSource, extraRowIds);
+      this._mainRowSource = extendedRowSource;
+      this.autoDispose(this.extraRows.changeEmitter.addListener(
+        (changeType: rowset.ChangeType, rows: number[]) => {
+          if (changeType === "add") {
+            extendedRowSource.addExtraRows(rows);
+          } else if (changeType === "remove") {
+            extendedRowSource.removeExtraRows(rows);
+          }
+        },
+      ));
     }
 
     // Rows that should temporarily be visible even if they don't match filters.
@@ -242,8 +253,7 @@ export default class BaseView extends DisposableWithEvents {
     const updateEnableAddRow = (_enableAddRow: boolean) => {
       if (_enableAddRow) {
         this.sortedRows.subscribeTo(this._newRowSource);
-      }
-      else {
+      } else {
         this.sortedRows.unsubscribeFrom(this._newRowSource);
       }
     };
@@ -253,7 +263,18 @@ export default class BaseView extends DisposableWithEvents {
     // --------------------------------------------------
     // Observables local to this view
     this._isLoading = ko.observable(true);
-    this._pendingCursorPos = this.viewSection.lastCursorPos;
+
+    testPendingViewLoads.start();
+    this.onDispose(() => {
+      if (this._isLoading.peek()) { testPendingViewLoads.end(); }
+    });
+    this.autoDispose(this._isLoading.subscribe((isLoading: boolean) => {
+      if (isLoading) { testPendingViewLoads.start(); } else { testPendingViewLoads.end(); }
+    }));
+    this._pendingCursorPos = {
+      cursorPos: this.viewSection.lastCursorPos,
+      showFirstRowIfRowMissing: true,
+    };
 
     // Initialize the cursor with the previous cursor position indices, if they exist.
     console.log("BaseView viewSection %s (%s) lastCursorPos %s", this.viewSection.getRowId(),
@@ -420,8 +441,7 @@ export default class BaseView extends DisposableWithEvents {
       this.scrollToCursor().catch(reportError);
       const selectedCell = this.viewPane.querySelector(".selected_cursor") || this.viewPane;
       buildConfirmDelete(selectedCell, onSave, rowIds.length <= 1);
-    }
-    else {
+    } else {
       return onSave().then(() => {
         if (!this.isDisposed()) {
           reportUndo(this.gristDoc, `You deleted ${rowIds.length} row${rowIds.length > 1 ? "s" : ""}.`);
@@ -437,18 +457,19 @@ export default class BaseView extends DisposableWithEvents {
    *
    * @param cursorPos - Cursor position to set to
    * @param isFromLink - Set when called as a result of cursor linking (see Cursor.setCursorPos for info)
-   * @param immediate - Avoids deferring - immediately sets the cursor pos
+   * @param showFirstRowIfRowMissing - Shows the first available row if cursor points to a missing row
    */
-  public setCursorPos(cursorPos: CursorPos, isFromLink = false, immediate = false): void {
+  public setCursorPos(
+    cursorPos: CursorPos, isFromLink = false, showFirstRowIfRowMissing = false,
+  ): void {
     if (this.isDisposed()) {
       return;
     }
-    if (!this._isLoading.peek() || immediate) {
-      this.cursor.setCursorPos(cursorPos, isFromLink);
-    }
-    else {
+    if (!this._isLoading.peek()) {
+      this._setCursorPosImmediately(cursorPos, isFromLink, showFirstRowIfRowMissing);
+    } else {
       // This is the first step; the second happens in onTableLoaded.
-      this._pendingCursorPos = cursorPos;
+      this._pendingCursorPos = { cursorPos, showFirstRowIfRowMissing };
       this.cursor.setLive(false);
     }
   }
@@ -472,6 +493,11 @@ export default class BaseView extends DisposableWithEvents {
       return;
     }
     const rowId = this.viewData.getRowId(this.cursor.rowIndex()!);
+    // Don't allow editing synthetic rows used for diff display — they don't
+    // exist in the real table, so edits would fail with a sandbox error.
+    if (isSyntheticRowId(rowId)) {
+      return;
+    }
     // LazyArrayModel row model which is also used to build the cell dom. Needed since
     // it may be used as a key to retrieve the cell dom, which is useful for editor placement.
     const lazyRow = this.getRenderedRowModel(rowId);
@@ -557,8 +583,7 @@ export default class BaseView extends DisposableWithEvents {
         // If the list is empty, filter instead by an empty value for the whole list
         filterValues = [colType === "ChoiceList" ? "" : null];
       }
-    }
-    else {
+    } else {
       if (Array.isArray(value)) {
         value = JSON.stringify(value);
       }
@@ -593,6 +618,11 @@ export default class BaseView extends DisposableWithEvents {
       });
   }
 
+  private _setCursorPosImmediately(cursorPos: CursorPos, isFromLink: boolean, showFirstRowIfRowMissing: boolean): void {
+    const fallbackCursorPos = showFirstRowIfRowMissing ? { ...cursorPos, rowId: undefined, rowIndex: 0 } : undefined;
+    this.cursor.setCursorPos(cursorPos, isFromLink, fallbackCursorPos);
+  }
+
   private _getDefaultColValues() {
     return getDefaultColValues(this.viewSection);
   }
@@ -610,8 +640,7 @@ export default class BaseView extends DisposableWithEvents {
       }
       Object.assign(colValues, action[2]);
       return [action[0], rowIds, colValues];
-    }
-    else {
+    } else {
       return action;
     }
   }
@@ -667,19 +696,16 @@ export default class BaseView extends DisposableWithEvents {
     if (type === "Text" || type === "Any") {
       // Use document timezone. Don't forget to use uppercase HH for 24-hour time.
       value = moment.tz(now, docTimezone).format("YYYY-MM-DD" + (withTime ? " HH:mm:ss" : ""));
-    }
-    else if (type === "Date") {
+    } else if (type === "Date") {
       // Get UTC midnight for the current date (as seen in docTimezone). This is a bit confusing. If
       // it's "2019-11-14 23:30 -05:00", then it's "2019-11-15 04:30" in UTC. Since we measure time
       // from Epoch UTC, we want the UTC time to have the correct date, so need to add the offset
       // (-05:00) to get "2019-11-14 23:30" in UTC, and then round down to midnight.
       const offsetMinutes = moment.tz(now, docTimezone).utcOffset();
       value = roundDownToMultiple(now / 1000 + offsetMinutes * 60, 24 * 3600);
-    }
-    else if (type === "DateTime") {
+    } else if (type === "DateTime") {
       value = now / 1000;
-    }
-    else {
+    } else {
       // Ignore the shortcut when in a column of an inappropriate type.
       return;
     }
@@ -714,8 +740,7 @@ export default class BaseView extends DisposableWithEvents {
           return rowId;
         })
         .finally(() => !this.isDisposed() && this.cursor.setLive(true));
-    }
-    else {
+    } else {
       const rowId = editRowModel.getRowId();
       // We are editing the floating "edit" rowModel, but to ensure that we see data in the main view
       // (when the editor closes), we immediately update the main view's rowModel, if such exists.
@@ -797,8 +822,7 @@ export default class BaseView extends DisposableWithEvents {
           actions: actions as DocAction[],
         }).catch(reportError);
         throw new MutedError();
-      }
-      else {
+      } else {
         throw ex;
       }
     });
@@ -823,7 +847,9 @@ export default class BaseView extends DisposableWithEvents {
   protected onTableLoaded() {
     // Complete the setting of a pending cursor position (see setCursorPos() for the first half).
     if (this._pendingCursorPos) {
-      this.setCursorPos(this._pendingCursorPos, false, true);
+      this._setCursorPosImmediately(
+        this._pendingCursorPos.cursorPos, false, this._pendingCursorPos.showFirstRowIfRowMissing,
+      );
       this._pendingCursorPos = null;
     }
     this._isLoading(false);
@@ -860,6 +886,14 @@ export default class BaseView extends DisposableWithEvents {
    */
   public prepareToPrint(onOff: boolean): void {
     this._isPrinting(onOff);
+  }
+
+  /**
+   * Announces the currently focused item in the view to screen readers.
+   * This is called by the grist document when the view becomes the focused one.
+   * Derived views may override.
+   */
+  public announceCurrentItem(): void {
   }
 
   /**
@@ -963,8 +997,7 @@ export default class BaseView extends DisposableWithEvents {
       // If all values in a column are censored, remove this column,
       if (columns[colId].every(gristTypes.isCensored)) {
         delete columns[colId];
-      }
-      else {
+      } else {
         // else remove only censored values
         columns[colId].forEach((val, i) => {
           if (gristTypes.isCensored(val)) {

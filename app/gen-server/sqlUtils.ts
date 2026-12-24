@@ -86,6 +86,23 @@ export function makeJsonArray(dbType: DatabaseType, content: string): string {
 }
 
 /**
+ * Return SQL for testing whether a field of a json column is true, for use as a query
+ * condition.  The result is false rather than null when the column is null or the field is
+ * absent, so that it behaves sensibly under negation.
+ */
+export function jsonFieldIsTrue(dbType: DatabaseType, column: string, field: string): string {
+  switch (dbType) {
+    case "postgres":
+      return `coalesce((${column}->>'${field}') = 'true', false)`;
+    // Sqlite stores json as text, and json_extract reads a json true as 1.
+    case "sqlite":
+      return `coalesce(json_extract(${column}, '$.${field}') = 1, 0)`;
+    default:
+      throw new Error(`jsonFieldIsTrue not implemented for ${dbType}`);
+  }
+}
+
+/**
  * Convert a json value returned by the database into a javascript
  * object.  For postgres, the value is already unpacked, but for sqlite
  * it is a string.
@@ -132,6 +149,26 @@ export function datetime(dbType: DatabaseType) {
       return "datetime";
     default:
       throw new Error(`now not implemented for ${dbType}`);
+  }
+}
+
+/**
+ * Apply a pessimistic write-lock ("SELECT ... FOR UPDATE") where the backend has row locks.
+ * On sqlite there are none, but all transactions are globally serialized (see TypeORMPatches),
+ * so the lock is neither available nor needed. Postgres and sqlite are the only supported
+ * backends; any other throws rather than silently writing without a lock.
+ */
+export function lockForUpdate<T extends ObjectLiteral>(
+  dbType: DatabaseType,
+  query: SelectQueryBuilder<T>,
+): SelectQueryBuilder<T> {
+  switch (dbType) {
+    case "postgres":
+      return query.setLock("pessimistic_write");
+    case "sqlite":
+      return query;
+    default:
+      throw new Error(`lockForUpdate not implemented for ${dbType}`);
   }
 }
 
@@ -183,8 +220,7 @@ export async function getRawAndEntities<T extends ObjectLiteral>(rawQueryBuilder
       entities,
       raw,
     };
-  }
-  finally {
+  } finally {
     // This is how the QueryBuilder <-> QueryRunner relationship is managed in TypeORM code.
     if (queryRunner !== runnerSource.queryRunner) {
       await queryRunner.release();

@@ -47,7 +47,11 @@ export class ActionCounter extends dispose.Disposable {
   // The offset to the count at the marked actionNum, or 0.
   private _countOffset: number;
 
+  private _docData: DocData;
+
   public create(log: MinimalActionGroup[], docData: DocData) {
+    this._docData = docData;
+
     // Initialize counters and stats.
     this.count = Observable.create(this, 0);
     this.countFromMark = Observable.create(this, 0);
@@ -55,7 +59,7 @@ export class ActionCounter extends dispose.Disposable {
     this.isUndoBlocked = Computed.create(
       this,
       this.countFromMark,
-      (_, count) => this._actionNumMark ? count <= 0 : false,
+      (_, count) => this._actionNumMark ? typeof count === "number" && count <= 0 : false,
     );
     this._counted = new Set();
     this._actionNumList = [];
@@ -100,6 +104,12 @@ export class ActionCounter extends dispose.Disposable {
     this._setCount();
   }
 
+  public setMarkToBaseAction() {
+    const docSettings = this._docData.docSettings();
+    const state = docSettings.baseAction;
+    this.setMark(state);
+  }
+
   // Process an action, updating the count.
   public pushAction(action: MinimalActionGroup) {
     if (action.isUndo) {
@@ -107,8 +117,7 @@ export class ActionCounter extends dispose.Disposable {
         // Undoing an action we counted, so update count.
         this._changeCount(-1);
       }
-    }
-    else {
+    } else {
       this._countAction(action);
       this._changeCount(+1);
     }

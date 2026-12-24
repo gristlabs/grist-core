@@ -73,6 +73,13 @@ export function isAddTable(act: DocAction): act is AddTable { return act[0] === 
 export function isRemoveTable(act: DocAction): act is RemoveTable { return act[0] === "RemoveTable"; }
 export function isRenameTable(act: DocAction): act is RenameTable { return act[0] === "RenameTable"; }
 
+export interface AddTableRetValue {
+  table_id: string;
+  id: number;
+  columns: string[];
+  views: object[];
+}
+
 const SCHEMA_ACTIONS = new Set(["AddTable", "RemoveTable", "RenameTable", "AddColumn",
   "RemoveColumn", "RenameColumn", "ModifyColumn"]);
 
@@ -129,9 +136,14 @@ export function getRowIds(action: DataAction): number | number[];
 export function getRowIds(action: DataAction): number | number[] { return action[2]; }
 
 // Returns the row ids in a DataAction as a list, even if the action is not a bulk action.
+// A bulk action already carries a list; a single-row action wraps its one rowId to a
+// one-element list. This is purely defensive normalization so every caller can iterate:
+// a stored DataAction always carries real numeric ids (the data engine fills in any
+// null/negative auto-assign placeholder before the action is recorded), so `null` is not
+// expected to reach here.
 export function getRowIdsFromDocAction(action: DataAction): number[] {
   const ids = action[2];
-  return (typeof ids === "number") ? [ids] : ids;
+  return Array.isArray(ids) ? ids : [ids];
 }
 
 // Returns colValues from a DataAction other than a remove action (which doesn't have colValues).
@@ -280,8 +292,7 @@ export function getColValuesFromDocAction(docAction: RemoveRecord | BulkRemoveRe
   if (!cellValues) { return undefined; }
   if (Array.isArray(docAction[2])) {
     return cellValues as CellValue[];
-  }
-  else {
+  } else {
     return [cellValues as CellValue];
   }
 }
@@ -296,32 +307,28 @@ export function* getSingleAction(a: DataAction): Iterable<SingleDataAction | Rep
     for (let i = 0; i < rowIds.length; i++) {
       yield ["AddRecord", tableId, rowIds[i], getRowFromBulkColValues(colValues, i)];
     }
-  }
-  else if (isBulkRemoveRecord(a)) {
+  } else if (isBulkRemoveRecord(a)) {
     const [, tableId, rowIds] = a;
     for (const rowId of rowIds) {
       yield ["RemoveRecord", tableId, rowId];
     }
-  }
-  else if (isBulkUpdateRecord(a)) {
+  } else if (isBulkUpdateRecord(a)) {
     const [, tableId, rowIds, colValues] = a;
     for (let i = 0; i < rowIds.length; i++) {
       yield ["UpdateRecord", tableId, rowIds[i], getRowFromBulkColValues(colValues, i)];
     }
-  }
-  else if (a[0] === "TableData" || a[0] === "ReplaceTableData") {
+  } else if (a[0] === "TableData" || a[0] === "ReplaceTableData") {
     const [actionName, tableId, rowIds, colValues] = a;
     for (let i = 0; i < rowIds.length; i++) {
       yield [actionName, tableId, [rowIds[i]],
         Object.fromEntries(Object.entries(colValues).map(([colId, values]) => [colId, [values[i]]])),
       ];
     }
-  }
-  else {
+  } else {
     yield a;
   }
 }
 
-function getRowFromBulkColValues(colValues: BulkColValues, idx: number): ColValues {
+export function getRowFromBulkColValues(colValues: BulkColValues, idx: number): ColValues {
   return Object.fromEntries(Object.entries(colValues).map(([colId, values]) => [colId, values[idx]]));
 }

@@ -20,6 +20,7 @@ describe("UndoJumps.ntest", function() {
     let cell = gu.getCell(pos);
     await cell.click();
     assert.equal(await cell.text(), text);
+    await gu.waitAppFocus();
   }
 
   async function getSectionAndCursor() {
@@ -64,8 +65,7 @@ describe("UndoJumps.ntest", function() {
     let cell = gu.getDetailCell("Name", 20);
     await cell.click();
     assert.equal(await cell.text(), "Santafé de Bogotá");
-    await gu.sendKeys("det-update", $.ENTER);
-    await gu.waitForServer();
+    await gu.enterCell("det-update");
 
     // Switch to different view (Country), scroll to bottom and add a record (row 240, col 2).
     await gu.actions.selectTabView("Country");

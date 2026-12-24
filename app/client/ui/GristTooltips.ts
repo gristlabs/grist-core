@@ -57,7 +57,11 @@ export type Tooltip =
   "formFraming" |
   "formUrlValues" |
   "rowHeight" |
-  "suggestions"
+  "rowIds" |
+  "suggestions" |
+  "editorsOwnerLikeDataAccess" |
+  "widgetCreator" |
+  "tableSync"
   ;
 
 export type TooltipContentFunc = (...domArgs: DomElementArg[]) => DomContents;
@@ -77,6 +81,13 @@ export const GristTooltips: Record<Tooltip, TooltipContentFunc> = {
     ),
     dom("div",
       cssLink({ href: commonUrls.helpTriggerFormulas, target: "_blank" }, t("Learn more.")),
+    ),
+    ...args,
+  ),
+  tableSync: (...args: DomElementArg[]) => cssTooltipContent(
+    dom("div", t("Use tables from other documents and keep them in sync.")),
+    dom("div",
+      cssLink({ href: commonUrls.helpSyncedTables, target: "_blank" }, t("Learn more.")),
     ),
     ...args,
   ),
@@ -251,6 +262,13 @@ and be careful when clicking embedded links. Report malicious forms to [{{mail}}
     t("Set the maximum number of lines for multi-line text."),
     ...args,
   ),
+  rowIds: (...args: DomElementArg[]) => cssTooltipContent(
+    dom("div", t("Row IDs are stable and unique numeric identifiers, used by reference columns to identify records.")),
+    dom("div",
+      cssLink({ href: commonUrls.helpUnderstandingReferenceColumns, target: "_blank" }, t("Learn more.")),
+    ),
+    ...args,
+  ),
   suggestions: () => cssTooltipContent(
     cssMarkdownSpan(
       t(
@@ -264,6 +282,19 @@ to be reviewed by the document owner prior to integration.",
           link: commonUrls.helpSuggestions,
         },
       )),
+  ),
+  editorsOwnerLikeDataAccess: (...args: DomElementArg[]) => cssTooltipContent(
+    t("Editors can edit structure, so they, like Owners, may bypass table and column access \
+rules and read and change any data in this document. Turn off structure editing in Access Rules to limit them."),
+    ...args,
+  ),
+  widgetCreator: (...args: DomElementArg[]) => cssTooltipContent(
+    dom("div", t("This widget is one file of HTML and JavaScript, saved in this document. \
+It reads the rows of the table you pick.")),
+    dom("div",
+      cssLink({ href: commonUrls.helpWidgetCreator, target: "_blank" }, t("Learn more.")),
+    ),
+    ...args,
   ),
 };
 
@@ -348,7 +379,7 @@ including summary tables and tables not included in page layouts.")),
     title: () => t("Pinning Filters"),
     content: (...args: DomElementArg[]) => cssTooltipContent(
       dom("div", t("Pinned filters are displayed as buttons above the widget.")),
-      dom("div", t("Unpin to hide the the button while keeping the filter.")),
+      dom("div", t("Unpin to hide the button while keeping the filter.")),
       dom("div", cssLink({ href: commonUrls.helpFilterButtons, target: "_blank" }, t("Learn more."))),
       ...args,
     ),

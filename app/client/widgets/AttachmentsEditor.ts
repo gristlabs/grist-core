@@ -2,8 +2,9 @@
 
 // Grist client libs
 import { DocComm } from "app/client/components/DocComm";
+import { FocusLayer } from "app/client/lib/FocusLayer";
 import { makeT } from "app/client/lib/localization";
-import { selectFiles, uploadFiles } from "app/client/lib/uploads";
+import { checkBrowserUploadSizeLimit, selectPicker } from "app/client/lib/uploads";
 import { DocData } from "app/client/models/DocData";
 import { MetaTableData } from "app/client/models/TableData";
 import { basicButton, basicButtonLink, cssButtonGroup } from "app/client/ui2018/buttons";
@@ -15,9 +16,10 @@ import { IModalControl, modal } from "app/client/ui2018/modals";
 import { renderFileType } from "app/client/widgets/AttachmentsWidget";
 import { FieldOptions, NewBaseEditor } from "app/client/widgets/NewBaseEditor";
 import { CellValue } from "app/common/DocActions";
-import { clamp, encodeQueryParams } from "app/common/gutil";
+import { clamp } from "app/common/gutil";
 import { SingleCell } from "app/common/TableData";
 import { UploadResult } from "app/common/uploads";
+import { DocAPI } from "app/common/UserAPI";
 
 import { dom, LiveIndex, makeLiveIndex, styled } from "grainjs";
 import { MutableObsArray, obsArray, ObsArray, observable, Observable } from "grainjs";
@@ -54,6 +56,7 @@ interface Attachment {
  */
 export class AttachmentsEditor extends NewBaseEditor {
   private _attachmentsTable: MetaTableData<"_grist_Attachments">;
+  private _docApi: DocAPI;
   private _docComm: DocComm;
 
   private _rowIds: MutableObsArray<number>;
@@ -78,6 +81,10 @@ export class AttachmentsEditor extends NewBaseEditor {
 
     this._attachmentsTable = docData.getMetaTable("_grist_Attachments");
     this._docComm = docData.docComm;
+    // View-as-aware so preview/download URLs respect ACLs. Harmless on the upload path: /uploads
+    // is access-agnostic, and the real gating is on the WebSocket calls that follow.
+    this._docApi = options.gristDoc.appModel.api.getDocAPI(options.gristDoc.docId(),
+      { propagateViewAs: true });
 
     this._rowIds = obsArray(Array.isArray(cellValue) ? cellValue.slice(1) as number[] : []);
     this._attachments = computedArray(this._rowIds, (val: number): Attachment => {
@@ -179,7 +186,9 @@ export class AttachmentsEditor extends NewBaseEditor {
               ),
               dom.maybe(this._selected, () =>
                 cssButton(cssButtonIcon("Remove"), t("Delete"),
-                  dom.on("click", () => this._remove()),
+                  // Removing replaces or removes this button, which drops the focus. Take it back
+                  // right away so that the next key reaches the editor.
+                  dom.on("click", (ev, elem) => { this._remove(); FocusLayer.grabFocus(elem); }),
                   testId("pw-remove"),
                 ),
               ),
@@ -219,13 +228,11 @@ export class AttachmentsEditor extends NewBaseEditor {
     filename: string,
     inline?: boolean,
   ): string {
-    return this._docComm.docUrl("attachment") + "?" + encodeQueryParams({
-      ...this._docComm.getUrlParams(),
+    return this._docApi.getAttachmentDownloadUrl(attId, {
       name: filename,
-      ...cell,
-      maybeNew: 1,  // The attachment may be uploaded by the user but not stored in the cell yet.
-      attId,
-      ...(inline ? { inline: 1 } : {}),
+      cell: cell ?? undefined,
+      maybeNew: true,
+      inline,
     });
   }
 
@@ -241,20 +248,21 @@ export class AttachmentsEditor extends NewBaseEditor {
 
   private async _select(): Promise<void> {
     try {
-      const uploadResult = await selectFiles({
-        docWorkerUrl: this._docComm.docWorkerUrl,
-        multiple: true,
-        sizeLimit: "attachment",
-      }, (progress) => {
-        if (progress === 0) {
-          this._isUploading.set(true);
-        }
-      },
-      );
+      const files = await selectPicker({ multiple: true });
+      if (!files.length) { return; }
+      checkBrowserUploadSizeLimit(files, "attachment");
+      const uploadResult = await this._docApi.upload(files, {
+        onProgress: (progress) => {
+          if (progress === 0) {
+            this._isUploading.set(true);
+          }
+        },
+      });
+      if (this.isDisposed()) { return; }
       this._isUploading.set(false);
       return this._add(uploadResult);
-    }
-    catch (error) {
+    } catch (error) {
+      if (this.isDisposed()) { return; }
       this._isUploading.set(false);
       throw error;
     }
@@ -262,19 +270,20 @@ export class AttachmentsEditor extends NewBaseEditor {
 
   private async _upload(files: FileList): Promise<void> {
     try {
-      const uploadResult = await uploadFiles(
-        Array.from(files),
-        { docWorkerUrl: this._docComm.docWorkerUrl, sizeLimit: "attachment" },
-        (progress) => {
+      const fileArray = Array.from(files);
+      checkBrowserUploadSizeLimit(fileArray, "attachment");
+      const uploadResult = await this._docApi.upload(fileArray, {
+        onProgress: (progress) => {
           if (progress === 0) {
             this._isUploading.set(true);
           }
         },
-      );
+      });
+      if (this.isDisposed()) { return; }
       this._isUploading.set(false);
       return this._add(uploadResult);
-    }
-    catch (error) {
+    } catch (error) {
+      if (this.isDisposed()) { return; }
       this._isUploading.set(false);
       throw error;
     }
@@ -283,6 +292,7 @@ export class AttachmentsEditor extends NewBaseEditor {
   private async _add(uploadResult: UploadResult | null): Promise<void> {
     if (!uploadResult) { return; }
     const rowIds = await this._docComm.addAttachments(uploadResult.uploadId);
+    if (this.isDisposed()) { return; }
     const len = this._rowIds.get().length;
     if (rowIds.length > 0) {
       this._rowIds.push(...rowIds);
@@ -303,24 +313,19 @@ function renderContent(att: Attachment | null, readonly: boolean): HTMLElement {
       readonly ? null : cssDetails(t("Drop files here to attach.")),
       ...commonArgs,
     );
-  }
-  else if (att.hasPreview) {
+  } else if (att.hasPreview) {
     return dom("img", dom.attr("src", att.url), ...commonArgs);
-  }
-  else if (att.fileType.startsWith("video/")) {
+  } else if (att.fileType.startsWith("video/")) {
     return dom("video", dom.attr("src", att.inlineUrl), { autoplay: false, controls: true }, ...commonArgs);
-  }
-  else if (att.fileType.startsWith("audio/")) {
+  } else if (att.fileType.startsWith("audio/")) {
     return dom("audio", dom.attr("src", att.inlineUrl), { autoplay: false, controls: true }, ...commonArgs);
-  }
-  else if (att.fileType.startsWith("text/") || att.fileType === "application/json") {
+  } else if (att.fileType.startsWith("text/") || att.fileType === "application/json") {
     // Rendering text/html is risky. Things like text/plain and text/csv we could render though,
     // but probably not using object tag (which needs work to look acceptable).
     return dom("div", ...commonArgs,
       cssWarning(cssContent.cls(""), renderFileType(att.filename.get(), att.fileIdent),
         cssDetails(t("Preview not available."))));
-  }
-  else {
+  } else {
     // Setting 'type' attribute is important to avoid a download prompt from Chrome.
     return dom("object", { type: att.fileType }, dom.attr("data", att.inlineUrl), ...commonArgs,
       cssWarning(cssContent.cls(""), renderFileType(att.filename.get(), att.fileIdent),

@@ -1,14 +1,17 @@
 import { ApiError } from "app/common/ApiError";
 import { isAffirmative } from "app/common/gutil";
 import { FullUser } from "app/common/LoginSessionAPI";
-import { BasicRole } from "app/common/roles";
+import { checkSubdomainValidity } from "app/common/orgNameUtils";
+import { BasicRole, OWNER } from "app/common/roles";
 import * as SATypes from "app/common/ServiceAccountTypes";
 import ServiceAccountTI from "app/common/ServiceAccountTypes-ti";
-import { DOCTYPE_NORMAL,
+import { AccountInfo,
+  DOCTYPE_NORMAL,
   DOCTYPE_TEMPLATE,
   DOCTYPE_TUTORIAL,
   OrganizationProperties,
-  PermissionDelta } from "app/common/UserAPI";
+  PermissionDelta,
+  PersonalSiteUsage } from "app/common/UserAPI";
 import { Document } from "app/gen-server/entity/Document";
 import { Organization } from "app/gen-server/entity/Organization";
 import { User } from "app/gen-server/entity/User";
@@ -18,16 +21,18 @@ import { DocumentAccessChanges, OrgAccessChanges, PreviousAndCurrent,
   QueryResult, WorkspaceAccessChanges } from "app/gen-server/lib/homedb/Interfaces";
 import { Permissions } from "app/gen-server/lib/Permissions";
 import { appSettings } from "app/server/lib/AppSettings";
+import { addAssistantConfigToDoc, getAssistantOrgConfig } from "app/server/lib/Assistant";
 import { getAuthorizedUserId, getUserId, getUserProfiles, RequestWithLogin } from "app/server/lib/Authorizer";
 import { getSessionUser, linkOrgWithEmail } from "app/server/lib/BrowserSession";
 import { expressWrap } from "app/server/lib/expressWrap";
 import { RequestWithOrg } from "app/server/lib/extractOrg";
 import { GristServer } from "app/server/lib/GristServer";
 import { getCookieDomain } from "app/server/lib/gristSessions";
-import { getTemplateOrg } from "app/server/lib/gristSettings";
+import { getCanAnyoneCreateOrgs, getPersonalOrgsEnabled, getTemplateOrg } from "app/server/lib/gristSettings";
 import log from "app/server/lib/log";
 import { clearSessionCacheIfNeeded, getDocScope, getScope, integerParam,
   isParameterOn, optStringParam, sendOkReply, sendReply, stringParam } from "app/server/lib/requestUtils";
+import { billingMonthlyApiUsageKey } from "app/server/lib/usageKeys";
 
 import * as crypto from "crypto";
 
@@ -35,6 +40,7 @@ import * as cookie from "cookie";
 import { Request } from "express";
 import * as express from "express";
 import pick from "lodash/pick";
+import * as moment from "moment";
 import * as t from "ts-interface-checker";
 
 const ALLOW_DEPRECATED_BARE_ORG_DELETE = appSettings.section("api").flag("allowBareOrgDelete").readBool({
@@ -54,8 +60,7 @@ function validateStrict(checker: t.Checker): express.RequestHandler {
   return (req, res, next) => {
     try {
       checker.strictCheck(req.body);
-    }
-    catch (err) {
+    } catch (err) {
       log.warn(`Error during api call to ${req.path}: Invalid payload: ${String(err)}`);
       throw new ApiError("Invalid payload", 400, { userError: String(err) });
     }
@@ -95,8 +100,7 @@ export function getOrgKey(req: Request): string | number {
   }
   if (!orgKey) {
     throw new ApiError("No organization chosen", 400);
-  }
-  else if (/^\d+$/.test(orgKey)) {
+  } else if (/^\d+$/.test(orgKey)) {
     return parseInt(orgKey, 10);
   }
   return orgKey;
@@ -147,17 +151,19 @@ export class ApiServer {
   }
 
   private _addEndpoints(): void {
+    // Add middleware that permits OAuth tokens on some endpoints (when OAuth support is present).
+    this._gristServer.create.addOAuthMiddleware(this._app, ["home"]);
+
     const requireInstallAdmin = this._gristServer.getInstallAdmin().getMiddlewareRequireAdmin();
 
     // GET /api/orgs
     // Get all organizations user may have some access to.
     this._app.get("/api/orgs", expressWrap(async (req, res) => {
-      const userId = getUserId(req);
-      const domain = getOrgFromRequest(req);
-      const merged = Boolean(req.query.merged);
+      const scope = getScope(req);
+      const merged = isParameterOn(req.query.merged);
       const query = merged ?
-        await this._dbManager.getMergedOrgs(userId, userId, domain) :
-        await this._dbManager.getOrgs(userId, domain);
+        await this._dbManager.getMergedOrgs(scope) :
+        await this._dbManager.getOrgs(scope);
       return sendReply(req, res, query);
     }));
 
@@ -201,7 +207,14 @@ export class ApiServer {
       // Don't let anonymous users end up owning organizations, it will be confusing.
       // Maybe if the user has presented credentials this would be ok - but addOrg
       // doesn't have access to that information yet, so punting on this.
-      // TODO: figure out who should be allowed to create organizations
+
+      if (!getCanAnyoneCreateOrgs()) {
+        const isAdmin = await this._gristServer.getInstallAdmin().isAdminReq(req);
+        if (!isAdmin) {
+          throw new ApiError("Only admins can create new teams", 403);
+        }
+      }
+
       const userId = getAuthorizedUserId(req);
       const org = await addOrg(this._dbManager, userId, req.body);
       this._logCreateSiteEvents(req, org);
@@ -232,8 +245,7 @@ export class ApiServer {
     this._app.delete("/api/orgs/:oid", expressWrap(async (req, res) => {
       if (ALLOW_DEPRECATED_BARE_ORG_DELETE) {
         await this._deleteOrg(req, res, "force-delete");
-      }
-      else {
+      } else {
         throw new ApiError(
           "This endpoint is no longer supported. Use DELETE /api/orgs/:oid/:name instead.",
           410,
@@ -277,8 +289,7 @@ export class ApiServer {
       if (isParameterOn(req.query.permanent)) {
         await this._hardDeleteWorkspace(req, wsId);
         return sendReply(req, res, { status: 200, data: wsId });
-      }
-      else {
+      } else {
         const { data } = await this._dbManager.softDeleteWorkspace(getScope(req), wsId);
         if (data) { this._logRemoveWorkspaceEvents(req, data); }
         return sendOkReply(req, res);
@@ -391,6 +402,7 @@ export class ApiServer {
     // Get information about a document.
     this._app.get("/api/docs/:did", expressWrap(async (req, res) => {
       const query = await this._dbManager.getDoc(req);
+      await addAssistantConfigToDoc(this._dbManager, query);
       return sendOkReply(req, res, query);
     }));
 
@@ -454,7 +466,12 @@ export class ApiServer {
     // Get user's profile
     this._app.get("/api/profile/user", expressWrap(async (req, res) => {
       const fullUser = await this._getFullUser(req);
-      return sendOkReply(req, res, fullUser, { allowedFields: new Set(["allowGoogleLogin"]) });
+      // Limit credentials to mostly public info.
+      if ((req as RequestWithLogin).authSession?.credential) {
+        return sendOkReply(req, res, pick(fullUser, "email", "name", "picture", "ref", "locale"));
+      }
+      const result: AccountInfo = { ...fullUser, personalSite: await this._getPersonalSiteUsage(req) };
+      return sendOkReply(req, res, result, { allowedFields: new Set(["allowGoogleLogin"]) });
     }));
 
     // POST /api/profile/user/name
@@ -526,12 +543,13 @@ export class ApiServer {
     }));
 
     this._app.post("/api/users/:userId/disable", requireInstallAdmin, expressWrap(async (req, res) => {
-      await this._changeUserDisabledDate(req, new Date());
+      const reason = optStringParam(req.body.reason, "reason");
+      await this._changeUserDisablement(req, new Date(), reason);
       await sendOkReply(req, res);
     }));
 
     this._app.post("/api/users/:userId/enable", requireInstallAdmin, expressWrap(async (req, res) => {
-      await this._changeUserDisabledDate(req, null);
+      await this._changeUserDisablement(req, null);
       await sendOkReply(req, res);
     }));
 
@@ -542,8 +560,7 @@ export class ApiServer {
         const userId = getUserId(req);
         const apiKey = await this._dbManager.getApiKey(userId);
         res.status(200).send(apiKey);
-      }
-      catch (e) {
+      } catch (e) {
         throw new ApiError(e, 400);
       }
     }));
@@ -566,8 +583,7 @@ export class ApiServer {
         const user = await this._dbManager.deleteApiKey(userId);
         this._logDeleteUserAPIKeyEvents(req, user);
         res.sendStatus(200);
-      }
-      catch (e) {
+      } catch (e) {
         throw new ApiError(e, 400);
       }
     }));
@@ -580,7 +596,35 @@ export class ApiServer {
       const org = domain ? (await this._withPrivilegedViewForUser(
         domain, req, scope => this._dbManager.getOrg(scope, domain),
       )) : null;
-      const orgError = (org?.errMessage) ? { error: org.errMessage, status: org.status } : undefined;
+      let orgError = (org?.errMessage) ? { error: org.errMessage, status: org.status } : undefined;
+      if (!domain && !fullUser.anonymous && !getPersonalOrgsEnabled()) {
+        orgError = { error: "Personal orgs are disabled and no team site is available", status: 404 };
+      }
+      if (org?.data?.billingAccount) {
+      // Flatten features into single object for client side code that is using BillingAccount client side model.
+        org.data.billingAccount.features = org.data.billingAccount.getEffectiveFeatures();
+        // Report the member count when the plan caps it, so the client can warn as the site
+        // approaches the cap rather than only failing when someone is added.
+        const userLimit = await this._dbManager.getUserLimitStatus(org.data);
+        if (org.data.access === OWNER || org.data.billingAccount.isManager) {
+          // The number itself is billing detail, and goes only to those who can act on it.
+          org.data.billableMemberCount = userLimit?.count;
+          // Report the api calls made this month, so a banner on any page can warn before a
+          // script stops working.
+          org.data.apiUsage = (await this._getApiCallsUsage(org.data)).apiCalls;
+        }
+        // Why the site's documents are held read-only, if they are. Handing over the count
+        // keeps this to the one lookup made above.
+        org.data.readOnlyReason = await this._dbManager.getSiteReadOnlyReason(org.data, { userLimit });
+      }
+      if (org?.data) {
+        // The site's own assistant settings, which every user on the site needs, so unlike the
+        // billing figures above they are not held back from non-owners. Left absent when the
+        // site decided nothing.
+        // The id, not the domain: a team org need not have a domain at all.
+        const assistant = await getAssistantOrgConfig(this._dbManager, org.data.id, getUserId(req));
+        if (assistant) { org.data.aiAssistant = assistant; }
+      }
       return sendOkReply(req, res, {
         user: { ...fullUser,
           helpScoutSignature: helpScoutSign(fullUser.email),
@@ -609,8 +653,7 @@ export class ApiServer {
         linkOrgWithEmail(mreq.session, req.body.email, domain);
         clearSessionCacheIfNeeded(req, { sessionID: mreq.sessionID });
         return sendOkReply(req, res, { email });
-      }
-      catch (e) {
+      } catch (e) {
         throw new ApiError("email not available", 403);
       }
     }));
@@ -619,13 +662,20 @@ export class ApiServer {
     // Returns all user profiles (with ids) and all orgs they can access.
     // Flattens personal orgs into a single org.
     this._app.get("/api/session/access/all", expressWrap(async (req, res) => {
-      const domain = getOrgFromRequest(req);
-      const users = getUserProfiles(req);
-      const userId = getUserId(req);
-      const orgs = await this._dbManager.getMergedOrgs(userId, users, domain);
+      const scope = { ...getScope(req), users: getUserProfiles(req) };
+      const orgs = await this._dbManager.getMergedOrgs(scope);
       if (orgs.errMessage) { throw new ApiError(orgs.errMessage, orgs.status); }
+      // Annotate only the caller's own personal site, as it's the only site where this value is needed.
+      // Any other sites would be wasted lookups.
+      const personalOrg = orgs.data?.find(org => Boolean(org.owner));
+      if (personalOrg) {
+        const aiAssistant = await getAssistantOrgConfig(
+          this._dbManager, this._dbManager.mergedOrgDomain(), getUserId(req),
+        );
+        if (aiAssistant) { personalOrg.aiAssistant = aiAssistant; }
+      }
       return sendOkReply(req, res, {
-        users: await this._dbManager.completeProfiles(users),
+        users: await this._dbManager.completeProfiles(scope.users),
         orgs: orgs.data,
       });
     }));
@@ -643,6 +693,23 @@ export class ApiServer {
       const { data, ...result } = await this._dbManager.deleteUser(getScope(req), userIdToDelete, req.body.name);
       if (data) { this._logDeleteUserEvents(req, data); }
       return sendReply(req, res, result);
+    }));
+
+    // POST /api/domains/check
+    // Validates a subdomain and checks whether it is available.
+    // Returns { valid, available } — never throws for validation/availability failures.
+    this._app.post("/api/domains/check", expressWrap(async (req, res) => {
+      void getAuthorizedUserId(req); // Require authorization (not anonymous user)
+      const { domain } = req.body;
+      if (!domain) { throw new ApiError("domain required", 400); }
+      let valid = true;
+      try {
+        checkSubdomainValidity(domain);
+      } catch {
+        valid = false;
+      }
+      const available = valid ? await this._dbManager.isDomainAvailable(domain) : false;
+      return sendOkReply(req, res, { valid, available });
     }));
 
     if (isAffirmative(process.env.GRIST_ENABLE_SERVICE_ACCOUNTS)) {
@@ -809,8 +876,7 @@ export class ApiServer {
       await doom.deleteOrg(org.id);
       this._logDeleteSiteEvents(req, org);
       return sendReply(req, res, { status: 200, data: org.id });
-    }
-    catch (e) {
+    } catch (e) {
       this._logDeleteSiteEvents(req, org, String(e));
       throw e;
     }
@@ -818,13 +884,12 @@ export class ApiServer {
 
   private async _getFullUser(req: Request, options: { includePrefs?: boolean } = {}): Promise<FullUser> {
     const mreq = req as RequestWithLogin;
-    const userId = getUserId(mreq);
+    const { userId, org } = getScope(mreq);
     const user = await this._dbManager.getUser(userId, options);
     if (!user) { throw new ApiError("unable to find user", 400); }
 
     const fullUser = this._dbManager.makeFullUser(user);
-    const domain = getOrgFromRequest(mreq);
-    const sessionUser = getSessionUser(mreq.session, domain || "", fullUser.email);
+    const sessionUser = getSessionUser(mreq.session, org || "", fullUser.email);
     const loginMethod = sessionUser?.profile ? sessionUser.profile.loginMethod : undefined;
     const allowGoogleLogin = user.options?.allowGoogleLogin ?? true;
     return { ...fullUser, loginMethod, allowGoogleLogin };
@@ -859,14 +924,22 @@ export class ApiServer {
     return result;
   }
 
-  private async _changeUserDisabledDate(req: express.Request, disabledAt: Date | null) {
+  private async _changeUserDisablement(req: express.Request, disabledAt: Date, disabledReason?: string): Promise<void>;
+  // Enforce the type of disabledReason to be undefined when the disabledAt date is null.
+  private async _changeUserDisablement(req: express.Request, disabledAt: null): Promise<void>;
+  private async _changeUserDisablement(
+    req: express.Request, disabledAt: Date | null, disabledReason?: string,
+  ): Promise<void> {
     const mreq = req as RequestWithLogin;
     const userId = mreq.userId;
     const targetUserId = integerParam(req.params.userId, "userId");
     if (targetUserId === userId) {
       throw new ApiError("you cannot disable yourself", 400);
     }
-    await this._dbManager.updateUser(targetUserId, { disabledAt });
+    await this._dbManager.updateUser(targetUserId, {
+      disabledAt,
+      disabledReason: disabledReason || null,
+    });
   }
 
   private async _hardDeleteWorkspace(req: Request, wsId: number) {
@@ -885,8 +958,7 @@ export class ApiServer {
       const doom = await this._gristServer.getDoomTool();
       await doom.deleteWorkspace(ws.id);
       this._logDeleteWorkspaceEvents(req, ws);
-    }
-    catch (error) {
+    } catch (error) {
       this._logDeleteWorkspaceEvents(req, ws, error);
       throw error;
     }
@@ -1184,6 +1256,38 @@ export class ApiServer {
     });
   }
 
+  /**
+   * Reads what the account page shows about the signed in user's personal site. Undefined
+   * when there is no personal site, or the user may not read its usage.
+   */
+  private async _getPersonalSiteUsage(req: Request): Promise<PersonalSiteUsage | undefined> {
+    const org = await this._dbManager.getOrg(getScope(req), this._dbManager.mergedOrgDomain());
+    if (org.status !== 200 || org.data?.access !== OWNER) { return undefined; }
+    const usage: PersonalSiteUsage = await this._getApiCallsUsage(org.data);
+    // A personal site has no subscription to raise the assistant limit, so the plan is the
+    // only source for it. Only the usage is read from the db, and peek does not write there.
+    const limit = org.data.billingAccount?.getEffectiveFeatures().baseMaxAssistantCalls;
+    if (limit && limit > 0) {
+      const used = (await this._dbManager.peekLimit(org.data.billingAccountId, "assistant"))?.usage ?? 0;
+      usage.assistant = { used, limit };
+    }
+    // Left out when the plan limits neither, so the response does not carry an empty object.
+    return Object.keys(usage).length > 0 ? usage : undefined;
+  }
+
+  /**
+   * Reads the api calls a site made this month. Nothing is returned when the plan sets no
+   * limit, or when there is no redis to keep the count in.
+   */
+  private async _getApiCallsUsage(org: Organization): Promise<PersonalSiteUsage> {
+    const limit = org.billingAccount?.getEffectiveFeatures().maxApiCallsPerOrgMonth;
+    const cli = this._gristServer.getDocWorkerMap()?.getRedisClient();
+    if (!limit || !cli) { return {}; }
+    const now = moment.utc();
+    const used = Number(await cli.getAsync(billingMonthlyApiUsageKey(org.billingAccountId, now))) || 0;
+    return { apiCalls: { used, limit, month: now.format("YYYY-MM") } };
+  }
+
   private _logCreateSiteEvents(req: Request, org: Organization) {
     this._gristServer.getAuditLogger().logEvent(req as RequestWithLogin, {
       action: "site.create",
@@ -1226,7 +1330,7 @@ export class ApiServer {
 
   private _logChangeSiteAccessEvents(
     req: RequestWithLogin,
-    { org, accessChanges: { users } }: OrgAccessChanges,
+    { org, accessChanges: { users }, userLimitCleared }: OrgAccessChanges,
   ) {
     this._gristServer.getAuditLogger().logEvent(req, {
       action: "site.change_access",
@@ -1240,6 +1344,17 @@ export class ApiServer {
         },
       },
     });
+    if (userLimitCleared) {
+      this._gristServer.getTelemetry().logEvent(req, "limitStatusChanged", {
+        full: {
+          feature: "siteUsers",
+          status: "cleared",
+          planName: org.billingAccount.product?.name,
+          siteId: org.id,
+          userId: req.userId,
+        },
+      });
+    }
   }
 
   private _logChangeUserNameEvents(

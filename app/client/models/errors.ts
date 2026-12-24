@@ -1,4 +1,5 @@
 import { get as getBrowserGlobals } from "app/client/lib/browserGlobals";
+import { makeT } from "app/client/lib/localization";
 import * as log from "app/client/lib/log";
 import { INotification, INotifyOptions, MessageType, Notifier } from "app/client/models/NotifyModel";
 import { ErrorTooltips } from "app/client/ui/GristTooltips";
@@ -7,6 +8,8 @@ import { fetchFromHome, pageHasHome } from "app/common/urlUtils";
 
 import isError from "lodash/isError";
 import pick from "lodash/pick";
+
+const t = makeT("errors");
 
 const G = getBrowserGlobals("document", "window");
 
@@ -81,7 +84,7 @@ export function reportSuccess(msg: MessageType, options?: Partial<INotifyOptions
   return reportMessage(msg, { level: "success", ...options });
 }
 
-function isUnhelpful(ev: ErrorEvent) {
+function isUnhelpful(err: unknown, ev: ErrorEvent) {
   if (ev.message === "ResizeObserver loop completed with undelivered notifications.") {
     // Sometimes on Chrome, changing the browser zoom level causes this benign error to
     // be thrown. It seems to only appear on the Access Rules page, and may have something
@@ -103,6 +106,14 @@ function isUnhelpful(ev: ErrorEvent) {
     return true;
   }
 
+  const stack = (err as { stack?: unknown } | null | undefined)?.stack;
+  if (typeof stack === "string" && stack.includes("chrome-extension://")) {
+    // Sometimes we can tell when the error is really from a browser extension rather than Grist.
+    // These usually don't interfere, and the report of the error is more disruptive than the
+    // error itself.
+    return true;
+  }
+
   return false;
 }
 
@@ -116,30 +127,28 @@ const unhelpfulErrors = new Set<string>();
  * Not all errors will be shown as an error toast, depending on the content of the error
  * this function might show a simple toast message.
  */
-export function reportError(err: Error | string, ev?: ErrorEvent): void {
-  if (err instanceof MutedError) {
+export function reportError(error: unknown, ev?: ErrorEvent): void {
+  if (error instanceof MutedError) {
     return;
   }
-  log.error(`ERROR:`, err);
-  if (String(err).match(/GristWSConnection disposed/)) {
+  log.error(`ERROR:`, error);
+  if (String(error).match(/GristWSConnection disposed/)) {
     // This error can be emitted while a page is reloaded, and isn't worth reporting.
     return;
   }
-  if (ev && isUnhelpful(ev)) {
+  if (ev && isUnhelpful(error, ev)) {
     // Report just once to the server. There is little point reporting subsequent such errors once
     // we know they happen, since each individual error has no useful information.
     if (!unhelpfulErrors.has(ev.message)) {
-      logError(err);
+      logError(error);
       unhelpfulErrors.add(ev.message);
     }
     return;
   }
 
-  logError(err);
+  logError(error);
   if (_notifier && !_notifier.isDisposed()) {
-    if (!isError(err)) {
-      err = new Error(String(err));
-    }
+    const err: Error = isError(error) ? error : new Error(String(error));
 
     const details: ApiErrorDetails | undefined = (err as any).details;
     const code: unknown = (err as any).code;
@@ -160,8 +169,7 @@ export function reportError(err: Error | string, ev?: ErrorEvent): void {
       }
       // Show the error as a message
       _notifier.createUserMessage(message, options);
-    }
-    else if (err.name === "UserError" || (typeof status === "number" && status >= 400 && status < 500)) {
+    } else if (err.name === "UserError" || (typeof status === "number" && status >= 400 && status < 500)) {
       // This is explicitly a user error, or one in the "Client Error" range, so treat it as user
       // error rather than a bug. Using message as the key causes same-message notifications to
       // replace previous ones rather than accumulate.
@@ -171,27 +179,29 @@ export function reportError(err: Error | string, ev?: ErrorEvent): void {
         options.actions = ["ask-for-help"];
       }
       _notifier.createUserMessage(message, options);
-    }
-    else if (err.name === "NeedUpgradeError") {
+    } else if (err.name === "NeedUpgradeError") {
       // Show the error as a message
       _notifier.createUserMessage(err.message, { actions: ["upgrade"], key: "NEED_UPGRADE" });
-    }
-    else if (code === "AUTH_NO_EDIT" || code === "ACL_DENY") {
+    } else if (code === "AUTH_NO_EDIT" || code === "ACL_DENY") {
       // Show the error as a message
       _notifier.createUserMessage(err.message, { key: code, memos: details?.memos });
-    }
-    else if (message.match(/\[Sandbox\].*between formula and data/)) {
+    } else if (message.match(/\[Sandbox\].*between formula and data/)) {
       // Show nicer error message for summary tables.
       _notifier.createUserMessage(ErrorTooltips.summaryFormulas, { key: "summary" });
-    }
-    else {
+    } else if (message.match(/\[Sandbox\].*Cannot modify locked table/)) {
+      const tableId = /Cannot modify locked table (?<tableId>\w+)/.exec(message)?.groups?.tableId ?? "????";
+      // Show nicer error message for locked tables.
+      _notifier.createUserMessage(
+        t("The table '{{tableId}}' is managed by Grist and can't be modified", { tableId }),
+        { key: "locked table" },
+      );
+    } else {
       // If we don't recognize it, consider it an application error (bug) that the user should be
       // able to report.
       if (details?.userError) {
         // If we have user friendly error, show it instead.
         _notifier.createAppError(Error(details.userError));
-      }
-      else {
+      } else {
         _notifier.createAppError(err);
       }
     }
@@ -231,14 +241,15 @@ export function setUpErrorHandling(doReportError = reportError, koUtil?: any) {
  * over-logging (regular errors such as access rights or account limits) and
  * under-logging (javascript errors during startup might never get reported).
  */
-export function logError(error: Error | string) {
+export function logError(error: unknown) {
   if (!pageHasHome()) { return; }
   const docId = G.window.gristDocPageModel?.currentDocId?.get();
   fetchFromHome("/api/log", {
     method: "POST",
     body: JSON.stringify({
-      // Errors don't stringify, so pick out properties explicitly for errors.
-      event: (error instanceof Error) ? pick(error, Object.getOwnPropertyNames(error)) : error,
+      // Errors don't stringify, so pick out properties explicitly. Keep the shape fixed: the
+      // server logs it as JSON, and log indexing needs each field to have a single type.
+      event: (error instanceof Error) ? pick(error, ["message", "stack", "status", "details"]) : { message: error },
       docId,
       page: G.window.location.href,
       browser: pick(G.window.navigator, ["language", "platform", "userAgent"]),

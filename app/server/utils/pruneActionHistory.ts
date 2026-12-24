@@ -1,6 +1,7 @@
+import "app/server/lib/lockdown";
 import * as gutil from "app/common/gutil";
 import { ActionHistoryImpl } from "app/server/lib/ActionHistoryImpl";
-import { create } from "app/server/lib/create";
+import { getCreate } from "app/server/lib/create";
 import { DocStorage } from "app/server/lib/DocStorage";
 import * as docUtils from "app/server/lib/docUtils";
 import log from "app/server/lib/log";
@@ -18,7 +19,7 @@ export async function pruneActionHistory(docPath: string, keepN: number) {
     throw new Error("Invalid document: Document should be a valid .grist file");
   }
 
-  const storageManager = await create.createLocalDocStorageManager(".", ".");
+  const storageManager = await getCreate().createLocalDocStorageManager(".", ".");
   const docStorage = new DocStorage(storageManager, docPath);
   const backupPath = gutil.removeSuffix(docPath, ".grist") + "-backup.grist";
 
@@ -31,8 +32,7 @@ export async function pruneActionHistory(docPath: string, keepN: number) {
     const history = new ActionHistoryImpl(docStorage);
     await history.initialize();
     await history.deleteActions(keepN);
-  }
-  finally {
+  } finally {
     await docStorage.shutdown();
   }
 }
@@ -49,8 +49,7 @@ export async function pruneActionHistoryFromConsole(argv: string[]): Promise<num
   const keepN = parseInt(argv[1], 10) || 1;
   try {
     await pruneActionHistory(docPath, keepN);
-  }
-  catch (e) {
+  } catch (e) {
     log.error(e);
     return 1;
   }

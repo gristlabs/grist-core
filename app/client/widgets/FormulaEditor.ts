@@ -16,15 +16,17 @@ import { EditorPlacement, ISize } from "app/client/widgets/EditorPlacement";
 import { createDetachedIcon } from "app/client/widgets/FloatingEditor";
 import { FormulaAssistant } from "app/client/widgets/FormulaAssistant";
 import { NewBaseEditor, Options } from "app/client/widgets/NewBaseEditor";
+import { AssistantInstructions } from "app/common/Assistance";
 import { asyncOnce } from "app/common/AsyncCreate";
 import { CellValue } from "app/common/DocActions";
 import { isRaisedException } from "app/common/gristTypes";
 import { undef } from "app/common/gutil";
-import { getGristConfig } from "app/common/urlUtils";
 import { decodeObject, RaisedException } from "app/plugin/objtypes";
 
 import { Computed, Disposable, dom, Holder, MultiHolder, Observable, styled, subscribe } from "grainjs";
 import debounce from "lodash/debounce";
+
+import type { KoReactive } from "app/client/models/modelUtil";
 
 // How wide to expand the FormulaEditor when an error is shown in it.
 const minFormulaErrorWidth = 400;
@@ -32,10 +34,11 @@ const t = makeT("FormulaEditor");
 
 export interface IFormulaEditorOptions extends Options {
   cssClass?: string;
-  editingFormula: ko.Computed<boolean>;
+  editingFormula: KoReactive<boolean>;
   column: ColumnRec;
   field?: ViewFieldRec;
   canDetach?: boolean;
+  assistantInstructions?: AssistantInstructions;
 }
 
 /**
@@ -70,6 +73,21 @@ export class FormulaEditor extends NewBaseEditor {
     this.editorState = Observable.create(this, initialValue);
 
     this._isEmpty = Computed.create(this, this.editorState, (_use, state) => state === "");
+
+    if (!options.readonly) {
+      const docModel = options.gristDoc.docModel;
+      // Set here rather than next to editingFormula, which is a flag on the field that turns on
+      // later (only once the user types after a double-click) and is cleared from several places.
+      // The edited table is known as soon as the editor opens, and belongs to this editor alone.
+      const editedTable = { tableId: options.column.table.peek().tableId.peek() };
+      docModel.editingFormulaTableId(editedTable);
+      this.onDispose(() => {
+        // Another editor may have replaced us already, so the entry is not always ours to clear.
+        if (docModel.editingFormulaTableId.peek() === editedTable) {
+          docModel.editingFormulaTableId(null);
+        }
+      });
+    }
 
     this._aceEditor = AceEditor.create({
       // A bit awkward, but we need to assume calcSize is not used until attach() has been called
@@ -156,8 +174,7 @@ export class FormulaEditor extends NewBaseEditor {
       // TODO: look into whether we can support undo/redo while the editor is detached.
       if (isDetached) {
         options.gristDoc.getUndoStack().disable();
-      }
-      else {
+      } else {
         options.gristDoc.getUndoStack().enable();
       }
     });
@@ -259,6 +276,7 @@ export class FormulaEditor extends NewBaseEditor {
           field: this.options.field,
           gristDoc: this.options.gristDoc,
           editor: this,
+          specificInstructions: this.options.assistantInstructions,
         });
       }),
     );
@@ -336,12 +354,11 @@ export class FormulaEditor extends NewBaseEditor {
     }
     if (!shouldShowPlaceholder) {
       editor.renderer.emptyMessageNode = null;
-    }
-    else {
+    } else {
       const withAiButton =
         this._canDetach &&
         !this.isDetached.get() &&
-        getGristConfig().assistant?.version === 1;
+        this.options.gristDoc.docPageModel.docAssistant.get()?.version === 1;
       editor.renderer.emptyMessageNode = cssFormulaPlaceholder(
         !withAiButton ?
           t("Enter formula.") :
@@ -361,7 +378,7 @@ export class FormulaEditor extends NewBaseEditor {
     ev.stopPropagation();
     ev.preventDefault();
     commands.allCommands.detachEditor.run();
-    commands.allCommands.activateAssistant.run();
+    commands.allCommands.openFormulaAssistant.run();
   }
 
   private _calcSize(elem: HTMLElement, desiredElemSize: ISize) {
@@ -418,39 +435,33 @@ export class FormulaEditor extends NewBaseEditor {
   }
 
   // TODO: update regexes to unicode?
-  private _onSetCursor(row?: DataRowModel, col?: ViewFieldRec) {
+  private _onSetCursor(row?: DataRowModel, col?: ViewFieldRec, event?: MouseEvent) {
     // Don't do anything when we are readonly.
     if (this.options.readonly) { return; }
     // If we don't have column information, we can't insert anything.
     if (!col) { return; }
 
-    const colId = col.origCol.peek().colId.peek();
+    event?.stopPropagation();
 
-    if (col.tableId.peek() !== this.options.column.table.peek().tableId.peek()) {
-      // Fall back to default behavior if cursor didn't move to a column in the same table.
-      this.options.gristDoc.onSetCursorPos(row, col).catch(reportError);
-      return;
-    }
+    const textToInsert = col.displayLabel.peek();
 
     const aceObj = this._aceEditor.getEditor();
     if (!aceObj.selection.isEmpty()) {
       // If text selected, replace whole selection
-      aceObj.session.replace(aceObj.selection.getRange(), "$" + colId);
-    }
-    else {
+      aceObj.session.replace(aceObj.selection.getRange(), textToInsert);
+    } else {
       // Not a selection, gotta figure out what to replace
       const pos = aceObj.getCursorPosition();
       const line = aceObj.session.getLine(pos.row);
       const result = _isInIdentifier(line, pos.column); // returns {start, end, id} | null
       if (!result) {
         // Not touching an identifier, insert colId as normal
-        aceObj.insert("$" + colId);
+        aceObj.insert(textToInsert);
         // We are touching an identifier
-      }
-      else if (result.ident.startsWith("$")) {
+      } else if (result.ident.startsWith("$")) {
         // If ident is a colId, replace it
         const idRange = AceEditor.makeRange(pos.row, result.start, pos.row, result.end);
-        aceObj.session.replace(idRange, "$" + colId);
+        aceObj.session.replace(idRange, textToInsert);
       }
       // Else touching a normal identifier, don't mangle it
     }
@@ -481,8 +492,7 @@ function _isInIdentifier(line: string, column: number) {
   if (match) {
     const ident = match[0];
     return { ident, start: startOfIdent, end: startOfIdent + ident.length };
-  }
-  else {
+  } else {
     return null;
   }
 }
@@ -497,7 +507,7 @@ export function openFormulaEditor(options: {
   column?: ColumnRec,
   // Associated formula from a view field. If provided together with column, this field is used
   field?: ViewFieldRec,
-  editingFormula: ko.Computed<boolean>,
+  editingFormula: KoReactive<boolean>,
   // Needed to get exception value, if any.
   editRow?: DataRowModel,
   // Element over which to position the editor.
@@ -506,11 +516,12 @@ export function openFormulaEditor(options: {
   onSave?: (column: ColumnRec, formula: string) => Promise<void>,
   onCancel?: () => void,
   canDetach?: boolean,
+  assistantInstructions?: AssistantInstructions,
   // Called after editor is created to set up editor cleanup (e.g. saving on click-away).
   setupCleanup: (
     owner: Disposable,
     doc: GristDoc,
-    editingFormula: ko.Computed<boolean>,
+    editingFormula: KoReactive<boolean>,
     save: () => Promise<void>,
   ) => void,
 }): FormulaEditor {
@@ -519,9 +530,6 @@ export function openFormulaEditor(options: {
 
   if (options.field) {
     options.column = options.field.origCol();
-  }
-  else if (options.canDetach) {
-    throw new Error("Field is required for detached editor");
   }
 
   // We can't rely on the field passed in, we need to create our own.
@@ -542,13 +550,11 @@ export function openFormulaEditor(options: {
     if (formula !== column.formula.peek()) {
       if (options.onSave) {
         await options.onSave(column, formula);
-      }
-      else {
+      } else {
         await column.updateColValues({ formula });
       }
       editor.dispose();
-    }
-    else {
+    } else {
       editor.dispose();
       options.onCancel?.();
     }
@@ -581,6 +587,7 @@ export function openFormulaEditor(options: {
     cssClass: "formula_editor_sidepane",
     readonly: false,
     canDetach: options.canDetach,
+    assistantInstructions: options.assistantInstructions,
   };
   const editor = FormulaEditor.create(null, editorOptions);
   editor.autoDispose(attachedHolder);
@@ -624,8 +631,7 @@ export function getFormulaError(owner: Disposable, options: {
     owner.autoDispose(subscription);
     onValueChange(editRow.cells[colId].peek());
     return formulaError;
-  }
-  else {
+  } else {
     // We can't rely on the editRow we got, as this is owned by the view. When we will be detached the view will be
     // gone. So, we will create our own observable that will be updated when the row is updated.
     const errorRow: DataRowModel = gristDoc.getTableModel(options.field.tableId.peek()).createFloatingRowModel() as any;
@@ -681,8 +687,7 @@ function errorMonitor(
             reportError(er);
           }
         });
-    }
-    else {
+    } else {
       formulaError.set(undefined);
     }
   };
@@ -711,8 +716,7 @@ export function createFormulaErrorObs(owner: MultiHolder, gristDoc: GristDoc, or
             (numErrors === numCells) ? t(`Errors in all {{numErrors}} cells`, { numErrors }) :
               t(`Errors in {{numErrors}} of {{numCells}} cells`, { numErrors, numCells }),
       );
-    }
-    else {
+    } else {
       errorMessage.set("");
     }
   }

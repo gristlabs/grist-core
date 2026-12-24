@@ -16,8 +16,7 @@ export async function getMigrations(dataSource: DataSource): Promise<MigrationSu
   let migrationsInDb: string[];
   try {
     migrationsInDb = (await dataSource.query("select name from migrations")).map((rec: any) => rec.name);
-  }
-  catch (e) {
+  } catch (e) {
     // If no migrations have run, there'll be no migrations table - which is fine,
     // it just means 0 migrations run yet.  Sqlite+Postgres report this differently,
     // so any query error that mentions the name of our table is treated as ok.
@@ -49,6 +48,25 @@ export async function updateDb(dataSource?: DataSource) {
 
 export function getConnectionName() {
   return process.env.TYPEORM_NAME || "default";
+}
+
+/**
+ * Create and initialize a connection for the given settings, setting the sqlite
+ * busy timeout we rely on when several connections share a database file.
+ */
+export async function createConnection(settings: DataSourceOptions): Promise<DataSource> {
+  const dataSource = new DataSource(settings);
+  await dataSource.initialize();
+  if (settings.type === "sqlite") {
+    // When using Sqlite, set a busy timeout of 3s to tolerate a little
+    // interference from connections made by tests. Logging doesn't show
+    // any particularly slow queries, but bad luck is possible.
+    // This doesn't affect when Postgres is in use. It also doesn't have
+    // any impact when there is a single connection to the db, as is the
+    // case when Grist is run as a single process.
+    await dataSource.query("PRAGMA busy_timeout = 3000");
+  }
+  return dataSource;
 }
 
 /**
@@ -87,17 +105,7 @@ export async function getOrCreateConnection(): Promise<DataSource> {
         settings = getTypeORMSettings({ extra: { options: "-c jit=off" } });
       }
 
-      gristDataSource = new DataSource(settings);
-      await gristDataSource.initialize();
-      if (settings.type === "sqlite") {
-        // When using Sqlite, set a busy timeout of 3s to tolerate a little
-        // interference from connections made by tests. Logging doesn't show
-        // any particularly slow queries, but bad luck is possible.
-        // This doesn't affect when Postgres is in use. It also doesn't have
-        // any impact when there is a single connection to the db, as is the
-        // case when Grist is run as a single process.
-        await gristDataSource.query("PRAGMA busy_timeout = 3000");
-      }
+      gristDataSource = await createConnection(settings);
     }
     return gristDataSource;
   });
@@ -129,8 +137,7 @@ export async function withSqliteForeignKeyConstraintDisabled<T>(
   if (sqlite) { await dataSource.query("PRAGMA foreign_keys = OFF;"); }
   try {
     return await cb();
-  }
-  finally {
+  } finally {
     if (sqlite) { await dataSource.query("PRAGMA foreign_keys = ON;"); }
   }
 }
@@ -172,6 +179,7 @@ export function getTypeORMSettings(overrideConf?: Partial<DataSourceOptions>): D
     synchronize: false,
     migrationsRun: false,
     logging: process.env.TYPEORM_LOGGING === "true",
+    maxQueryExecutionTime: process.env.TYPEORM_LOG_SLOW_MS ? parseInt(process.env.TYPEORM_LOG_SLOW_MS) : undefined,
     entities: [
       `${codeRoot}/app/gen-server/entity/*.js`,
     ],

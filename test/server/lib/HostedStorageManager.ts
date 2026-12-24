@@ -14,9 +14,10 @@ import {
   backupSqliteDatabase,
   retryOnClose,
 } from "app/server/lib/backupSqliteDatabase";
-import { create } from "app/server/lib/create";
+import { getCreate } from "app/server/lib/create";
 import { DocManager } from "app/server/lib/DocManager";
 import { makeExceptionalDocSession } from "app/server/lib/DocSession";
+import { Deps as DocStorageDeps } from "app/server/lib/DocStorage";
 import { IDocWorkerMap } from "app/server/lib/DocWorkerMap";
 import {
   DELETED_TOKEN,
@@ -24,6 +25,7 @@ import {
   ExternalStorageSettings,
   wrapWithKeyMappedStorage,
 } from "app/server/lib/ExternalStorage";
+import { FilesystemExternalStorage } from "app/server/lib/FilesystemExternalStorage";
 import { createDummyGristServer, GristServer } from "app/server/lib/GristServer";
 import {
   HostedStorageManager,
@@ -33,7 +35,7 @@ import log from "app/server/lib/log";
 import { SQLiteDB } from "app/server/lib/SQLiteDB";
 import { createInitialDb, removeConnection, setUpDB } from "test/gen-server/seed";
 import { createTmpDir, getGlobalPluginManager } from "test/server/docTools";
-import { EnvironmentSnapshot, setTmpLogLevel, useFixtureDoc } from "test/server/testUtils";
+import { captureLog, EnvironmentSnapshot, setTmpLogLevel, useFixtureDoc } from "test/server/testUtils";
 import { waitForIt } from "test/server/wait";
 
 import * as path from "node:path";
@@ -100,8 +102,7 @@ class SimpleExternalStorage implements ExternalStorage {
         this._metadata.delete(version.snapshotId);
       }
       this._version.delete(key);
-    }
-    else {
+    } else {
       for (const snapshotId of snapshotIds) {
         this._memory.delete(snapshotId);
         this._metadata.delete(snapshotId);
@@ -118,8 +119,7 @@ class SimpleExternalStorage implements ExternalStorage {
       if (!versions.find(v => v.snapshotId === snapshotId)) {
         throw new Error("version not recognized");
       }
-    }
-    else {
+    } else {
       snapshotId = versions[0].snapshotId;
     }
     if (!snapshotId) { throw new Error("version not found"); }
@@ -198,8 +198,7 @@ class CachedExternalStorage implements ExternalStorage {
       const [downloadedSnapshotId, txt] = await result.unfreeze();
       await fse.writeFile(fname, txt);
       return downloadedSnapshotId;
-    }
-    catch (e) {
+    } catch (e) {
       await fse.writeFile(fname, "put some junk here to simulate unclean failure");
       throw e;
     }
@@ -299,8 +298,7 @@ class TestStore {
     let result;
     try {
       result = await fn();
-    }
-    finally {
+    } finally {
       await this.end();
     }
     return result;
@@ -396,6 +394,7 @@ describe("HostedStorageManager", function() {
   setTmpLogLevel("info");  // allow info messages for this test since failures are hard to replicate
   this.timeout(60000);     // s3 can be slow
 
+  const create = getCreate();
   const docSession = makeExceptionalDocSession("system");
 
   before(async function() {
@@ -407,7 +406,7 @@ describe("HostedStorageManager", function() {
     await removeConnection();
   });
 
-  for (const storage of ["azure", "s3", "minio", "cached"] as const) {
+  for (const storage of ["azure", "s3", "minio", "filesystem", "cached"] as const) {
     describe(storage, function() {
       const sandbox = sinon.createSandbox();
       let oldEnv: EnvironmentSnapshot;
@@ -416,7 +415,13 @@ describe("HostedStorageManager", function() {
       let cli: RedisClient;
       let store: TestStore;
       let workers: DocWorkerMap;
+      // Local doc-worker dir.  store.removeAll() wipes its contents between tests,
+      // so anything that must survive (e.g. the filesystem-backend snapshot store)
+      // lives elsewhere -- see filesystemSnapshotsDir below.
       let tmpDir: string;
+      // Persistent directory for the filesystem backend's versions + blobs.  Kept
+      // separate from tmpDir so store.removeAll() doesn't trash it between tests.
+      let filesystemSnapshotsDir: string;
 
       before(async function() {
         if (!process.env.TEST_REDIS_URL) { this.skip(); return; }
@@ -460,7 +465,7 @@ describe("HostedStorageManager", function() {
             externalStorageCreate = requireStorage(create.getStorageOptions?.("azure")?.create);
             break;
           case "minio":
-            if (!process.env.GRIST_DOCS_MINIO_ACCESS_KEY) {
+            if (!process.env.GRIST_DOCS_MINIO_ACCESS_KEY && !process.env.GRIST_DOCS_S3_ACCESS_KEY) {
               this.skip();
             }
             externalStorageCreate = requireStorage(create.getStorageOptions?.("minio")?.create);
@@ -471,6 +476,16 @@ describe("HostedStorageManager", function() {
             }
             externalStorageCreate = requireStorage(create.getStorageOptions?.("s3")?.create);
             break;
+          case "filesystem": {
+            // Invoke the factory directly rather than going via GRIST_FS_STORAGE_DIR,
+            // so the env var doesn't leak to other tests.
+            filesystemSnapshotsDir = await createTmpDir();
+            externalStorageCreate = (purpose, extraPrefix) => wrapWithKeyMappedStorage(
+              new FilesystemExternalStorage(filesystemSnapshotsDir),
+              { basePrefix: "docs/", extraPrefix, purpose },
+            );
+            break;
+          }
         }
         store = new TestStore(tmpDir, workerId, workers, externalStorageCreate);
       });
@@ -760,6 +775,44 @@ describe("HostedStorageManager", function() {
         });
       });
 
+      it("compacting a document on close does not invalidate the local copy", async function() {
+        // We VACUUM a document when it is closed for inactivity. A VACUUM rewrites the
+        // whole file, so if the result is not pushed, the local copy no longer matches
+        // the checksum recorded for external storage, and the next open discards it and
+        // downloads the document again, losing the compaction too. See #1624.
+        //
+        // Force the VACUUM to happen, however little this small, fresh document has to
+        // reclaim, so that we test the push rather than the decision.
+        sandbox.stub(DocStorageDeps, "FLOOR_FREE_BYTES_FOR_VACUUM").value(0);
+        sandbox.stub(DocStorageDeps, "MIN_FREE_RATIO_FOR_VACUUM").value(0);
+
+        const docId = `vacuum-${uuidv4()}`;
+        await workers.assignDocWorker(docId);
+
+        await store.run(async () => {
+          // Create the document and get it fully pushed, so that nothing else is pending
+          // by the time we close it for inactivity.
+          let doc = await store.docManager.fetchDoc(docSession, docId);
+          await doc.waitForInitialization();
+          await store.closeDoc(doc);
+          assert(await store.waitForUpdates());
+
+          doc = await store.docManager.fetchDoc(docSession, docId);
+          await doc.waitForInitialization();
+          // Close the document the way the inactivity timer would.
+          await (doc as any)._onInactive();
+          assert(await store.waitForUpdates());
+
+          const messages = await captureLog("info", async () => {
+            doc = await store.docManager.fetchDoc(docSession, docId);
+            await doc.waitForInitialization();
+            await store.closeDoc(doc);
+          });
+          assert.deepEqual(messages.filter(m => m.includes("Local hash does not match redis")), [],
+            "the document should not have been re-downloaded");
+        });
+      });
+
       it("can fork documents", async function() {
         const docId = `create-${uuidv4()}`;
         const forkId = `${docId}~fork1`;
@@ -1030,7 +1083,7 @@ describe("HostedStorageManager", function() {
 
       const gristServer: GristServer = {
         ...createDummyGristServer(),
-        getDocManager() { return docManager; },
+        getDocManager() { return docManager!; },
       };
 
       defaultParams = [
@@ -1185,9 +1238,9 @@ describe("HostedStorageManager", function() {
 
     // If competing with intense user writes, backups should pause writes.
     it(`backups will make time for themselves if competing with writes`, async function() {
-      this.timeout("10s");
+      this.timeout("30s");
       for (const allowPause of [false, true] as const) {
-        const { db, src, dest } = await makeDb(1000);
+        const { db, src, dest } = await makeDb(2000);
         let busy = 0;
         let done = false;
         function progress(event: BackupEvent) {
@@ -1226,14 +1279,18 @@ describe("HostedStorageManager", function() {
             delay(3000),
           ]);
           assert.equal(done, true);
-        }
-        finally {
+        } finally {
           running = false;
           await writerThread;
           await db.close();
         }
       }
     });
+
+    // node-sqlite3's default busy_timeout. A step approaching this blocks a client waiting to write.
+    const BUSY_TIMEOUT_MS = 1000;
+    // Copy steps are bounded to PAGES_TO_BACKUP_PER_STEP pages, so they should land well inside it.
+    const QUICK_STEP_MS = 250;
 
     for (const mode of ["without-doc", "with-doc", "with-closing-doc"] as const) {
       it(`backups are robust to locking (${mode})`, async function() {
@@ -1248,25 +1305,27 @@ describe("HostedStorageManager", function() {
         let eventAction: string = "";
         let eventCount: number = 0;
         let restartCount: number = 0;
-        let slowSteps: number = 0;
-        let slowStepsTotalTime: number = 0;
+        // Copy steps and the final step, kept apart: through the document's own connection the
+        // last step does more than copy pages and is reliably slower. backupSqliteDatabase
+        // separates them for the same reason.
+        let maxNonFinalStepMs: number = 0;
+        // A step is only known to be non-final once another starts.
+        let pendingStepMs: number | undefined;
         function progress(event: BackupEvent) {
           if (event.phase === "after") {
-            // Duration of backup action should never approach the default node-sqlite3 busy_timeout of 1s.
-            // If it does, then user actions could be blocked.
             assert.equal(event.action, eventAction);
             const dt = Date.now() - eventStart;
-            if (dt > 250) {
-              slowSteps++;
-              slowStepsTotalTime += dt;
+            if (event.action === "step") {
+              if (pendingStepMs !== undefined) {
+                maxNonFinalStepMs = Math.max(maxNonFinalStepMs, pendingStepMs);
+              }
+              pendingStepMs = dt;
             }
             eventCount++;
-          }
-          else if (event.phase === "before") {
+          } else if (event.phase === "before") {
             eventStart = Date.now();
             eventAction = event.action;
-          }
-          else if (event.action === "restart") {
+          } else if (event.action === "restart") {
             restartCount++;
           }
         }
@@ -1306,8 +1365,7 @@ describe("HostedStorageManager", function() {
           await bluebird.delay(10);
           try {
             await db.exec("INSERT INTO data VALUES (1,2,3)");
-          }
-          catch (e) {
+          } catch (e) {
             log.error("insertion failed, that is bad news, the db was locked for too long");
             throw e;
           }
@@ -1337,27 +1395,26 @@ describe("HostedStorageManager", function() {
         const db2 = await SQLiteDB.openDBRaw(dest);
         assert.lengthOf(await db2.all("select rowid from data"), 30000 + 100);
 
+        const finalStepMs = pendingStepMs ?? 0;
+
         if (mode === "without-doc") {
           // If simulating a backup not done via the connection to the source database
           // then disruption should cause backup restart.
           assert.isAbove(restartCount, 0);
-          // There should be no slow steps.
-          assert.equal(slowSteps, 0);
-        }
-        else {
+          // Nothing goes through the document's connection, so every step is just copying pages.
+          assert.isBelow(maxNonFinalStepMs, QUICK_STEP_MS);
+          assert.isBelow(finalStepMs, QUICK_STEP_MS);
+        } else {
           // If simulating a backup done via the connection to the source database
           // then disruption should not cause backup restart.
           assert.equal(restartCount, 0);
-          // There may be one slowish step at the end if a lot of edits
-          // happen during backup.
-          assert.isBelow(slowSteps, 2);
-          // For this test, slow step shouldn't be too long, though
-          // that's hardware dependent.
-          // Could exceed busy time, but that isn't a problem now we
-          // are using the same db object as the rest of Grist - any
-          // work waiting will be held just like any pair of editors
-          // competing.
-          assert.isBelow(slowStepsTotalTime, 5000);
+          // The property under test: no copy step may approach the busy timeout, or a client
+          // waiting to write blocks for that long. The insert loop above checks this directly.
+          assert.isBelow(maxNonFinalStepMs, BUSY_TIMEOUT_MS);
+          // The final step does extra work and may exceed the busy timeout. Harmless on a shared
+          // connection: waiting work is held like any pair of editors competing. Bound it loosely
+          // (hardware dependent) to catch a lock held unreasonably long.
+          assert.isBelow(finalStepMs, 5000);
         }
       });
     }

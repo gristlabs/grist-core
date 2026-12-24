@@ -15,6 +15,7 @@ var {Delay} = require("./Delay");
 var dispose = require("./dispose");
 var kd = require("./koDom");
 var dom = require("./dom");
+var { testPendingScrolls } = require("app/client/lib/testPendingOps");
 
 /**
  * Use the browser globals in a way that allows replacing them with mocks in tests.
@@ -196,6 +197,14 @@ function Scrolly(dataModel) {
   // The delayedUpdateSize helper is used by scheduleUpdateSize.
   this.delayedUpdateSize = this.autoDispose(Delay.create());
 
+  // A scheduled update is counted for tests until it runs. If the Scrolly is disposed first, the
+  // update is cancelled and never runs, so end the count here instead.
+  this.autoDisposeCallback(() => {
+    if (this.delayedUpdateSize.isPending()) {
+      testPendingScrolls.end();
+    }
+  });
+
   // Initialize with the current data.
   var array = this.data.all();
   this.onDataSplice({ array: array, start: 0, added: array.length, deleted: [] });
@@ -279,7 +288,15 @@ Scrolly.prototype.scheduleUpdateSize = function(overrideHeight, callback) {
     this.cb = callback;
   }
   if (!this.isDisposed() && !this.delayedUpdateSize.isPending()) {
-    this.delayedUpdateSize.schedule(0, this.updateSize.bind(this, overrideHeight), this);
+    // Rows are only re-rendered when this runs, so count it for tests reading the grid meanwhile.
+    testPendingScrolls.start();
+    this.delayedUpdateSize.schedule(0, () => {
+      try {
+        this.updateSize(overrideHeight);
+      } finally {
+        testPendingScrolls.end();
+      }
+    }, this);
   }
 };
 
@@ -569,7 +586,9 @@ Scrolly.prototype.scrollRowIntoView = function(rowIndex) {
     var top = this.rowOffsetTree.getSumTo(rowIndex);
     var bottom = top + this.rowHeights[rowIndex];
     // 43 = 23px to adjust for header, + 20px space
-    return gutil.clamp(this.scrollTop, bottom - this.shownHeight + 43, top - 10);
+    var showBottom = bottom - this.shownHeight + 43, showTop = top - 10;
+    // A row taller than the pane can't be shown whole. If the view is already within it, stay put.
+    return gutil.clamp(this.scrollTop, Math.min(showBottom, showTop), Math.max(showBottom, showTop));
   });
 };
 

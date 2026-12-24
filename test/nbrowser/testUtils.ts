@@ -15,6 +15,7 @@
  * Run `bin/mocha 'test/nbrowser/*.ts' -b --no-exit` to open a command-line prompt on
  * first-failure for debugging and quick reruns.
  */
+import { isAffirmative } from "app/common/gutil";
 import log from "app/server/lib/log";
 import * as gu from "test/nbrowser/gristUtils";
 import { server } from "test/nbrowser/testServer";
@@ -35,16 +36,40 @@ setOptionsModifyFunc(({ chromeOpts, firefoxOpts }) => {
   // Set "kiosk" printing that saves to PDF without offering any dialogs. This applies to regular
   // (non-headless) Chrome. On headless Chrome, no dialog or output occurs regardless.
   chromeOpts.addArguments("--kiosk-printing");
-  // Latest chrome version 127, has started ignoring alerts and popups when controlled via a
-  // webdriver.
-  // https://github.com/SeleniumHQ/selenium/issues/14290
-  // According to the article above, popups and alerts are still shown in `BiDi` sessions. While we
-  // don't have latest webdriver library (where the new `enableBiDi` method is exposed), it can be
-  // toggled by using the `set` method in `capabilities` interface, as it is done here (long URL):
 
-  // https://github.com/shs96c/selenium/blob/ff82c4af6a493321d9eaec6ba8fa8589e4aa824d/javascript/node/selenium-webdriver/firefox.js#L415
-  chromeOpts.set("webSocketUrl", true);
-  chromeOpts.set(Capability.UNHANDLED_PROMPT_BEHAVIOR, "ignore");
+  // See https://www.selenium.dev/blog/2024/chrome-browser-woes/
+  chromeOpts.addArguments("--disable-search-engine-choice-screen");
+
+  // Skip decorative animations, which can leave elements invisible for a moment after they
+  // appear in the DOM.
+  chromeOpts.addArguments("--force-prefers-reduced-motion");
+  chromeOpts.addArguments("--disable-features=OptimizationGuideModelDownloading," +
+    "OptimizationHintsFetching,OptimizationTargetPrediction,OptimizationHints");
+
+  // In headless, make sure we have a decent window size
+  if (isAffirmative(process.env.MOCHA_WEBDRIVER_HEADLESS)) {
+    chromeOpts.windowSize({
+      width: 1920,
+      height: 1080,
+    });
+  }
+
+  chromeOpts.enableBidi();
+  chromeOpts.set(Capability.UNHANDLED_PROMPT_BEHAVIOR, {
+    alert: "ignore",
+    beforeUnload: "ignore",
+    confirm: "ignore",
+    default: "ignore",
+    file: "ignore",
+    prompt: "ignore",
+  });
+
+  if (process.env.GRIST_TEST_FORCE_LIGHT_MODE) {
+    chromeOpts.addArguments(
+      "--disable-features=WebContentsForceDark",
+      "--force-dark-mode=false",
+    );
+  }
 
   chromeOpts.setUserPreferences({
     // Don't show popups to save passwords, which are shown when running against a deployment when
@@ -147,6 +172,19 @@ export function setupTestSuite(options?: TestSuiteOptions) {
   // with tests that don't use the same server.
   after(async () => server.closeDatabase());
 
+  if (process.env.GRIST_TEST_FORCE_LIGHT_MODE) {
+    before(async () => {
+      await (driver as any).sendDevToolsCommand(
+        "Emulation.setEmulatedMedia",
+        {
+          features: [
+            { name: "prefers-color-scheme", value: "light" },
+          ],
+        },
+      );
+    });
+  }
+
   if (options?.pageLoadTimeout) {
     setDriverTimeoutsForSuite({ pageLoad: options.pageLoadTimeout });
   }
@@ -160,8 +198,7 @@ function checkForAlerts() {
     const isAlertShown = await gu.isAlertShown();
     try {
       assert.isFalse(isAlertShown, "Unexpected alert open after the test ended");
-    }
-    finally {
+    } finally {
       if (isAlertShown) {
         await gu.acceptAlert();
       }
@@ -204,8 +241,7 @@ async function clearCurrentWindowStorage() {
   if ((await driver.getCurrentUrl()).startsWith("http")) {
     try {
       await driver.executeScript("window.sessionStorage.clear(); window.localStorage.clear();");
-    }
-    catch (err) {
+    } catch (err) {
       log.info("Could not clear window storage after the test ended: %s", err.message);
     }
   }
@@ -272,9 +308,12 @@ export function setupRequirement(options: TestSuiteOptions) {
         try {
           await api.newOrg({ name: `Test${suffix} Grist`, domain: orgName });
           isNew = true;
-        }
-        catch (e) {
-          // Assume the org already exists.
+        } catch (e) {
+          // The org may already exist. Any other failure matters, since it
+          // would leave the site without the permissions set up below.
+          if (!String(e).match("Domain already in use")) {
+            throw e;
+          }
         }
         if (isNew) {
           await api.updateOrgPermissions(orgName, {
@@ -291,8 +330,7 @@ export function setupRequirement(options: TestSuiteOptions) {
                 "gristoid+chimpy@gmail.com": "managers",
               },
             });
-          }
-          catch (e) {
+          } catch (e) {
             // ignore if no billing endpoint
             if (!String(e).match("404: Not Found")) {
               throw e;

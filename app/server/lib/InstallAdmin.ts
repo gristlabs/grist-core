@@ -1,9 +1,12 @@
 import { ApiError } from "app/common/ApiError";
+import { normalizeEmail } from "app/common/emails";
 import { InstallAdminInfo } from "app/common/LoginSessionAPI";
 import { User } from "app/gen-server/entity/User";
 import { HomeDBManager, SUPPORT_EMAIL } from "app/gen-server/lib/homedb/HomeDBManager";
 import { appSettings } from "app/server/lib/AppSettings";
 import { getUser, RequestWithLogin } from "app/server/lib/Authorizer";
+import { getAdminEmail } from "app/server/lib/gristSettings";
+import log from "app/server/lib/log";
 
 import express from "express";
 
@@ -45,53 +48,71 @@ export abstract class InstallAdmin {
         throw new ApiError("Access denied", 403);
       }
       next();
-    }
-    catch (err) {
+    } catch (err) {
       next(err);
     }
   }
 }
 
-// Considers the user whose email matches GRIST_DEFAULT_EMAIL env var, if given, to be the
-// installation admin.
-// If GRIST_DEFAULT_EMAIL is not given, we fall back on GRIST_SUPPORT_EMAIL,
-// which defaults to support@getgrist.com
+// Considers the user whose email matches getEffectiveAdminEmail() to be the installation
+// admin, falling back to GRIST_SUPPORT_EMAIL (default support@getgrist.com) when no admin
+// email is configured.
 export class SimpleInstallAdmin extends InstallAdmin {
-  private _installAdminEmail = appSettings.section("access").flag("installAdminEmail").readString({
-    envVar: "GRIST_DEFAULT_EMAIL",
-  });
-
   public constructor(private _dbManager: HomeDBManager) {
     super();
+    if (!getEffectiveAdminEmail()) {
+      log.warn("No install admin email configured (set GRIST_ADMIN_EMAIL)");
+    }
   }
 
   public override async getAdminUser(): Promise<User> {
-    return this._dbManager.getUserByLoginWithRetry(this._adminEmail);
+    return this._dbManager.getUserByLoginWithRetry(this._adminOrDefaultEmail);
   }
 
   public override async isAdminUser(user: User): Promise<boolean> {
-    return user.loginEmail === this._adminEmail && this._adminEmail !== "";
+    if (!user.loginEmail || !this._adminOrDefaultEmail) { return false; }
+    return normalizeEmail(user.loginEmail) === normalizeEmail(this._adminOrDefaultEmail);
   }
 
-  public override clearCaches(): void {
-  }
+  public override clearCaches(): void {}
 
-  private get _adminEmail(): string {
-    return this._installAdminEmail || SUPPORT_EMAIL;
+  private get _adminOrDefaultEmail(): string {
+    return getEffectiveAdminEmail() || SUPPORT_EMAIL;
   }
 
   public override async getAdminUsers(req: express.Request): Promise<InstallAdminInfo[]> {
-    if (!this._installAdminEmail) {
+    const email = getEffectiveAdminEmail();
+    if (!email) {
       return [{
         user: null,
-        reason: req.t("admin.noDefaultEmail"),
+        reason: req.t("admin.noAdminEmail"),
       }];
     }
-
-    const installAdmin = await this._dbManager.getUserByLogin(this._installAdminEmail);
-    return [{
-      user: installAdmin.toUserProfile(),
-      reason: req.t("admin.accountByEmail", { defaultEmail: this._installAdminEmail }),
-    }];
+    const admin = await this._dbManager.getUserByLogin(email);
+    // Label which variable supplied the email; the resolution itself is
+    // getEffectiveAdminEmail()'s job.
+    const reason = getAdminEmail() ?
+      req.t("admin.accountByAdminEmail", { adminEmail: email }) :
+      req.t("admin.accountByEmail", { defaultEmail: email });
+    return [{ user: admin.toUserProfile(), reason }];
   }
+}
+
+/**
+ * Returns the email of the effective install admin: `GRIST_ADMIN_EMAIL` if configured,
+ * falling back to `GRIST_DEFAULT_EMAIL`. This is the single definition of who the install
+ * admin is; code that needs to match it should use it rather than duplicate the
+ * resolution.
+ */
+export function getEffectiveAdminEmail(): string | undefined {
+  return getAdminEmail() || getDefaultEmail();
+}
+
+/**
+ * Returns the value of `GRIST_DEFAULT_EMAIL` from {@link appSettings}.
+ */
+export function getDefaultEmail() {
+  return appSettings.section("access").flag("defaultEmail").readString({
+    envVar: "GRIST_DEFAULT_EMAIL",
+  });
 }

@@ -3,6 +3,7 @@ import { ActiveDoc } from "app/server/lib/ActiveDoc";
 import { makeExceptionalDocSession } from "app/server/lib/DocSession";
 import { httpEncoding } from "app/server/lib/httpEncoding";
 import log from "app/server/lib/log";
+import { isRequestFunctionEnabled } from "app/server/lib/outgoingRequests";
 import { fetchUntrustedWithAgent } from "app/server/lib/ProxyAgent";
 
 import * as path from "path";
@@ -44,8 +45,7 @@ export class DocRequests {
         const action = ["RespondToRequests", zipObject(keys, responses), cachedRequestKeys];
         await this._activeDoc.applyUserActions(makeExceptionalDocSession("system"), [action]);
       }
-    }
-    finally {
+    } finally {
       this._numPending -= numRequests;
       if (this._numPending === 0) {
         log.debug(`Removing DocRequests._cacheDir: ${this._cacheDir!.name}`);
@@ -64,13 +64,16 @@ export class DocRequests {
       log.debug(`Created DocRequests._cacheDir: ${this._cacheDir.name}`);
     }
 
+    // The key comes from the sandbox; check its hash shape before using it as a path.
+    if (!/^[0-9a-f]{64}$/.test(key)) {
+      throw new Error("invalid request cache key");
+    }
     const cachePath = path.resolve(this._cacheDir.name, key);
     try {
       const result = await fse.readJSON(cachePath);
       result.content = Buffer.from(result.content, "base64");
       return result;
-    }
-    catch {
+    } catch {
       const result = await this._handleSingleRequestRaw(request);
       const resultForJson = { ...result } as any;
       if ("content" in result) {
@@ -83,7 +86,7 @@ export class DocRequests {
 
   private async _handleSingleRequestRaw(request: SandboxRequest): Promise<Response> {
     try {
-      if (process.env.GRIST_ENABLE_REQUEST_FUNCTION != "1") {
+      if (!isRequestFunctionEnabled()) {
         throw new Error("REQUEST is not enabled");
       }
       const { url, method, body, params, headers } = request;
@@ -104,8 +107,7 @@ export class DocRequests {
         content, status, statusText, encoding,
         headers: fromPairs([...response.headers]),
       };
-    }
-    catch (e) {
+    } catch (e) {
       return { error: String(e) };
     }
   }

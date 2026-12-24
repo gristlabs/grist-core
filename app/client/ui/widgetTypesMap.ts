@@ -12,9 +12,20 @@ export const widgetTypesMap = new Map<IWidgetType, IWidgetTypeInfo>([
   ["single", { name: "Card", icon: "TypeCard", getLabel: () => t("Card") }],
   ["detail", { name: "Card List", icon: "TypeCardList", getLabel: () => t("Card List") }],
   ["chart", { name: "Chart", icon: "TypeChart", getLabel: () => t("Chart") }],
-  ["form", { name: "Form", icon: "Board", getLabel: () => t("Form") }],
-  ["custom", { name: "Custom", icon: "TypeCustom", getLabel: () => t("Custom") }],
+  ["calendar", { name: "Calendar", icon: "TypeCalendar", getLabel: () => t("Calendar") }],
+  // Legacy alias: docs saved by the old bundled calendar widget still have sections with
+  // parentKey "custom.calendar" (rendered as the native calendar via ViewLayout.ts). Without
+  // this entry they'd fall back to the "record" info and be labeled "Table".
   ["custom.calendar", { name: "Calendar", icon: "TypeCalendar", getLabel: () => t("Calendar") }],
+  ["form", { name: "Form", icon: "Board", getLabel: () => t("Form") }],
+  // Grist has 3 types of custom widgets:
+  // 1. community custom widgets - widgets from official grist gallery
+  // 2. external custom widgets - widgets that are hosted elsewhere by users
+  // 3. in document custom widgets - widgets created within the current document
+  // First two use "custom" key, the third uses "creator" key, but they all share
+  // similar structure in the widgetTypesMap.
+  ["custom", { name: "Custom", icon: "TypeCustom", getLabel: () => t("Custom") }],
+  ["creator", { name: "Widget Creator", icon: "Code", getLabel: () => t("Custom") }],
 ]);
 
 // Widget type info.

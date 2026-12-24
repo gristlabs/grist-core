@@ -5,8 +5,13 @@
  *
  * This file collects most of the properties we use, for typings and visibility.
  */
+import {
+  AirtableImportOptions,
+} from "app/client/lib/imports/airtable/AirtableImporter";
+
 import type { TopAppModel } from "app/client/models/AppModel";
 import type { DocPageModel } from "app/client/models/DocPageModel";
+import type { Experiments } from "app/client/ui/Experiments";
 import type { GristLoadConfig } from "app/common/gristUrls";
 import type { TestState } from "app/common/TestState";
 
@@ -20,11 +25,22 @@ declare global {
     gristApp?: {
       topAppModel?: TopAppModel;
       testNumPendingApiRequests?: () => number;
+      testNumPendingScrolls?: () => number;
+      testNumPendingCursorMoves?: () => number;
+      testNumPendingChecks?: () => number;
+      testNumPendingPastes?: () => number;
+      testNumPendingMenuActions?: () => number;
+      testNumPendingViewLoads?: () => number;
+      testNumPendingChartRenders?: () => number;
     };
     cmd?: { [name: string]: () => void };
     isRunningUnderElectron?: boolean;
     resetDismissedPopups?: (seen?: boolean) => void;
     resetOnboarding?: () => void;
+    gristExperiments?: Experiments;
+    gristAirtableImport?: (
+      apiKey: string, base: string, options: AirtableImportOptions,
+    ) => Promise<any>;
     testGrist?: Partial<TestState>;
   }
 }

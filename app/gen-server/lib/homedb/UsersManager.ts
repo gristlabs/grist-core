@@ -27,11 +27,12 @@ import {
 } from "app/gen-server/lib/homedb/Interfaces";
 import { Permissions } from "app/gen-server/lib/Permissions";
 import { appSettings } from "app/server/lib/AppSettings";
+import { getPersonalOrgsEnabled } from "app/server/lib/gristSettings";
 
 import * as crypto from "crypto";
 
 import flatten from "lodash/flatten";
-import { EntityManager, IsNull, Not } from "typeorm";
+import { EntityManager, FindManyOptions, IsNull, Not } from "typeorm";
 
 function apiKeyGenerator(): string {
   return crypto.randomBytes(20).toString("hex");
@@ -232,6 +233,7 @@ export class UsersManager {
       prefs: user.prefs?.find(p => p.orgId === null)?.prefs,
       firstLoginAt: user.firstLoginAt || null,
       disabledAt: user.disabledAt || null,
+      disabledReason: user.disabledReason || null,
     };
     if (user.firstLoginAt) {
       result.firstLoginAt = user.firstLoginAt;
@@ -267,8 +269,7 @@ export class UsersManager {
         // No need to survey this user.
         newUser.isFirstTimeUser = false;
         await manager.save(newUser);
-      }
-      else {
+      } else {
         // Else update profile and login information from external profile.
         let updated = false;
         let login: Login = existing.logins[0];
@@ -319,6 +320,10 @@ export class UsersManager {
         user.disabledAt = props.disabledAt;
         needsSave = true;
       }
+      if (props.disabledReason !== undefined && props.disabledReason !== user.disabledReason) {
+        user.disabledReason = props.disabledReason;
+        needsSave = true;
+      }
       if (props.isFirstTimeUser !== undefined && props.isFirstTimeUser !== user.isFirstTimeUser) {
         user.isFirstTimeUser = props.isFirstTimeUser;
         needsSave = true;
@@ -366,8 +371,7 @@ export class UsersManager {
   public async getUserByLoginWithRetry(email: string, options: GetUserOptions = {}): Promise<User> {
     try {
       return await this.getUserByLogin(email, options);
-    }
-    catch (e) {
+    } catch (e) {
       if (e.name === "QueryFailedError" && e.detail?.match(/Key \(email\)=[^ ]+ already exists/)) {
         // This is a postgres-specific error message. This problem cannot arise in sqlite,
         // because we have to serialize sqlite transactions in any case to get around a typeorm
@@ -400,7 +404,25 @@ export class UsersManager {
       return [];
     }
     return await this._buildExistingUsersByLoginRequest(emails, manager)
+      .orderBy("user.id", "ASC")
       .getMany();
+  }
+
+  /**
+   * Find some users given the passed condition.
+   *
+   * @param where The search condition
+   * @param manager The entity manager
+   *
+   * @return The users found
+   */
+  public async findUsers(findOpts: FindManyOptions<User>, manager?: EntityManager) {
+    return (manager || this._connection).getRepository(User)
+      .find({
+        relations: ["logins"],
+        order: { id: "ASC" },
+        ...findOpts,
+      });
   }
 
   /**
@@ -435,8 +457,7 @@ export class UsersManager {
         login.email = normalizedEmail;
         login.user = user;
         needUpdate = true;
-      }
-      else {
+      } else {
         login = user.logins[0];
       }
 
@@ -506,7 +527,7 @@ export class UsersManager {
         login.user = user;
         await manager.save([user, login]);
       }
-      if (!user.personalOrg && !NON_LOGIN_EMAILS.includes(login.email)) {
+      if (getPersonalOrgsEnabled() && !user.personalOrg && !NON_LOGIN_EMAILS.includes(login.email)) {
         // Add a personal organization for this user.
         // We don't add a personal org for anonymous/everyone/previewer "users" as it could
         // get a bit confusing.
@@ -549,7 +570,8 @@ export class UsersManager {
   public async deleteUser(scope: Scope, userIdToDelete: number,
     name?: string): Promise<QueryResult<User>> {
     const userIdDeleting = scope.userId;
-    if (userIdDeleting !== userIdToDelete) {
+    // The server relies on the special users existing.
+    if (userIdDeleting !== userIdToDelete || this.getSpecialUserIds().includes(userIdToDelete)) {
       throw new ApiError("not permitted to delete this user", 403);
     }
 
@@ -583,7 +605,7 @@ export class UsersManager {
       await this._homeDb.storageCoordinator.hardDeleteDoc(fullId);
     }
 
-    return await this._connection.transaction(async (manager) => {
+    const { result, orgIdsAffected } = await this._connection.transaction(async (manager) => {
       const user = await manager.findOne(User, { where: { id: userIdToDelete },
         relations: ["logins", "personalOrg", "prefs"] });
       if (!user) { throw new ApiError("user not found", 404); }
@@ -602,14 +624,27 @@ export class UsersManager {
           // We tried cleaning up forks before starting the
           // transaction but one snuck back in? Just bail.
           throw new ApiError("Untimely document addition? Please retry.", 503);
-        }
-        else {
+        } else {
           doc.createdBy = null;
         }
       });
       await manager.save(docs);
 
       await manager.remove([...user.logins]);
+
+      // Orgs the user belongs to, noted before their group memberships go, so that any cached
+      // member counts can be invalidated once the deletion commits. A superset of the orgs
+      // they were counted in: guest-only orgs are here too, as are orgs where they were not
+      // billable. Invalidating one of those costs a refetch, missing one is wrong for a TTL.
+      const orgRows = await manager.createQueryBuilder()
+        .select("acl_rules.org_id", "orgId")
+        .from("group_users", "group_users")
+        .innerJoin("acl_rules", "acl_rules", "acl_rules.group_id = group_users.group_id")
+        .where("group_users.user_id = :userId", { userId: userIdToDelete })
+        .andWhere("acl_rules.org_id IS NOT NULL")
+        .distinct(true)
+        .getRawMany();
+
       // We don't have a GroupUser entity, and adding one tickles lots of TypeOrm quirkiness,
       // so use a plain query to delete entries in the group_users table.
       await manager.createQueryBuilder()
@@ -620,10 +655,16 @@ export class UsersManager {
 
       await manager.delete(User, userIdToDelete);
       return {
-        status: 200,
-        data: user,
+        result: {
+          status: 200,
+          data: user,
+        },
+        orgIdsAffected: orgRows.map(row => Number(row.orgId)),
       };
     });
+
+    await this._homeDb.caches?.invalidateOrgBillableMemberCount(orgIdsAffected);
+    return result;
   }
 
   public async initializeSpecialIds(): Promise<void> {
@@ -691,12 +732,46 @@ export class UsersManager {
       }
       await manager.save([user, login]);
 
-      return (await this.getUser(userId))!;
+      return user;
     });
   }
 
-  public async getUsers() {
-    return await User.find({ relations: ["logins"] });
+  /**
+   * Updates the login email of the user with `email` to `newEmail`. The user record is
+   * preserved, and with it everything the user owns or has access to. The user's name
+   * is cleared, to be filled from their profile at next login.
+   *
+   * Throws if a user with `newEmail` already exists.
+   */
+  public async updateUserEmail(email: string, newEmail: string, transaction?: EntityManager): Promise<void> {
+    await this._runInTransaction(transaction, async (manager) => {
+      const user = await this.getExistingUserByLogin(email, manager);
+      if (!user) {
+        throw new Error(`user with email "${email}" not found`);
+      }
+
+      // If a user with `newEmail` exists, we can't assign it to another user
+      // without violating the uniqueness constraint on the `email` column in the
+      // `logins` table. For now, just inform the user.
+      if (await this.getExistingUserByLogin(newEmail, manager)) {
+        throw new Error(`cannot replace "${email}" with "${newEmail}" ` +
+          "because a user with that email already exists");
+      }
+
+      const login = user.logins[0];
+      login.email = normalizeEmail(newEmail);
+      login.displayEmail = newEmail;
+      user.name = "";
+      await manager.save([login, user]);
+    });
+  }
+
+  public async getUsers({ type }: { type?: UserType } = {}) {
+    return await User.find({
+      relations: ["logins"],
+      where: { type },
+      order: { id: "ASC" },
+    });
   }
 
   /**
@@ -782,8 +857,7 @@ export class UsersManager {
             );
           }
           foundUserIdDelta[user.id] = role;
-        }
-        else {
+        } else {
           notFoundUserEmailDelta[email] = role!;
         }
       }
@@ -792,7 +866,9 @@ export class UsersManager {
       ...Object.keys(foundUserIdDelta),
       ...Object.keys(notFoundUserEmailDelta),
     ];
+    // The anonymous user is shared by all logged-out visitors, so none of them may remove it.
     const removingSelf =
+      userId !== this.getAnonymousUserId() &&
       userIdsAndEmails.length === 1 &&
       userIdsAndEmails[0] === String(userId) &&
       delta.maxInheritedRole === undefined &&
@@ -951,8 +1027,7 @@ export class UsersManager {
       if (!user.apiKey || force) {
         user.apiKey = apiKeyGenerator();
         return await manager.save(User, user);
-      }
-      else {
+      } else {
         throw new ApiError("An apikey is already set, use `{force: true}` to override it.", 400);
       }
     });

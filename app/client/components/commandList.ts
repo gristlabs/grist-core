@@ -4,6 +4,7 @@ const t = makeT("commandList");
 
 export type CommandName =
   | "accessibility" |
+  "toggleScreenReaderMode" |
   "shortcuts" |
   "help" |
   "undo" |
@@ -31,6 +32,8 @@ export type CommandName =
   "expandSection" |
   "leftPanelOpen" |
   "rightPanelOpen" |
+  "innerLeftPanelOpen" |
+  "innerLeftPanelClose" |
   "cursorDown" |
   "cursorUp" |
   "cursorRight" |
@@ -52,6 +55,8 @@ export type CommandName =
   "nextRegion" |
   "prevRegion" |
   "creatorPanel" |
+  "focusSectionHeader" |
+  "nextJumpTarget" |
   "shiftDown" |
   "shiftUp" |
   "shiftRight" |
@@ -123,17 +128,22 @@ export type CommandName =
   "transformUpdate" |
   "clearCopySelection" |
   "detachEditor" |
-  "activateAssistant" |
+  "openFormulaAssistant" |
+  "toggleAssistant" |
   "viewAsCard" |
+  "openContextMenu" |
+  "openColumnMenu" |
+  "openRowMenu" |
   "showColumns" |
   "createForm" |
   "insertField" |
-  "pushUndoAction"
+  "pushUndoAction" |
+  "widgetCreatorSave"
   ;
 
 export interface CommandDef {
   name: CommandName;
-  keys: string[];
+  keys: CommandKey[];
   desc: (() => string) | null;
   bindKeys?: boolean;
   /**
@@ -142,6 +152,13 @@ export interface CommandDef {
   alwaysOn?: boolean;
   deprecated?: boolean;
 }
+
+export interface PlatformSpecificCommandKey {
+  default: string;
+  mac?: string;
+}
+
+export type CommandKey = string | PlatformSpecificCommandKey;
 
 export interface MenuCommand {
   humanKeys: string[];
@@ -155,13 +172,22 @@ export interface CommendGroupDef {
 
 // The top-level groups, and the ordering within them are for user-facing documentation.
 export const groups: CommendGroupDef[] = [{
-  group: "General",
+  group: "Accessibility",
   commands: [
     {
       name: "accessibility",
       keys: ["F4"],
       desc: () => t("Show accessibility options"),
     },
+    {
+      name: "toggleScreenReaderMode",
+      keys: ["Shift+F4"],
+      desc: () => t("Toggle the screen reader improvements"),
+    },
+  ],
+}, {
+  group: "General",
+  commands: [
     {
       name: "shortcuts",
       keys: ["F1", "Mod+/"],
@@ -217,6 +243,10 @@ export const groups: CommendGroupDef[] = [{
       name: "reloadPlugins",
       keys: ["Mod+Alt+P"],
       desc: null, // reload plugins
+    }, {
+      name: "expandSection",
+      keys: ["Mod+Shift+F"],
+      desc: () => t("Maximize the active widget"),
     },
 
   ],
@@ -279,11 +309,6 @@ export const groups: CommendGroupDef[] = [{
       desc: () => t("Open Custom widget configuration screen"),
     },
     {
-      name: "expandSection",
-      keys: [],
-      desc: () => t("Maximize the active section"),
-    },
-    {
       name: "leftPanelOpen",
       keys: [],
       desc: () => t("Shortcut to open the left panel"),
@@ -294,9 +319,24 @@ export const groups: CommendGroupDef[] = [{
       desc: () => t("Shortcut to open the right panel"),
     },
     {
-      name: "activateAssistant",
+      name: "innerLeftPanelOpen",
       keys: [],
-      desc: () => t("Activate assistant"),
+      desc: () => t("Shortcut to open the inner left panel"),
+    },
+    {
+      name: "innerLeftPanelClose",
+      keys: [],
+      desc: () => t("Shortcut to close the inner left panel"),
+    },
+    {
+      name: "openFormulaAssistant",
+      keys: [],
+      desc: () => t("Open the formula assistant"),
+    },
+    {
+      name: "toggleAssistant",
+      keys: ["Mod+K"],
+      desc: () => t("Toggle the assistant"),
     },
     {
       name: "showPopup",
@@ -393,23 +433,49 @@ export const groups: CommendGroupDef[] = [{
       desc: () => t("Open previous page"),
     }, {
       name: "nextRegion",
-      keys: ["Mod+o"],
+      keys: ["Ctrl+o"],
       desc: () => t("Focus next page panel or widget"),
       alwaysOn: true,
     }, {
       name: "prevRegion",
-      keys: ["Mod+Shift+O"],
+      keys: ["Ctrl+Shift+O"],
       desc: () => t("Focus previous page panel or widget"),
       alwaysOn: true,
     }, {
       name: "creatorPanel",
-      keys: ["Mod+Alt+o"],
+      keys: ["Ctrl+Alt+o"],
       desc: () => t("Toggle creator panel keyboard focus"),
+      alwaysOn: true,
+    }, {
+      // This only gets its own command so it can be listed as separate keyboard shortcut.
+      // The actual command that triggers things with Ctrl+i is nextJumpTarget.
+      name: "focusSectionHeader",
+      keys: ["Ctrl+i"],
+      desc: () => t("When focused on a widget, move focus between widget and widget header"),
+      alwaysOn: true,
+    }, {
+      name: "nextJumpTarget",
+      keys: ["Ctrl+i"],
+      desc: () => t("When focused on a page panel, focus next landmark"),
       alwaysOn: true,
     }, {
       name: "viewAsCard",
       keys: ["Space"],
       desc: () => t("Show the record card widget of the selected record"),
+    }, {
+      // This matches browser's default `contextmenu` event keybindings. This is here to show the keyboard shortcut
+      // to the user, but we rely on the `contextmenu` event rather than the `openContextMenu` command in the code.
+      name: "openContextMenu",
+      keys: [{ default: "Menu", mac: "Ctrl+Enter" }, "Shift+F10"],
+      desc: () => t("Open the context menu"),
+    }, {
+      name: "openColumnMenu",
+      keys: [{ default: "Ctrl+Menu", mac: "Ctrl+Shift+Enter" }, "Ctrl+Shift+F10"],
+      desc: () => t("Open the current column menu"),
+    }, {
+      name: "openRowMenu",
+      keys: [{ default: "Alt+Menu", mac: "Ctrl+Alt+Enter" }, "Alt+Shift+F10"],
+      desc: () => t("Open the current row menu"),
     },
   ],
 }, {
@@ -603,7 +669,7 @@ export const groups: CommendGroupDef[] = [{
       desc: () => t("Insert a new column, after the currently selected one"),
     }, {
       name: "makeHeadersFromRow",
-      keys: ["Mod+Shift+H"],
+      keys: [],
       desc: () => t("Use the currently selected row as table headers"),
     }, {
       name: "renameField",
@@ -735,6 +801,15 @@ export const groups: CommendGroupDef[] = [{
       name: "transformUpdate",
       keys: ["Shift+Enter"],
       desc: null, // Updates the transform formula
+    },
+  ],
+}, {
+  group: "Widget Creator",
+  commands: [
+    {
+      name: "widgetCreatorSave",
+      keys: ["Mod+s"],
+      desc: () => t("Save the code of a custom widget in its editor"),
     },
   ],
 }];

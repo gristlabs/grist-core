@@ -2,7 +2,7 @@ import BaseView, { ViewOptions } from "app/client/components/BaseView";
 import { parsePasteForView } from "app/client/components/BaseView2";
 import * as selector from "app/client/components/CellSelector";
 import { ElemType } from "app/client/components/CellSelector";
-import { CutCallback } from "app/client/components/Clipboard";
+import { CutCallback, PasteContent } from "app/client/components/Clipboard";
 import * as commands from "app/client/components/commands";
 import { CopySelection } from "app/client/components/CopySelection";
 import { GristDoc } from "app/client/components/GristDoc";
@@ -13,6 +13,7 @@ import { SelectionSummary } from "app/client/components/SelectionSummary";
 import viewCommon from "app/client/components/viewCommon";
 import { onDblClickMatchElem } from "app/client/lib/dblclick";
 import { testId as oldTestId } from "app/client/lib/dom";
+import { isEventOnLink } from "app/client/lib/domUtils";
 import { FocusLayer } from "app/client/lib/FocusLayer";
 import { KoArray } from "app/client/lib/koArray";
 import * as kd from "app/client/lib/koDom";
@@ -25,10 +26,10 @@ import * as tableUtil from "app/client/lib/tableUtil";
 import BaseRowModel from "app/client/models/BaseRowModel";
 import { NEW_FILTER_JSON } from "app/client/models/ColumnFilter";
 import { DataRowModel } from "app/client/models/DataRowModel";
+import { isSyntheticRowId } from "app/client/models/DataTableModelWithDiff";
 import { ViewFieldRec } from "app/client/models/entities/ViewFieldRec";
 import { ColInfo, NewColInfo, ViewSectionRec } from "app/client/models/entities/ViewSectionRec";
 import { reportWarning } from "app/client/models/errors";
-import { CombinedStyle } from "app/client/models/Styles";
 import { CellContextMenu, ICellContextMenu } from "app/client/ui/CellContextMenu";
 import { IColumnFilterMenuOptions } from "app/client/ui/ColumnFilterMenu";
 import { buildRenameColumn, columnHeaderWithInfo } from "app/client/ui/ColumnTitle";
@@ -45,19 +46,36 @@ import { menuToggle } from "app/client/ui/MenuToggle";
 import { mouseDragMatchElem } from "app/client/ui/mouseDrag";
 import { IRowContextMenu, RowContextMenu } from "app/client/ui/RowContextMenu";
 import { applyRowHeightLimit } from "app/client/ui/RowHeightConfig";
+import { rowNumbersMenu } from "app/client/ui/RowNumbersMenu";
+import { formatForScreenReader } from "app/client/ui/ScreenReaderFormatters";
 import { ITooltipControl, showTooltip } from "app/client/ui/tooltips";
-import { isNarrowScreen, testId } from "app/client/ui2018/cssVars";
+import { isNarrowScreen, testId, zIndexes } from "app/client/ui2018/cssVars";
 import { closeRegisteredMenu, menu } from "app/client/ui2018/menus";
 import BinaryIndexedTree from "app/common/BinaryIndexedTree";
 import { BulkColValues, CellValue, UserAction } from "app/common/DocActions";
 import { isList } from "app/common/gristTypes";
 import * as gutil from "app/common/gutil";
 import { Sort } from "app/common/SortSpec";
+import { CombinedStyle } from "app/common/Styles";
 import { CursorPos, UIRowId } from "app/plugin/GristAPI";
 
 import convert from "color-convert";
-import { BindableValue, bundleChanges, Computed, Disposable, Holder, MultiHolder, Observable } from "grainjs";
-import { dom, DomElementArg, DomElementMethod, subscribeElem } from "grainjs";
+import {
+  BindableValue,
+  bundleChanges,
+  Computed,
+  Disposable,
+  dom,
+  DomContents,
+  DomElementArg,
+  DomElementMethod,
+  Holder,
+  IDisposableOwner,
+  MultiHolder,
+  Observable,
+  styled,
+  subscribeElem,
+} from "grainjs";
 import ko from "knockout";
 import debounce from "lodash/debounce";
 import identity from "lodash/identity";
@@ -88,6 +106,8 @@ export type RowIndexRenderer = (row: DataRowModel) => DomElementArg | null;
  */
 export type CornerRenderer = (el: Element) => DomElementArg | null;
 
+type FreeSpaceRenderer = (owner: IDisposableOwner, view: GridView) => DomContents;
+
 // size of the plus width
 const PLUS_WIDTH = 40;
 // size of the row number field
@@ -114,6 +134,7 @@ export interface GridViewOptions extends ViewOptions {
   cornerRenderer?: CornerRenderer; // function to render the corner cell.
   onCellDblClick?: (pos: CursorPos) => void; // function to call on cell double click, instead of default
   // editor activation action.
+  freeSpaceRenderer?: FreeSpaceRenderer; // function to render the space below the add row
 }
 
 /**
@@ -149,7 +170,6 @@ export default class GridView extends BaseView {
   protected frozenMap: KoArray<ko.Computed<boolean>>;
   protected hoverColumn: ko.Observable<number>;
   private _insertColumnIndex: ko.Observable<number | null>;
-  protected editingFormula: ko.Computed<boolean>;
   protected changeHover: (index: number) => void;
   protected isColSelected: KoArray<ko.Computed<boolean>>;
   protected header: HTMLElement;
@@ -159,6 +179,7 @@ export default class GridView extends BaseView {
   protected _colClickTime: number;  // Units: milliseconds.
   private _assignCursorTimeoutId: ReturnType<typeof setTimeout> | undefined;
   protected colLine: HTMLElement;
+  public highlightPredicate: Observable<((rowId: UIRowId) => boolean) | null> = Observable.create(this, null);
   protected colShadow: HTMLElement;
   protected rowLine: HTMLElement;
   protected rowShadow: HTMLElement;
@@ -166,6 +187,7 @@ export default class GridView extends BaseView {
   private _inline: boolean;
   private _rowIndexRenderer: RowIndexRenderer;
   private _cornerRenderer: CornerRenderer;
+  private _rowNumWidth: ko.Computed<number>;
   private _autoWidthHolder: Holder<Disposable>;
 
   constructor(gristDoc: GristDoc, viewSectionModel: ViewSectionRec, protected gridOptions?: GridViewOptions) {
@@ -175,8 +197,17 @@ export default class GridView extends BaseView {
     this._inline = gridOptions?.inline ?? false;
     this._autoWidthHolder = this.autoDispose(new Holder());
 
+    const sectionOptions = viewSectionModel.optionsObj;
     this._rowIndexRenderer = gridOptions?.rowIndexRenderer ??
-      (row => dom.text(use => String(use(row._index)! + 1)));
+      (row => dom.domComputed((use) => {
+        if (use(sectionOptions).rowNumbers === "rowId") {
+          const rowId = use(row.id);
+          // The add-row's id observable is left blank (it has no rowId yet); show nothing for it.
+          if (typeof rowId !== "number") { return null; }
+          return dom("span.gridview_row_id", String(rowId));
+        }
+        return String(use(row._index)! + 1);
+      }));
     this._cornerRenderer = gridOptions?.cornerRenderer ??
       (() => dom.on("click", () => this.selectAll()));
     this.viewSection = viewSectionModel;
@@ -237,11 +268,22 @@ export default class GridView extends BaseView {
       rowIndex: use(this.cursor.rowIndex),
       fieldIndex: use(this.cursor.fieldIndex),
     }));
-    // Add listener, and check if the cursor is indeed changed, if so, update the row
-    // and scroll it into view (using kd.scrollChildIntoView in buildDom function).
+    // Add listener, and check if the cursor is indeed changed…
     this.autoDispose(this.currentPosition.addListener((cur, prev) => {
       if (cur.rowIndex !== prev.rowIndex || cur.fieldIndex !== prev.fieldIndex) {
+        // …if so, update the row and scroll it into view (using kd.scrollChildIntoView in buildDom function).
         this.visibleRowIndex(cur.rowIndex);
+
+        // Also announce the current cell content to screen readers.
+        if (this.viewSection.hasRegionFocus()) {
+          this.announceCurrentItem();
+        }
+      }
+    }));
+    this.autoDispose(this.gristDoc.activeEditor.addListener((editor, prevEditor) => {
+      // Editor just closed — announce current cell for screen readers.
+      if (editor === null && prevEditor !== null && this.viewSection.hasRegionFocus()) {
+        this.announceCurrentItem();
       }
     }));
 
@@ -266,6 +308,9 @@ export default class GridView extends BaseView {
     this.width = ko.observable(0);
     // helper for clarity
     this.numFrozen = this.viewSection.numFrozen;
+    // Width of the row-number gutter; collapses to zero when row numbers are hidden.
+    this._rowNumWidth = this.autoDispose(ko.pureComputed<number>(() =>
+      sectionOptions().rowNumbers === "hidden" ? 0 : ROW_NUMBER_WIDTH));
     // calculate total width of all frozen columns
     this.frozenWidth = this.autoDispose(ko.pureComputed(() => this.colRightOffsets().getSumTo(this.numFrozen())));
     // show frozenLine when have some frozen columns and not scrolled left
@@ -283,14 +328,14 @@ export default class GridView extends BaseView {
       const revealWidth = lastField ? lastField.widthDef() : 0;
       // calculate the offset: start from zero, then move all left to hide frozen columns,
       // then to right to fill whole width, then to left to reveal last column and plus button
-      const initialOffset = -this.frozenWidth() - ROW_NUMBER_WIDTH + this.width() - revealWidth - PLUS_WIDTH;
+      const initialOffset = -this.frozenWidth() - this._rowNumWidth() + this.width() - revealWidth - PLUS_WIDTH;
       // Final check - we actually don't want to have
       // the split (between frozen and normal columns) be moved left too far,
       // it should stop at the middle of the available grid space (whole width - row number width).
       // This can happen when last column is too wide, and we are not able to show it in a full width.
       // To calculate the middle point: hide all frozen columns (by moving them maximum to the left)
       // and then move them to right by half width of the section.
-      const middleOffset = -this.frozenWidth() - ROW_NUMBER_WIDTH + this.width() / 2;
+      const middleOffset = -this.frozenWidth() - this._rowNumWidth() + this.width() / 2;
       // final offset is the bigger number of those two (offsets are negative - so take
       // the number that is closer to 0)
       const offset = Math.floor(Math.max(initialOffset, middleOffset));
@@ -319,13 +364,6 @@ export default class GridView extends BaseView {
 
     this._insertColumnIndex = ko.observable<number | null>(null);
 
-    // Checks if there is active formula editor for a column in this table.
-    this.editingFormula = ko.pureComputed(() => {
-      const isEditing = this.gristDoc.docModel.editingFormula();
-      if (!isEditing) { return false; }
-      return this.viewSection.viewFields().all().some(field => field.editingFormula());
-    });
-
     // Debounced method to change current hover column, this is needed
     // as mouse when moved from field to field will switch the hover-column
     // observable from current index to -1 and then immediately back to current index.
@@ -333,7 +371,7 @@ export default class GridView extends BaseView {
     // will be discarded.
     this.changeHover = debounce((index) => {
       if (this.isDisposed()) { return; }
-      if (this.editingFormula()) {
+      if (this.gristDoc.docModel.editingFormula.peek()) {
         this.hoverColumn(index);
       }
     }, 0);
@@ -352,10 +390,12 @@ export default class GridView extends BaseView {
     // --------------------------------------------------
     // Set up DOM event handling.
     onDblClickMatchElem(this.scrollPane, ".field:not(.column_name)", (event) => {
+      // A cell click followed by a click on its link icon can arrive here as a double click.
+      if (isEventOnLink(event)) { return; }
+
       if (this.gridOptions?.onCellDblClick) {
         this.gridOptions.onCellDblClick(this.cursor.getCursorPos());
-      }
-      else {
+      } else {
         this.activateEditorAtCursor({ event });
       }
     });
@@ -445,9 +485,9 @@ export default class GridView extends BaseView {
     },
     copy: function() { return this.copy(this.getSelection()); },
     cut: function() { return this.cut(this.getSelection()); },
-    paste: async function(pasteObj: PasteData, cutCallback: CutCallback | null) {
+    paste: async function({ cells, cutCallback }: PasteContent) {
       if (this.gristDoc.isReadonly.get()) { return; }
-      await this.gristDoc.docData.bundleActions(null, () => this.paste(pasteObj, cutCallback));
+      await this.gristDoc.docData.bundleActions(null, () => this.paste(cells, cutCallback));
       await this.scrollToCursor(false);
     },
   };
@@ -509,6 +549,21 @@ export default class GridView extends BaseView {
 
       this.viewSelectedRecordAsCard();
     },
+    openColumnMenu: function() {
+      const fieldIndex = this.cursor.fieldIndex();
+      this._scrollColumnIntoView(fieldIndex);
+      this.viewPane.querySelector<HTMLElement>(
+        `.column_name.field[data-col-index="${fieldIndex}"] .g-column-menu-btn`,
+      )?.click();
+    },
+    openRowMenu: function() {
+      const rowIndex = this.cursor.rowIndex();
+      if (rowIndex == null) {
+        return;
+      }
+      this.scrolly.scrollRowIntoView(rowIndex);
+      this.viewPane.querySelector<HTMLElement>(`.gridview_row[data-row-index="${rowIndex}"] .menu_toggle`)?.click();
+    },
   };
 
   protected onTableLoaded() {
@@ -533,12 +588,16 @@ export default class GridView extends BaseView {
       if (this._rowHeights.length > 0) {
         this._applyAutoWidth();
         this.scrolly.updateSize();
-        const scrollbarWidth = 22;
+
+        // Scrollbars have different widths on different platforms, so we need to re-apply
+
+        const scrollSize = scrollBar();
         const borderWidth = 2;
         const headerHeight = 23;
         const maxHeight = this.gridOptions?.maxInlineHeight || 600;
         const maxWidth = this.gridOptions?.maxInlineWidth || 800;
-        const totalHeight = this._rowHeights.reduce((sum, value) => sum + value, 0) + headerHeight + borderWidth;
+        const totalHeight = this._rowHeights.reduce((sum, value) => sum + value, 0) +
+          headerHeight + borderWidth + scrollSize.height;
         const targetHeight = Math.min(totalHeight, maxHeight);
         const widthObs = Observable.create<number>(this, 0);
 
@@ -546,7 +605,8 @@ export default class GridView extends BaseView {
           if (this.isDisposed()) { return; }
           const fields = this.viewSection.viewFields().all();
           const fieldsWidthSum = fields.reduce((sum, field) => sum + field.widthDef.peek(), 0);
-          const targetWidth =  Math.min(fieldsWidthSum + ROW_NUMBER_WIDTH + scrollbarWidth, maxWidth);
+
+          const targetWidth =  Math.min(fieldsWidthSum + this._rowNumWidth.peek() + scrollSize.width, maxWidth);
           widthObs.set(targetWidth);
         };
         updateWidth();
@@ -580,8 +640,7 @@ export default class GridView extends BaseView {
     if (type === "row") {
       selectObs = this.cellSelector.row.end;
       maxVal = this.getLastDataRowIndex();
-    }
-    else {
+    } else {
       selectObs = this.cellSelector.col.end;
       maxVal = this.viewSection.viewFields().peekLength - 1;
     }
@@ -590,8 +649,7 @@ export default class GridView extends BaseView {
     selectObs(newVal);
     if (type === "row") {
       this.scrolly.scrollRowIntoView(newVal);
-    }
-    else {
+    } else {
       this._scrollColumnIntoView(newVal);
     }
   }
@@ -688,15 +746,13 @@ export default class GridView extends BaseView {
         const hasEmptyValues = this._isCellValueEmpty(colValuesByIndex[fields[i]._index()!][rowIndex]);
         if (hasEmptyValues && shouldStopOnEmptyValue) {
           return steps;
-        }
-        else if (!hasEmptyValues && !shouldStopOnEmptyValue) {
+        } else if (!hasEmptyValues && !shouldStopOnEmptyValue) {
           return steps + 1;
         }
 
         steps += 1;
       }
-    }
-    else {
+    } else {
       // The selection is changing on the y-axis (i.e. the selected rows changed).
       const colValues = colValuesByIndex[fields[0]._index()!];
       const isLastRowEmpty = this._isCellValueEmpty(colValues[rowIndices[0]]);
@@ -706,8 +762,7 @@ export default class GridView extends BaseView {
         const hasEmptyValues = this._isCellValueEmpty(colValues[rowIndices[i]]);
         if (hasEmptyValues && shouldStopOnEmptyValue) {
           return steps;
-        }
-        else if (!hasEmptyValues && !shouldStopOnEmptyValue) {
+        } else if (!hasEmptyValues && !shouldStopOnEmptyValue) {
           return steps + 1;
         }
 
@@ -827,6 +882,19 @@ export default class GridView extends BaseView {
       return [];
     }
 
+    // Filter out synthetic rows used for diff display. These rows don't exist
+    // in the real table — pasting into them would cause a server error.
+    // We must also remove the corresponding values from bulkUpdate to keep alignment.
+    const syntheticIndices = new Set(
+      rowIds.map((id, i) => isSyntheticRowId(id) ? i : -1).filter(i => i >= 0),
+    );
+    if (syntheticIndices.size > 0) {
+      rowIds = rowIds.filter((_, i) => !syntheticIndices.has(i));
+      bulkUpdate = _.mapObject(bulkUpdate, values =>
+        values.filter((_: any, i: number) => !syntheticIndices.has(i)),
+      );
+    }
+
     const addRows = rowIds.filter(rowId => rowId === null || rowId === "new").length;
     const updateRows = rowIds.length - addRows;
 
@@ -867,8 +935,7 @@ export default class GridView extends BaseView {
     if (this.cellSelector.isCurrentSelectType(selector.ROW)) {
       colStart = 0;
       colEnd = this.viewSection.viewFields().peekLength - 1;
-    }
-    else if (this.cellSelector.isCurrentSelectType(selector.COL)) {
+    } else if (this.cellSelector.isCurrentSelectType(selector.COL)) {
       rowStart = 0;
       rowEnd = this.getLastDataRowIndex();
     }
@@ -915,8 +982,7 @@ export default class GridView extends BaseView {
     const options = this._getColumnMenuOptions(selection);
     if (options.isFormula === true) {
       this.activateEditorAtCursor({ init: "" });
-    }
-    else {
+    } else {
       const clearAction = tableUtil.makeDeleteAction(selection);
       if (clearAction) {
         return this.gristDoc.docData.sendAction(clearAction);
@@ -972,8 +1038,7 @@ export default class GridView extends BaseView {
       // multiple instances of the virtual table component).
       const event = new CustomEvent("setCursor", { detail: [row, col], bubbles: true });
       this.scrollPane.dispatchEvent(event);
-    }
-    catch (e) {
+    } catch (e) {
       console.error(e);
       console.error("GridView.assignCursor expects a row/col header, or cell as an input.");
     }
@@ -1017,7 +1082,8 @@ export default class GridView extends BaseView {
 
   protected selectedRows() {
     const selection = this.getSelection();
-    return selection.rowIds.filter((r): r is number => (r !== "new"));
+    // Filter out "new" row and synthetic rows used for diff display.
+    return selection.rowIds.filter((r): r is number => (r !== "new" && !isSyntheticRowId(r)));
   }
 
   protected async deleteRows(rowIds: number[]) {
@@ -1025,8 +1091,7 @@ export default class GridView extends BaseView {
     this.cursor.setLive(false);
     try {
       await super.deleteRows(rowIds);
-    }
-    finally {
+    } finally {
       // Avoid setting cursor rowId, as the old rowId may have just been deleted!
       this.cursor.setCursorPos({ rowIndex: savedCursorPos.rowIndex });
       this.cursor.setLive(true);
@@ -1341,8 +1406,7 @@ export default class GridView extends BaseView {
         if (editIndex() === v.viewFields().peekLength - 1) {
           // Turn off editing if we're on the last field.
           editIndex(-1);
-        }
-        else {
+        } else {
           editIndex(editIndex() + 1);
           this.selectColumn(editIndex.peek());
         }
@@ -1359,11 +1423,20 @@ export default class GridView extends BaseView {
       styleCustomVar("--frozen-offset", this.frozenOffset),
       // total width of frozen columns
       styleCustomVar("--frozen-width", this.frozenWidth),
+      // width of the row-number gutter (zero when hidden)
+      styleCustomVar("--row-num-width", use => `${use(this._rowNumWidth)}px`),
+      // the record's left border, delineating it from the gutter (none when the gutter is
+      // hidden, which would otherwise double up with the widget frame's border)
+      styleCustomVar("--row-num-border", use => use(this._rowNumWidth) === 0 ? "0px" : use(v.borderWidthPx)),
       // Corner, bars and shadows
       // Corner and shadows (so it's fixed to the grid viewport)
       this._cornerDom = dom(
         "div.gridview_data_corner_overlay",
         this._cornerRenderer,
+        // In Row IDs mode, label the gutter, header-style, to name what the bracketed values are.
+        dom.maybe(use => use(v.optionsObj).rowNumbers === "rowId", () =>
+          dom("div.gridview_corner_label", t("ID"), testId("corner-label"))),
+        this._buildCornerMenu(),
       ),
       dom("div.scroll_shadow_top", dom.show(this.scrollShadow.top)),
       dom("div.scroll_shadow_left",
@@ -1377,9 +1450,7 @@ export default class GridView extends BaseView {
       // it comes from the first cell in the grid) making a gap between row-number and actual column. So when we scroll
       // the content of the scrolled columns will be visible to the user (as there is blank space there).
       // This line fills the gap. NOTE that we are using number here instead of a boolean.
-      dom("div.gridview_left_border", dom.show(use => Boolean(use(this.numFrozen))),
-        dom.style("left", ROW_NUMBER_WIDTH + "px"),
-      ),
+      dom("div.gridview_left_border", dom.show(use => Boolean(use(this.numFrozen)))),
       // left shadow that will be visible on top of frozen columns
       dom("div.scroll_shadow_frozen", dom.show(this.frozenShadow)),
       // When cursor leaves the GridView, remove hover immediately (without debounce).
@@ -1428,7 +1499,6 @@ export default class GridView extends BaseView {
 
               dom("div.column_names.record",
                 dom.style("minWidth", "100%"),
-                dom.style("borderLeftWidth", v.borderWidthPx),
                 kd.foreach(v.viewFields(), (field: ViewFieldRec) => {
                   const canRename = ko.pureComputed(() => !field.column().disableEditData());
                   const isEditingLabel = koUtil.withKoUtils(ko.pureComputed({
@@ -1441,8 +1511,7 @@ export default class GridView extends BaseView {
                       if (val) {
                       // Turn on editing.
                         editIndex(field._index()!);
-                      }
-                      else {
+                      } else {
                       // Turn off editing only if it wasn't changed to another field (e.g. by tabbing).
                         const isCurrent = editIndex.peek() === field._index.peek();
                         if (isCurrent) {
@@ -1454,7 +1523,7 @@ export default class GridView extends BaseView {
 
                   let filterTriggerCtl: PopupControl;
                   const isTooltip = ko.pureComputed(() =>
-                    this.editingFormula() && !this.isReadonly &&
+                    this.gristDoc.docModel.editingFormula() && !this.isReadonly &&
                     ko.unwrap(this.hoverColumn) === field._index(),
                   );
 
@@ -1467,6 +1536,7 @@ export default class GridView extends BaseView {
                     dom.cls("font-italic", use => use(field.headerFontItalic) || false),
                     dom.cls("font-underline", use => use(field.headerFontUnderline) || false),
                     dom.cls("font-strikethrough", use => use(field.headerFontStrikethrough) || false),
+                    dom.attr("data-col-index", String(field._index())),
                     kd.style("--frozen-position", () => ko.unwrap(this.frozenPositions.at(field._index()!)!)),
                     kd.toggleClass("frozen", () => ko.unwrap(this.frozenMap.at(field._index()!)!)),
                     dom.autoDispose(isEditingLabel),
@@ -1478,9 +1548,8 @@ export default class GridView extends BaseView {
                         dom.autoDispose(tooltip),
                         dom.autoDispose(isTooltip.subscribe((show) => {
                           if (show) {
-                            tooltip.show(t(`Click to insert`) + ` $${field.origCol.peek().colId.peek()}`);
-                          }
-                          else {
+                            tooltip.show(t(`Click to insert`) + ` ${field.displayLabel.peek()}`);
+                          } else {
                             tooltip.hide();
                           }
                         })),
@@ -1538,13 +1607,15 @@ export default class GridView extends BaseView {
                     this._buildInsertColumnMenu({ field }),
                   );
                 }),
-                this.isPreview ? null : (this.isReadonly ? null : () => (
-                  dom("div.column_name.mod-add-column.field",
+                dom.maybe(
+                  use => !this.isReadonly && !this.isPreview &&
+                    !use(this.tableModel.tableMetaRow.disableAddRemoveColumns),
+                  () => dom("div.column_name.mod-add-column.field",
                     "+",
                     dom.style("width", PLUS_WIDTH + "px"),
                     this._buildInsertColumnMenu(),
-                  )
-                )),
+                  ),
+                ),
               ),
             ), // end hbox
           ), // END COL HEADER BOX
@@ -1558,6 +1629,12 @@ export default class GridView extends BaseView {
             renderAllRows(this.tableModel, this.sortedRows.getKoArray().peek(), renderRow.bind(this)),
           ),
         ), // end scrollpane
+
+      !this.gridOptions?.freeSpaceRenderer ? null : cssFreeSpace(
+        dom.style("top", use =>
+          `min(100%, calc(var(--gridview-header-height) + 1px + ${use(koDomScrolly.getInstance(data).totalHeight)}px))`),
+        dom.create(this.gridOptions.freeSpaceRenderer, this),
+      ),
     );// END MAIN VIEW BOX
 
     function renderRow(this: GridView, row: DataRowModel) {
@@ -1619,12 +1696,18 @@ export default class GridView extends BaseView {
         dom.autoDispose(fontItalic),
         dom.autoDispose(fontUnderline),
         dom.autoDispose(fontStrikethrough),
+        dom.attr("data-row-index", String(row._index())),
 
         dom.cls("link_selector_row", use => use(this.isLinkSource) && use(isRowActive)),
+        dom.cls("highlight_match_row", (use) => {
+          const predicate = use(this.highlightPredicate);
+          if (!predicate) { return false; }
+          const rowId = use(row.id);
+          try { return predicate(rowId); } catch { return false; }
+        }),
 
         // rowid dom
         dom("div.gridview_data_row_num",
-          dom.style("width", ROW_NUMBER_WIDTH + "px"),
           dom("div.gridview_data_row_info",
             dom.cls("linked_dst", (use) => {
               const myRowId = use(row.id);
@@ -1666,7 +1749,6 @@ export default class GridView extends BaseView {
         ),
         dom("div.record",
           dom.cls("record-add", row._isAddRow),
-          dom.style("borderLeftWidth", v.borderWidthPx),
           dom.style("borderBottomWidth", v.borderWidthPx),
           dom.cls("font-bold", fontBold),
           dom.cls("font-underline", fontUnderline),
@@ -1723,7 +1805,7 @@ export default class GridView extends BaseView {
             });
 
             const isTooltip = ko.pureComputed(() =>
-              this.editingFormula() && !this.isReadonly &&
+              this.gristDoc.docModel.editingFormula() && !this.isReadonly &&
               ko.unwrap(this.hoverColumn) === field._index(),
             );
 
@@ -1772,8 +1854,7 @@ export default class GridView extends BaseView {
       // do it synchronously, to allow repositioning the editor to it in response to the same event.
       this.scrolly.updateSize(height);
       this.scrolly.scrollRowIntoView(this.cursor.rowIndex.peek());
-    }
-    else {
+    } else {
       this.scrolly.scheduleUpdateSize(height);
     }
     this.width(this.scrollPane.clientWidth);
@@ -1804,8 +1885,7 @@ export default class GridView extends BaseView {
       // contextmenu event could be preceded by a mousedown event (ie: when ctrl+click on
       // mac) which triggers a cursor assignment that we need to prevent.
       this.preventAssignCursor();
-    }
-    else {
+    } else {
       this.assignCursor(elem, selector.NONE);
     }
   }
@@ -1830,7 +1910,7 @@ export default class GridView extends BaseView {
   protected cellMouseDown(elem: HTMLElement, event: MouseEvent) {
     const col = this.domToColModel(elem, selector.CELL);
     if (this.hoverColumn() === col._index()) {
-      return this._tooltipMouseDown(elem, selector.CELL);
+      return this._tooltipMouseDown(elem, selector.CELL, event);
     }
 
     if (event.shiftKey) {
@@ -1839,8 +1919,7 @@ export default class GridView extends BaseView {
       const row = this.domToRowModel(elem, selector.CELL);
       this.cellSelector.selectArea(this.cursor.rowIndex()!, this.cursor.fieldIndex(),
         row._index()!, col._index()!);
-    }
-    else {
+    } else {
       this.assignCursor(elem, selector.NONE);
     }
   }
@@ -1848,7 +1927,7 @@ export default class GridView extends BaseView {
   protected colMouseDown(elem: HTMLElement, event: MouseEvent) {
     const col = this.domToColModel(elem, selector.COL);
     if (this.hoverColumn() === col._index()) {
-      return this._tooltipMouseDown(elem, selector.COL);
+      return this._tooltipMouseDown(elem, selector.COL, event);
     }
 
     this._colClickTime = Date.now();
@@ -1857,19 +1936,19 @@ export default class GridView extends BaseView {
     this.cellSelector.row.end(this.getLastDataRowIndex());
   }
 
-  protected _tooltipMouseDown(elem: HTMLElement, elemType: ElemType) {
+  protected _tooltipMouseDown(elem: HTMLElement, elemType: ElemType, event: MouseEvent) {
     const row = this.domToRowModel(elem, elemType);
     const col = this.domToColModel(elem, elemType);
-    // FormulaEditor.ts overrides this command to insert the column id of the clicked column.
-    commands.allCommands.setCursor.run(row, col);
+    // FormulaEditor.ts overrides this command to insert the column id of the clicked column, and
+    // needs the event to keep the click from reaching the section.
+    commands.allCommands.setCursor.run(row, col, event);
   }
 
   protected rowMouseDown(elem: HTMLElement, event: MouseEvent) {
     if (event.shiftKey) {
       this.cellSelector.currentSelectType(selector.ROW);
       this.cellSelector.row.end(this.currentMouseRow(event.pageY));
-    }
-    else {
+    } else {
       this.assignCursor(elem, selector.ROW);
     }
   }
@@ -1879,7 +1958,7 @@ export default class GridView extends BaseView {
   }
 
   protected colMouseMove(event: MouseEvent) {
-    if (this.editingFormula()) { return; }
+    if (this.gristDoc.docModel.editingFormula.peek()) { return; }
 
     const currentCol = Math.min(this.getMousePosCol(event.pageX),
       this.viewSection.viewFields().peekLength - 1);
@@ -1887,15 +1966,14 @@ export default class GridView extends BaseView {
   }
 
   protected cellMouseMove(event: MouseEvent) {
-    if (this.editingFormula()) { return; }
+    if (this.gristDoc.docModel.editingFormula.peek()) { return; }
 
     this.colMouseMove(event);
     this.rowMouseMove(event);
     // Maintain single cells cannot be selected invariant
     if (this.cellSelector.onlyCellSelected(this.cursor.rowIndex()!, this.cursor.fieldIndex())) {
       this.cellSelector.currentSelectType(selector.NONE);
-    }
-    else {
+    } else {
       this.cellSelector.currentSelectType(selector.CELL);
     }
   }
@@ -1924,8 +2002,7 @@ export default class GridView extends BaseView {
             onMove: ev => this.rowMouseMove(ev),
             onStop: (ev) => {},
           };
-        }
-        else if (!this.viewSection.disableDragRows()) {
+        } else if (!this.viewSection.disableDragRows()) {
           this.styleRowDragElements(elem, event);
           return {
             onMove: ev => this.dragRows(ev),
@@ -1945,8 +2022,7 @@ export default class GridView extends BaseView {
             onMove: ev => this.colMouseMove(ev),
             onStop: (ev) => {},
           };
-        }
-        else {
+        } else {
           this.styleColDragElements(elem, event);
           return {
             onMove: ev => this.dragCols(ev),
@@ -1994,7 +2070,7 @@ export default class GridView extends BaseView {
     const colStart = this.cellSelector.colLower();
     const colEnd = this.cellSelector.colUpper();
     const shadowWidth = this.colRightOffsets.peek().getCumulativeValueRange(colStart, colEnd + 1);
-    const shadowLeft = (ROW_NUMBER_WIDTH + this.colRightOffsets.peek().getSumTo(colStart) - this.scrollLeft());
+    const shadowLeft = (this._rowNumWidth.peek() + this.colRightOffsets.peek().getSumTo(colStart) - this.scrollLeft());
 
     this.colLine.style.left = shadowLeft + "px";
     this.colShadow.style.left = shadowLeft + "px";
@@ -2019,8 +2095,7 @@ export default class GridView extends BaseView {
       this.getLastDataRowIndex());
     if (this.cellSelector.containsRow(dropIndex)) {
       dropIndex = this.cellSelector.rowLower();
-    }
-    else if (dropIndex > this.cellSelector.rowUpper()) {
+    } else if (dropIndex > this.cellSelector.rowUpper()) {
       dropIndex += 1;
     }
     if (this.cellSelector.rowUpper() === this.viewData.peekLength - 1) {
@@ -2039,15 +2114,14 @@ export default class GridView extends BaseView {
       this.viewSection.viewFields().peekLength - 1);
     if (this.cellSelector.containsCol(dropIndex)) {
       dropIndex = this.cellSelector.colLower();
-    }
-    else if (dropIndex > this.cellSelector.colUpper()) {
+    } else if (dropIndex > this.cellSelector.colUpper()) {
       dropIndex += 1;
     }
     if (this.cellSelector.colUpper() === this.viewSection.viewFields().peekLength - 1) {
       dropIndex = Math.min(dropIndex, this.cellSelector.colLower());
     }
 
-    let linePos = ROW_NUMBER_WIDTH + this.colRightOffsets.peek().getSumTo(dropIndex);
+    let linePos = this._rowNumWidth.peek() + this.colRightOffsets.peek().getSumTo(dropIndex);
     // If there are frozen columns and dropIndex (column index) is inside the frozen set.
     const frozenCount = this.numFrozen();
     const inFrozen = frozenCount > 0 && dropIndex < frozenCount;
@@ -2055,8 +2129,7 @@ export default class GridView extends BaseView {
     // Move line left by the number of pixels the frozen set is scrolled.
     if (inFrozen) {
       linePos -= Math.min(this.frozenOffset.peek(), scrollLeft);
-    }
-    else {
+    } else {
       // Else move left by the whole amount.
       linePos -= scrollLeft;
     }
@@ -2099,8 +2172,7 @@ export default class GridView extends BaseView {
 
     if (selectedColIds.length > 1 && selectedColIds.includes(field.column().colId())) {
       return buildMultiColumnMenu(options);
-    }
-    else {
+    } else {
       return buildColumnContextMenu({
         filterOpenFunc: () => filterTriggerCtl.open(),
         sortSpec: this.gristDoc.viewModel.activeSection.peek().activeSortSpec.peek(),
@@ -2118,6 +2190,7 @@ export default class GridView extends BaseView {
       numFrozen: this.viewSection.numFrozen.peek(),
       disableModify: calcFieldsCondition(copySelection.fields, f => f.disableModify.peek()),
       isReadonly: this.isReadonly || this.isPreview,
+      disableInsertColumn: this.tableModel.tableMetaRow.disableAddRemoveColumns(),
       isRaw: this.viewSection.isRaw(),
       isFiltered: this.isFiltered(),
       isFormula: calcFieldsCondition(copySelection.fields, f => f.column.peek().isRealFormula.peek()),
@@ -2162,6 +2235,28 @@ export default class GridView extends BaseView {
     return this.customRowMenu(RowContextMenu(options), options);
   }
 
+  /**
+   * Menu toggle in the top-left corner of the grid, for choosing what the row-number gutter
+   * shows. When the gutter is hidden it sits over the left edge of the first column header
+   * (see its positioning in GridView.css); it is revealed on hover.
+   */
+  private _buildCornerMenu() {
+    if (this.isReadonly || this.gridOptions?.rowMenu === false) { return null; }
+    return [
+      // Open the menu on right-click anywhere in the corner, the same way as row headers do.
+      dom.on("contextmenu", (ev) => {
+        ev.preventDefault();
+        ((ev.currentTarget as HTMLElement).querySelector<HTMLElement>(".menu_toggle"))?.click();
+      }),
+      menuToggle(null,
+        // Don't let the click through to the corner's select-all handler.
+        dom.on("click", ev => ev.stopPropagation()),
+        menu(ctl => rowNumbersMenu(this.viewSection, ctl), { trigger: ["click"] }),
+        testId("corner-menu-trigger"),
+      ),
+    ];
+  }
+
   protected _getRowContextMenuOptions(): IRowContextMenu {
     return {
       ...this._getCellContextMenuOptions(),
@@ -2169,6 +2264,7 @@ export default class GridView extends BaseView {
       disableAnchorLink: this.viewSection.isVirtual(),
       disableMakeHeadersFromRow: Boolean(
         this.isReadonly ||
+        this.tableModel.tableMetaRow.locked() ||
         this.getSelection().rowIds.length !== 1 ||
         this.getSelection().onlyAddRowSelected() ||
         this.viewSection.table().summarySourceTable() !== 0,
@@ -2259,11 +2355,9 @@ export default class GridView extends BaseView {
 
     if (colIndex === 0) {
       this.scrollPaneLeft();
-    }
-    else if (colIndex === this.viewSection.viewFields().peekLength - 1) {
+    } else if (colIndex === this.viewSection.viewFields().peekLength - 1) {
       this.scrollPaneRight();
-    }
-    else {
+    } else {
       const offset = this.colRightOffsets.peek().getSumTo(colIndex);
 
       const rowNumsWidth = this._cornerDom.clientWidth;
@@ -2331,8 +2425,7 @@ export default class GridView extends BaseView {
               ctl.autoDispose(this._insertColumnIndex.subscribe((index) => {
                 if (field?._index() === index || (!field && index === -1)) {
                   ctl.open();
-                }
-                else if (!ctl.isDisposed()) {
+                } else if (!ctl.isDisposed()) {
                   ctl.close();
                 }
               }));
@@ -2347,22 +2440,20 @@ export default class GridView extends BaseView {
     if (columnIndex < this.viewSection.viewFields().peekLength) {
       this._scrollColumnIntoView(columnIndex);
       this._insertColumnIndex(columnIndex);
-    }
-    else {
+    } else {
       this.scrollPaneRight();
       this._insertColumnIndex(-1);
     }
   }
 
   protected _insertField(event: KeyboardEvent | undefined, index: number) {
-    if (this.gristDoc.isReadonly.get()) {
+    if (this.gristDoc.isReadonly.get() || this.tableModel.tableMetaRow.disableAddRemoveColumns()) {
       return;
     }
 
     if (!event) {
       this._openInsertColumnMenu(index);
-    }
-    else {
+    } else {
       return this.insertColumn(null, { index });
     }
   }
@@ -2418,6 +2509,34 @@ export default class GridView extends BaseView {
         field.width(maxWidth + 20);
       });
     });
+  }
+
+  public announceCurrentItem() {
+    this.gristDoc.appModel.screenReaderAnnouncer.announce(() => {
+      if (this.isDisposed()) {
+        return [];
+      }
+      const position = this.currentPosition.get();
+      if (position.rowIndex === null) {
+        return [];
+      }
+      const rowId = this.viewData.getRowId(position.rowIndex);
+      const field = this.viewSection.viewFields().at(position.fieldIndex);
+      if (!field) {
+        return [];
+      }
+      const rowNum = position.rowIndex + 1;
+      const colName = field.label();
+      if (rowId === "new") {
+        return t("row {{rowNum}} {{colName}} (new row)", { rowNum, colName });
+      }
+      const value = this.tableModel.tableData.getValue(rowId, field.displayColModel().colId());
+      const content = formatForScreenReader(field, value, {
+        screenReaderMode: this.gristDoc.appModel.screenReaderMode.get(),
+      });
+
+      return [content, t("row {{rowNum}} {{colName}}", { rowNum, colName })];
+    }, "view-current-item");
   }
 }
 
@@ -2476,12 +2595,16 @@ function calcZebra(hex: string) {
   const hsl = convert.hex.hsl(hex.substr(1));
   // For bright color, we will make it darker. Value was picked by hand, to
   // produce #f8f8f8f out of #ffffff.
-  if (hsl[2] > 50) { hsl[2] -= 2.6; }
-  // For darker color, we will make it brighter. Value was picked by hand to look
-  // good for the darkest colors in our palette.
-  else if (hsl[2] > 1) { hsl[2] += 11; }
-  // For very dark colors
-  else { hsl[2] += 16; }
+  if (hsl[2] > 50) {
+    hsl[2] -= 2.6;
+  } else if (hsl[2] > 1) {
+    // For darker color, we will make it brighter. Value was picked by hand to look
+    // good for the darkest colors in our palette.
+    hsl[2] += 11;
+  } else {
+    // For very dark colors
+    hsl[2] += 16;
+  }
   return `#${convert.hsl.hex(hsl)}`;
 }
 
@@ -2490,3 +2613,27 @@ function calcZebra(hex: string) {
 function styleCustomVar(property: string, valueObs: BindableValue<string | number>): DomElementMethod {
   return elem => subscribeElem(elem, valueObs, val => elem.style.setProperty(property, String(val)));
 }
+
+function scrollBar(): { width: number; height: number } {
+  // Currently this feature is limited to suggestions only in virtual tables, that are showing
+  // inline grids. For this sake we can assume that scrollbars are always visible and have
+  // standard width/height across all browsers.
+  // Tested on Chrome/FF Linux/Windows/MacOS.
+  return { width: 13, height: 13 };
+}
+
+const cssFreeSpace = styled("div", `
+  position: absolute;
+  left: var(--row-num-width, 0px);
+  right: 0;
+  bottom: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: ${zIndexes.gridFreeSpaceZIndex};
+
+  @media print {
+    & {
+      display: none;
+    }
+  }
+`);

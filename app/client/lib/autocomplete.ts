@@ -61,6 +61,8 @@ export class Autocomplete<Item extends ACItem> extends Disposable {
   // Currently selected element.
   protected _selected: HTMLElement | null = null;
 
+  // The menu element, tagged with the search text its items were built for.
+  private _menuElem: HTMLElement;
   private _popper: Popper;
   private _mouseOver: { reset(): void };
   private _lastAsTyped: string;
@@ -76,7 +78,7 @@ export class Autocomplete<Item extends ACItem> extends Disposable {
     super();
 
     const content = cssMenuWrap(
-      cssMenu(
+      this._menuElem = cssMenu(
         { class: _options.menuCssClass || "" },
         dom.style("min-width", _triggerElem.getBoundingClientRect().width + "px"),
         this._maybeShowNoItemsMessage(),
@@ -130,8 +132,7 @@ export class Autocomplete<Item extends ACItem> extends Disposable {
   private get _value() {
     if (this._triggerElem instanceof HTMLInputElement) {
       return this._triggerElem.value;
-    }
-    else if (this._triggerElem instanceof HTMLTextAreaElement) {
+    } else if (this._triggerElem instanceof HTMLTextAreaElement) {
       return this._triggerElem.value;
     }
     return this._triggerElem.innerText;
@@ -140,11 +141,9 @@ export class Autocomplete<Item extends ACItem> extends Disposable {
   private set _value(value: string) {
     if (this._triggerElem instanceof HTMLInputElement) {
       this._triggerElem.value = value;
-    }
-    else if (this._triggerElem instanceof HTMLTextAreaElement) {
+    } else if (this._triggerElem instanceof HTMLTextAreaElement) {
       this._triggerElem.value = value;
-    }
-    else {
+    } else {
       this._triggerElem.innerText = value;
     }
   }
@@ -169,8 +168,7 @@ export class Autocomplete<Item extends ACItem> extends Disposable {
       // Update trigger's value with the selected choice, or else with the last typed value.
       if (elem && this._options.getItemText) {
         this._value = this._options.getItemText(this.getSelectedItem()!);
-      }
-      else {
+      } else {
         this._value = this._lastAsTyped;
       }
     }
@@ -198,6 +196,12 @@ export class Autocomplete<Item extends ACItem> extends Disposable {
     this._items.set(acResults.items);
     this._extraItems.set(acResults.extraItems);
 
+    // Report the search text these items were built for. Searching is asynchronous, so between a
+    // keystroke and the arrival of its results the menu still holds the previous keystroke's items,
+    // with nothing in the DOM to tell the two apart; tests wait on this to know which list they are
+    // reading. Set after the items, so it never describes a list that is not rendered yet.
+    this._menuElem.setAttribute("data-ac-search-text", inputVal);
+
     // Plain update() (which is deferred) may be better, but if _setSelected() causes scrolling
     // before the positions are updated, it causes the entire page to scroll horizontally.
     this._popper.forceUpdate();
@@ -207,8 +211,7 @@ export class Autocomplete<Item extends ACItem> extends Disposable {
     let index: number;
     if (findMatch) {
       index = findMatch(this._allItems);
-    }
-    else {
+    } else {
       index = inputVal ? acResults.selectIndex : -1;
     }
     this._setSelected(index, false);

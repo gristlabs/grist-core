@@ -28,6 +28,7 @@ import { MinimalActionGroup } from "app/common/ActionGroup";
 import { DisposableWithEvents } from "app/common/DisposableWithEvents";
 import { CellValue, DocAction, getColValues, TableDataAction, TableRecordValues } from "app/common/DocActions";
 import { DocDataCache } from "app/common/DocDataCache";
+import { DocStateComparison } from "app/common/DocState";
 import { IDocPage } from "app/common/gristUrls";
 import { useBindable } from "app/common/gutil";
 import { VirtualId } from "app/common/SortSpec";
@@ -54,10 +55,10 @@ import * as ko from "knockout";
 import difference from "lodash/difference";
 import omit from "lodash/omit";
 
-import type { BoxSpec } from "app/client/lib/BoxSpec";
 import type { AppModel, TopAppModel } from "app/client/models/AppModel";
 import type { App } from "app/client/ui/App";
 import type { ApplyUAOptions, ApplyUAResult } from "app/common/ActiveDocAPI";
+import type { BoxSpec } from "app/common/BoxSpec";
 import type { UserAction } from "app/common/DocActions";
 import type { ISupportedFeatures } from "app/common/UserConfig";
 import type { GristType, RowRecord } from "app/plugin/GristData";
@@ -79,6 +80,8 @@ export class VirtualDoc extends DisposableWithEvents implements GristDoc {
   public docData: DocData;
   public isReadonly = Observable.create(this, true);
   public isReadonlyKo = toKo(ko, this.isReadonly);
+  public assistantPanel = null;
+  public innerLeftPanel = null;
   // Currently we don't support this feature.
   public maximizedSectionId = Observable.create(this, null);
   public externalSectionId = Observable.create(this, null);
@@ -118,8 +121,7 @@ export class VirtualDoc extends DisposableWithEvents implements GristDoc {
     if (window.gristApp) {
       // If we have gristApp, we use directly.
       this.app = window.gristApp as App;
-    }
-    else {
+    } else {
       // Otherwise, we create a new InMemoryApp, suitable for tests.
       this.app = this.autoDispose(new InMemoryApp(appModel.topAppModel));
     }
@@ -262,8 +264,7 @@ export class VirtualDoc extends DisposableWithEvents implements GristDoc {
           if (!cols[colId] && !!def.transform) {
             // In that case fill it up with nulls first.
             cols[colId] = Array(rows.length).fill(null);
-          }
-          else if (!cols[colId]) {
+          } else if (!cols[colId]) {
             throw new Error(`Column ${colId} not found in external data`);
           }
 
@@ -297,8 +298,7 @@ export class VirtualDoc extends DisposableWithEvents implements GristDoc {
         this.autoDispose(obs.addListener(async (isHidden) => {
           if (!isHidden) {
             await this.showColumn(tableId, coldId);
-          }
-          else {
+          } else {
             await this.hideColumn(tableId, coldId);
           }
         }));
@@ -341,7 +341,9 @@ export class VirtualDoc extends DisposableWithEvents implements GristDoc {
 
     if (table.initialFocus) {
       viewSectionModel.hasFocus(true);
-      this.setView(table.name);
+      if (!table.parentViewId) {
+        this.setView(table.name);
+      }
     }
   }
 
@@ -414,6 +416,28 @@ export class VirtualDoc extends DisposableWithEvents implements GristDoc {
       throw new Error("Multiple sections per table not supported");
     }
     return this.docModel.viewSections.getRowModel(row.id);
+  }
+
+  /**
+   * Returns the numeric section ID for the main section of a given table.
+   * Useful when building a custom layoutSpec.
+   */
+  public getSectionId(tableId: string): number {
+    return this.getMainSectionRec(tableId).id.peek();
+  }
+
+  /**
+   * Sets the layoutSpec on the "main" view and activates it. Call after all addTable() calls.
+   * Use parentViewId: "main" in TableSpec so sections are already in the main view.
+   * The spec uses section IDs as leaf values (from getSectionId()):
+   *   { children: [{ leaf: trigLogId }, { children: [{ leaf: emailId }, { leaf: webhookId }] }] }
+   */
+  public setLayoutSpec(spec: BoxSpec) {
+    this.docData.receiveAction([
+      "UpdateRecord", "_grist_Views", "main" as any as number, {
+        layoutSpec: JSON.stringify(spec),
+      },
+    ]);
   }
 
   /** Forces virtual table to reload data. */
@@ -519,8 +543,8 @@ export class VirtualDoc extends DisposableWithEvents implements GristDoc {
     return [];
   }
 
-  public async forkIfNeeded(): Promise<void> {
-    return Promise.resolve();
+  public async forkIfNeeded() {
+    return Promise.resolve(null);
   }
 
   public async recursiveMoveToCursorPos(
@@ -558,6 +582,10 @@ export class VirtualDoc extends DisposableWithEvents implements GristDoc {
   public async sendTableActions() {}
   public getActionLog(): ActionLog {
     throw new Error("no ActionLog available");
+  }
+
+  public setComparison(comparison: DocStateComparison | null) {
+    this.comparison = comparison;
   }
 }
 
@@ -877,6 +905,9 @@ export interface TableSpec {
   hidden?: boolean;
   initialFocus?: boolean;
   defaultWidth?: number;
+  /** If provided, attach the section to this view ID instead of creating a private view.
+   * Use "main" for the default view. */
+  parentViewId?: string | number;
 }
 
 /**
@@ -893,7 +924,7 @@ export interface ColumnSpec<T = string> {
     // Bare minimum to support Markdown and Choice widgets.
     widget?: WidgetType;
     choices?: string[];
-    choiceOptions?: Record<string, any>[];
+    choiceOptions?: Record<string, any>;
     alignment?: "left" | "right" | "center";
   };
   // Optional col id, if not provided it will be autogenerated. Useful fo linking two sections together.
@@ -947,7 +978,7 @@ class InMemoryDocModel extends DocModel {
  */
 class InMemoryApp extends DisposableWithEvents implements App {
   public allCommands = commands.allCommands;
-  public comm = this.autoDispose(Comm.create());
+  public comm = this.autoDispose(Comm.create(null));
   public clientScope = this.autoDispose(ClientScope.create());
   public features = ko.computed(() => ({} as ISupportedFeatures));
   constructor(public topAppModel: TopAppModel) {
@@ -973,8 +1004,9 @@ function generateInitialActions(tabDef: TableSpec): DocAction[] {
   const tableId = tabDef.tableId ?? properId(tabDef.name);
   const columnDefs = (tabDef.columns || []).map(col => ({ ...col, id: col.colRef ?? VirtualId() }));
   const tableRowId = VirtualId();
-  const viewId = VirtualId();
+  const viewId = tabDef.parentViewId ?? VirtualId();
   const sectionRowId = VirtualId();
+  const ownView = !tabDef.parentViewId;
   const fields = tabDef.fields ?? columnDefs.filter(c => !c.hidden).map(col => col.colId);
   const fieldsIds = fields.map(VirtualId.bind(null, undefined)) as any as number[];
   const widths = new Map(columnDefs.map(col => [col.colId, col.width ?? null]));
@@ -1003,13 +1035,13 @@ function generateInitialActions(tabDef: TableSpec): DocAction[] {
           widgetOptions: col.widgetOptions ? JSON.stringify(col.widgetOptions) : "",
         }, omit(col, ["id", "widgetOptions"]) as any))),
     ],
-    [
-      // Add view instance.
+    ...(ownView ? [[
+      // Add view instance (skipped when attaching to an existing view).
       "AddRecord", "_grist_Views", viewId as any, {
         name: tabDef.name,
         type: "raw_data",
       },
-    ],
+    ] as DocAction] : []),
     [
       // Add a view section.
       "AddRecord", "_grist_Views_section", sectionRowId as any,

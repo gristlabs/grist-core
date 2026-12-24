@@ -32,7 +32,7 @@ cleanup() {
 
 GRIST_LOG_LEVEL="error"
 if [[ "${DEBUG:-}" == 1 ]]; then
-  GRIST_LOG_LEVEL=""
+  GRIST_LOG_LEVEL="debug"
   GRIST_LOG_HTTP="true"
   GRIST_LOG_HTTP_BODY="true"
 fi
@@ -48,6 +48,7 @@ docker run --name $DOCKER_CONTAINER --rm \
   --env GRIST_LOG_HTTP_BODY=${GRIST_LOG_HTTP_BODY:-false} \
   --env TEST_SUPPORT_API_KEY=api_key_for_support \
   --env GRIST_TEMPLATE_ORG=templates \
+  --env GRIST_IN_SERVICE=1 \
   ${TEST_DOCKER_OPTIONS:-} \
   ${TEST_IMAGE:-gristlabs/grist} &
 set +x
@@ -56,7 +57,10 @@ DOCKER_PID="$!"
 
 echo "[waiting for server]"
 while true; do
-  curl -s http://localhost:$PORT/status && break
+  # Wait for a healthy response specifically. RestartShell opens the port
+  # before the server is ready, answering /status with a 503 "starting"
+  # error until then, so insist on a 200 response that says "alive".
+  if curl -fs http://localhost:$PORT/status | grep -q alive; then break; fi
   sleep 1
 done
 echo ""
@@ -71,5 +75,6 @@ fi
 TEST_ADD_SAMPLES=1 TEST_ACCOUNT_PASSWORD=not-needed \
   HOME_URL=http://localhost:8585 \
   GRIST_TEST_LOGIN=1 \
-  NODE_PATH=_build:_build/ext:_build/stubs \
+  GRIST_TEST_FORCE_LIGHT_MODE=1 \
+  NODE_PATH=_build:_build/ext:_build/stubs:ext/node_modules \
   $MOCHA _build/test/deployment/*.js --slow 6000 -g "${GREP_TESTS:-}" "$@"

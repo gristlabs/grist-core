@@ -8,6 +8,8 @@ import { aclSelect } from "app/client/aclui/ACLSelect";
 import { ACLUsersPopup } from "app/client/aclui/ACLUsers";
 import { permissionsWidget } from "app/client/aclui/PermissionsWidget";
 import { GristDoc } from "app/client/components/GristDoc";
+import { UnsavedChange } from "app/client/components/UnsavedChanges";
+import { ariaDisabled } from "app/client/lib/domUtils";
 import { makeT } from "app/client/lib/localization";
 import { inlineMarkdown, markdown } from "app/client/lib/markdown";
 import { ISuggestionWithSubAttrs } from "app/client/lib/Suggestions";
@@ -38,8 +40,11 @@ import {
   summarizePermissionSet,
   trimPermissions,
 } from "app/common/ACLPermissions";
-import { ACLRuleCollection, isSchemaEditResource, SPECIAL_RULES_TABLE_ID } from "app/common/ACLRuleCollection";
-import { SpecialRuleName } from "app/common/ACLRuleCollection";
+import {
+  ACLRuleCollection, editorsCanEditStructure, isSchemaEditResource, RulePartSummary,
+  SCHEMA_EDIT_ALLOW_EDITORS, SPECIAL_RULES_TABLE_ID,
+} from "app/common/ACLRuleCollection";
+import { SPECIAL_RULE_SPECS, SpecialRuleName } from "app/common/ACLRuleCollection";
 import { AclRuleProblem, AclTableDescription, getTableTitle } from "app/common/ActiveDocAPI";
 import { BulkColValues, getColValues, RowRecord, UserAction } from "app/common/DocActions";
 import {
@@ -249,6 +254,8 @@ export class AccessRules extends Disposable {
     }
     this.autoDispose(this.gristDoc.docPageModel.currentDoc.addListener(this._updateDocAccessData, this));
 
+    UnsavedChange.create(this, undefined, () => this._ruleStatus.get() !== RuleStatus.Unchanged, "manual");
+
     this.update().catch(e => this._errorMessage.set(e.message));
   }
 
@@ -281,8 +288,9 @@ export class AccessRules extends Disposable {
       this._aclResources = new Map(Object.entries(aclResources.tables));
       this._ruleProblems.set(aclResources.problems);
       this._uiState.set(rules.haveRules() ? "rules" : "intro");
-    }
-    catch (e) {
+    } catch (e) {
+      // We might have failed somewhere in Promise.all
+      if (this.isDisposed()) { return; }
       this._uiState.set("error");
       throw e;
     }
@@ -368,8 +376,7 @@ export class AccessRules extends Disposable {
         // Assign the rules for the fake "*SPECIAL:SchemaEdit" resource to the default resource where they belong.
         if (isSchemaEditResource(rule.resourceRec!)) {
           resourceRowId = defaultResourceRowId;
-        }
-        else {
+        } else {
           const resourceKey = serializeResource(rule.resourceRec as RowRecord);
           resourceRowId = resourceSync.rowIdMap.get(resourceKey);
           if (!resourceRowId) {
@@ -432,8 +439,7 @@ export class AccessRules extends Disposable {
           ...resourceSync.userActions,
           ...rulesSync.userActions,
         ]);
-      }
-      catch (e) {
+      } catch (e) {
         // Report the error, but go on to update the rules. The user may lose their entries, but
         // will see what's in the document. To preserve entries and show what's wrong, we try to
         // catch errors earlier.
@@ -444,8 +450,7 @@ export class AccessRules extends Disposable {
       if (!this.isDisposed()) {
         await this.update();
       }
-    }
-    finally {
+    } finally {
       if (!this.isDisposed()) {
         this._saving.set(false);
       }
@@ -493,7 +498,7 @@ export class AccessRules extends Disposable {
               // synchronously, which prevents the menu from closing on click.
               menuItemAsync(() => this._addTableRules(tableId),
                 this.getTableTitle(tableId),
-                dom.cls("disabled", use => use(this._tableRules).some(tr => tr.tableId === tableId)),
+                ariaDisabled(use => use(this._tableRules).some(tr => tr.tableId === tableId)),
               ),
             ),
           ),
@@ -688,7 +693,7 @@ tables, columns, or rows — useful for sensitive data or role-based permissions
       { helpAccessRules: commonUrls.helpAccessRules }),
       ),
       cssIntroButton(
-        bigPrimaryButton("Enable Access Rules",
+        bigPrimaryButton(t("Enable Access Rules"),
           dom.on("click", () => this._confirmEnableAccessRules()),
           testId("enable-access-rules"),
         ),
@@ -767,8 +772,7 @@ as well as copy or download it.`,
     if (this._ruleStatus.get() === RuleStatus.Unchanged) {
       // If no changes, it's safe to just reload the rules from docData.
       this.update().catch(e => this._errorMessage.set(e.message));
-    }
-    else {
+    } else {
       this._errorMessage.set(
         t("Access rules have changed. Click Reset to revert your changes and refresh the rules."),
       );
@@ -802,8 +806,7 @@ as well as copy or download it.`,
         if (!ruleColIds.has(colId)) { continue; }
         if (ruleColIds.size === 1) {
           rule.remove();
-        }
-        else {
+        } else {
           rule.removeColId(colId);
         }
       }
@@ -862,8 +865,7 @@ class TableRules extends Disposable {
     if (!this._colRuleSets) {
       // Must be a newly-created TableRules object. Just create a default RuleSet (for tableId:*)
       DefaultObsRuleSet.create(this._defaultRuleSet, this._accessRules, this, this._haveColumnRules);
-    }
-    else if (this._defRuleSet) {
+    } else if (this._defRuleSet) {
       DefaultObsRuleSet.create(this._defaultRuleSet, this._accessRules, this, this._haveColumnRules,
         this._defRuleSet);
     }
@@ -995,8 +997,7 @@ that might be order-dependent. Try splitting rules up differently?", { colId, ta
           seen.allow.add(colId);
           seen.deny.add(colId);
           seen.mixed.add(colId);
-        }
-        else {
+        } else {
           seen[sign].add(colId);
           seen.mixed.add(colId);
         }
@@ -1022,8 +1023,7 @@ that might be order-dependent. Try splitting rules up differently?", { colId, ta
   public removeRuleSet(ruleSet: ObsRuleSet) {
     if (ruleSet === this._defaultRuleSet.get()) {
       this._defaultRuleSet.set(null);
-    }
-    else {
+    } else {
       removeItem(this._columnRuleSets, ruleSet);
     }
     if (!this._defaultRuleSet.get() && this._columnRuleSets.get().length === 0) {
@@ -1049,8 +1049,7 @@ that might be order-dependent. Try splitting rules up differently?", { colId, ta
     if (!ruleSet) {
       DefaultObsRuleSet.create(this._defaultRuleSet, this._accessRules, this, this._haveColumnRules);
       this.addDefaultRules(this._accessRules.getSeedRules());
-    }
-    else {
+    } else {
       const part = ruleSet.addRulePart(ruleSet.getDefaultCondition());
       setTimeout(() => part.focusEditor?.(), 0);
     }
@@ -1125,16 +1124,13 @@ class SpecialRulesMain extends SpecialRules {
     if (isEqual(ruleSet?.colIds, ["SchemaEdit"])) {
       // The special rule for "schemaEdit" permissions.
       return SpecialSchemaObsRuleSet.create(owner, this._accessRules, this, ruleSet, initialColIds);
-    }
-    else if (isEqual(ruleSet?.colIds, ["AccessRules"])) {
+    } else if (isEqual(ruleSet?.colIds, ["AccessRules"])) {
       return (this._allowAccessRules =
         SpecialObsRuleSetAccessRules.create(owner, this._accessRules, this, ruleSet, initialColIds));
-    }
-    else if (isEqual(ruleSet?.colIds, ["DocCopies"])) {
+    } else if (isEqual(ruleSet?.colIds, ["DocCopies"])) {
       return (this._denyCopies =
         SpecialObsRuleSetDenyCopies.create(owner, this._accessRules, this, ruleSet, initialColIds));
-    }
-    else {
+    } else {
       return SpecialObsRuleSet.create(owner, this._accessRules, this, ruleSet, initialColIds);
     }
   }
@@ -1425,6 +1421,12 @@ class ColumnObsRuleSet extends ObsRuleSet {
     return aclColumnList(this._colIds, this._getValidColIdsList());
   }
 
+  public buildRuleSetDom(): HTMLDivElement {
+    const ruleSet = super.buildRuleSetDom();
+    dom.update(ruleSet, testId("rule-set-column"));
+    return ruleSet;
+  }
+
   public getColIdList(): string[] {
     return this._colIds.get();
   }
@@ -1483,58 +1485,46 @@ interface SpecialRuleProperties extends SpecialRuleBody {
 }
 
 const schemaEditRules: { [key: string]: SpecialRuleBody } = {
-  allowEditors: {
-    permissions: "+S",
-    formula: "user.Access == EDITOR",
-  },
+  allowEditors: SCHEMA_EDIT_ALLOW_EDITORS,
   denyEditors: {
     permissions: "-S",
     formula: "user.Access != OWNER",
   },
 };
 
-const specialRuleProperties: Record<SpecialRuleName, SpecialRuleProperties> = {
+const specialRuleProperties = {
   AccessRules: {
+    ...SPECIAL_RULE_SPECS.AccessRules,
     name: t("Permission to view Access Rules"),
     description: t("Allow everyone to view access rules."),
-    availableBits: ["read"],
-    permissions: "+R",
-    formula: "True",
   },
   DocCopies: {
+    ...SPECIAL_RULE_SPECS.DocCopies,
     name: t("Permission to access the document in full by unrestricted users"),
     description: t(`Restrict non-Owners from copying or downloading the full document. \
 Note: this only affects users without read restrictions, since others will be restricted \
 regardless of this setting.`),
-    availableBits: ["read"],
-    permissions: "-R",
-    formula: "user.Access != OWNER",
   },
   FullCopies: {
+    ...SPECIAL_RULE_SPECS.FullCopies,
     name: t("Permission to access the document in full by all users"),
     description: t(`Circumvent all read restrictions and allow everyone to copy the entire document, \
 or view it in full in fiddle mode. \
 Only use for for examples and templates, not for documents with sensitive data.`),
-    availableBits: ["read"],
-    permissions: "+R",
-    formula: "True",
   },
   SeedRule: {
+    ...SPECIAL_RULE_SPECS.SeedRule,
     name: t("Seed rules"),
     description: t("When adding table rules, automatically add a rule to grant OWNER full access."),
-    availableBits: ["read", "create", "update", "delete"],
-    permissions: "+CRUD",
-    formula: "user.Access in [OWNER]",
   },
   SchemaEdit: {
+    ...SPECIAL_RULE_SPECS.SchemaEdit,
     name: t("Permission to edit document structure"),
-    description: t(`Allow Editors to edit structure (e.g. modify and delete tables, columns, and \
-layouts) and write formulas.  Important: if checked, Editors will be able to edit formulas, which can access \
-all data, regardless of table and column access rules!`),
-    availableBits: ["schemaEdit"],
-    ...schemaEditRules.denyEditors,
+    description: t(`Allow Editors to edit structure (e.g. modify and delete tables and columns, and edit \
+formulas, pages, widgets, and settings).  Important: if checked, Editors may be able to bypass table and \
+column access rules, and to read and change all data!`),
   },
-};
+} satisfies Record<SpecialRuleName, SpecialRuleProperties>;
 
 function getSpecialRuleProperties(name: string): SpecialRuleProperties {
   return specialRuleProperties[name as SpecialRuleName] || {
@@ -1655,8 +1645,7 @@ class SpecialObsRuleSet extends ColumnObsRuleSet {
     if (value) {
       const rulePart = makeRulePart(this.props);
       this._body.set([ObsRulePart.create(this._body, this, rulePart, true), ...builtInRules]);
-    }
-    else {
+    } else {
       this._body.set(builtInRules);
       if (builtInRules.length === 0) {
         this._body.push(ObsRulePart.create(this._body, this, undefined));
@@ -1722,11 +1711,10 @@ class SpecialSchemaObsRuleSet extends SpecialObsRuleSet {
   protected _buildDomWarning(): DomContents {
     return dom.maybe(
       use => use(this._body).every(rule => rule.isBuiltInOrEmpty(use)),
-      // TODO get rid of red disclaimer.
       () => cssError(
-        t("This options should be off if Editors' access is to be limited. "),
+        t("This option should be off unless you trust Editors as you would Owners on this document. "),
         dom("a", { style: "color: inherit; text-decoration: underline" },
-          "Dismiss.", dom.on("click", () => this._allowEditors("confirm"))),
+          t("Dismiss."), dom.on("click", () => this._allowEditors("confirm"))),
         testId("rule-schema-edit-warning"),
       ),
     );
@@ -1742,8 +1730,7 @@ class SpecialSchemaObsRuleSet extends SpecialObsRuleSet {
 
   protected _createIsCheckedObs(owner: IDisposableOwner, isNonStandard: Observable<boolean>): Observable<boolean> {
     return Computed.create(owner, this._body,
-      (use, body) => body.every(rule => rule.isBuiltInOrEmpty(use) ||
-        rule.matches(use, schemaEditRules.allowEditors.formula, schemaEditRules.allowEditors.permissions)))
+      (use, body) => editorsCanEditStructure(body.map(rule => rule.summarize(use))))
       .onWrite(val => this._allowEditors(val));
   }
 
@@ -1753,12 +1740,10 @@ class SpecialSchemaObsRuleSet extends SpecialObsRuleSet {
     if (value === "confirm") {
       const rulePart = makeRulePart(schemaEditRules.allowEditors);
       this._body.set([ObsRulePart.create(this._body, this, rulePart, true), ...builtInRules]);
-    }
-    else if (!value) {
+    } else if (!value) {
       const rulePart = makeRulePart(schemaEditRules.denyEditors);
       this._body.set([ObsRulePart.create(this._body, this, rulePart, true), ...builtInRules]);
-    }
-    else {
+    } else {
       this._body.set(builtInRules);
     }
   }
@@ -2006,12 +1991,12 @@ class ObsRulePart extends Disposable {
     const emptyPerms = emptyPermissionSet();
     this.ruleStatus = Computed.create(this, (use) => {
       if (use(this._error)) { return RuleStatus.Invalid; }
-      if (use(this._checkPending)) { return RuleStatus.CheckPending; }
-      return getChangedStatus(
-        use(this._aclFormula) !== (this._rulePart?.aclFormula ?? "") ||
+      const changed = use(this._aclFormula) !== (this._rulePart?.aclFormula ?? "") ||
         use(this._memo) !== (this._rulePart?.memo ?? "") ||
-        !isEqual(use(this._permissions), this._rulePart?.permissions ?? emptyPerms),
-      );
+        !isEqual(use(this._permissions), this._rulePart?.permissions ?? emptyPerms);
+      // A saved rule being rechecked is still saved.
+      if (changed && use(this._checkPending)) { return RuleStatus.CheckPending; }
+      return getChangedStatus(changed);
     });
     // The formula may be invalid from the beginning. Make sure we show errors in this
     // case.
@@ -2032,6 +2017,14 @@ class ObsRulePart extends Disposable {
       permissionsText: permissionSetToText(this._permissions.get()),
       rulePos: this._rulePart?.origRecord?.rulePos as number | undefined,
       memo: this._memo.get(),
+    };
+  }
+
+  public summarize(use: UseCB): RulePartSummary {
+    return {
+      aclFormula: use(this._aclFormula),
+      permissionsText: permissionSetToText(use(this._permissions)),
+      builtIn: this.isBuiltIn(),
     };
   }
 
@@ -2185,11 +2178,9 @@ class ObsRulePart extends Disposable {
     try {
       this._formulaProperties.set(await this._ruleSet.accessRules.checkAclFormula(text));
       this.sanityCheck();
-    }
-    catch (e) {
+    } catch (e) {
       this._formulaError.set(e.message);
-    }
-    finally {
+    } finally {
       this._checkPending.set(false);
     }
   }
@@ -2345,14 +2336,11 @@ function makeSuggestionExample(value: unknown): string | undefined {
   // Produce a representation of the value similar to Python's repr(), at least in the common case.
   if (typeof value === "string") {
     return JSON.stringify(value);     // Make clear that this is a string value
-  }
-  else if (typeof value === "boolean") {
+  } else if (typeof value === "boolean") {
     return value ? "True" : "False";
-  }
-  else if (value === null) {
+  } else if (value === null) {
     return "None";
-  }
-  else if (value !== undefined) {
+  } else if (value !== undefined) {
     return String(value);
   }
 }
@@ -2663,6 +2651,5 @@ const cssDisableRulesButton = styled(bigBasicButton, `
     border-color: ${tokens.error};
     color:        ${tokens.error};
     --icon-color: ${tokens.error};
-    x;
   }
 `);

@@ -2,19 +2,22 @@ import BaseView from "app/client/components/BaseView";
 import { parsePasteForView } from "app/client/components/BaseView2";
 import * as selector from "app/client/components/CellSelector";
 import { ElemType } from "app/client/components/CellSelector";
-import { CutCallback } from "app/client/components/Clipboard";
+import { CutCallback, PasteContent } from "app/client/components/Clipboard";
 import * as commands from "app/client/components/commands";
 import { GristDoc } from "app/client/components/GristDoc";
 import { renderAllRows } from "app/client/components/Printing";
 import RecordLayout from "app/client/components/RecordLayout";
 import { viewCommands } from "app/client/components/RegionFocusSwitcher";
+import { isEventOnLink } from "app/client/lib/domUtils";
 import kd from "app/client/lib/koDom";
 import koDomScrolly from "app/client/lib/koDomScrolly";
 import { makeT } from "app/client/lib/localization";
 import { PasteData } from "app/client/lib/tableUtil";
 import * as tableUtil from "app/client/lib/tableUtil";
+import { testPendingScrolls } from "app/client/lib/testPendingOps";
 import BaseRowModel from "app/client/models/BaseRowModel";
 import { DataRowModel } from "app/client/models/DataRowModel";
+import { isSyntheticRowId } from "app/client/models/DataTableModelWithDiff";
 import { ViewFieldRec } from "app/client/models/entities/ViewFieldRec";
 import { ViewSectionRec } from "app/client/models/entities/ViewSectionRec";
 import { CardContextMenu } from "app/client/ui/CardContextMenu";
@@ -98,8 +101,7 @@ export default class DetailView extends BaseView {
       this._updateFloatingRow();
       this.autoDispose(this.cursor.rowIndex.subscribe(this._updateFloatingRow, this));
       this.autoDispose(this.viewData.subscribe(this._updateFloatingRow, this));
-    }
-    else {
+    } else {
       this.detailRecord = null;
     }
 
@@ -107,6 +109,20 @@ export default class DetailView extends BaseView {
     // Construct DOM
     this.viewPane = this.buildDom();
     this.onDispose(() => { dom.domDispose(this.viewPane); this.viewPane.remove(); });
+
+    // A change of row scrolls to its card and then the field; a change of field only scrolls the
+    // field, after the DOM marks the newly selected one.
+    this.autoDispose(this.cursor.rowIndex.subscribe(() => this.scrollToCursor(false).catch(reportError)));
+    this.autoDispose(this.cursor.fieldIndex.subscribe(() => {
+      testPendingScrolls.start();
+      setTimeout(() => {
+        try {
+          this._scrollFieldIntoView();
+        } finally {
+          testPendingScrolls.end();
+        }
+      }, 0);
+    }));
 
     // --------------------------------------------------
     // Set up DOM event handling.
@@ -130,6 +146,9 @@ export default class DetailView extends BaseView {
 
     // Double-clicking on a field also starts editing the field.
     this.autoDispose(dom.onMatchElem(this.viewPane, ".g_record_detail_el", "dblclick", (event, elem) => {
+      // A cell click followed by a click on its link icon can arrive here as a double click.
+      if (isEventOnLink(event)) { return; }
+
       this.activateEditorAtCursor({
         event,
       });
@@ -193,8 +212,8 @@ export default class DetailView extends BaseView {
     hideCardFields: function() { this._hideCardFields().catch(reportError); },
     copy: function() { return this.copy(this.getSelection()); },
     cut: function() { return this.cut(this.getSelection()); },
-    paste: function(pasteObj: PasteData, cutCallback: CutCallback | null) {
-      return this.gristDoc.docData.bundleActions(null, () => this.paste(pasteObj, cutCallback));
+    paste: function({ cells, cutCallback }: PasteContent) {
+      return this.gristDoc.docData.bundleActions(null, () => this.paste(cells, cutCallback));
     },
   };
 
@@ -223,7 +242,9 @@ export default class DetailView extends BaseView {
 
   protected selectedRows() {
     if (!this._isAddRow()) {
-      return [this.viewData.getRowId(this.cursor.rowIndex()!)];
+      const rowId = this.viewData.getRowId(this.cursor.rowIndex()!);
+      if (isSyntheticRowId(rowId)) { return []; }
+      return [rowId];
     }
     return [];
   }
@@ -232,8 +253,7 @@ export default class DetailView extends BaseView {
     const index = this.cursor.rowIndex();
     try {
       await super.deleteRows(rowIds);
-    }
-    finally {
+    } finally {
       if (!this.isDisposed()) {
         this.cursor.rowIndex(index);
       }
@@ -363,7 +383,6 @@ export default class DetailView extends BaseView {
       dom.maybe(use => !use(this.recordLayout.isEditingLayout), () => {
         if (!this._isSingle) {
           return this.scrollPane = dom("div.detailview_scroll_pane.flexitem",
-            kd.scrollChildIntoView(this.cursor.rowIndex),
             dom.onDispose(() => {
               // Save the previous scroll values to the section.
               if (this.scrolly()) {
@@ -378,15 +397,14 @@ export default class DetailView extends BaseView {
                 this.makeRecord(row)),
             ),
           );
-        }
-        else {
+        } else {
           return dom.domComputed((use) => {
-            if (use(this.cursor.rowIndex) === null) {
+            // If this.disableEditing is set, there's already an overlay in place hiding this view.
+            if (use(this.cursor.rowIndex) === null && !use(this.disableEditing)) {
               return dom("div",
-                dom("div.detailview_record_unavailable_overlay", t("This row is unavailable or does not exist")),
+                dom("div.disable_viewpane.flexvbox", t("This row is unavailable or does not exist")),
               );
-            }
-            else {
+            } else {
               return dom.update(
                 this.makeRecord(this.detailRecord!),
                 kd.domData("itemModel", this.detailRecord),
@@ -497,8 +515,7 @@ export default class DetailView extends BaseView {
   protected override getRenderedRowModel(rowId: UIRowId) {
     if (this.detailRecord) {
       return this.detailRecord.getRowId() === rowId ? this.detailRecord : undefined;
-    }
-    else {
+    } else {
       return this.viewData.getRowModel(rowId);
     }
   }
@@ -512,8 +529,14 @@ export default class DetailView extends BaseView {
   }
 
   public async scrollToCursor(sync: boolean = true): Promise<void> {
-    if (!this.scrollPane) { return; }
-    return kd.doScrollChildIntoView(this.scrollPane, this.cursor.rowIndex(), sync);
+    const rowScrolled = this.scrollPane ?
+      kd.doScrollChildIntoView(this.scrollPane, this.cursor.rowIndex(), sync) : Promise.resolve();
+    if (sync) {
+      // Callers may open an editor right away, so the field needs to be in place now.
+      this._scrollFieldIntoView();
+      return rowScrolled;
+    }
+    return rowScrolled.then(() => this._scrollFieldIntoView());
   }
 
   protected async _duplicateRows(): Promise<number[] | undefined> {
@@ -551,8 +574,7 @@ export default class DetailView extends BaseView {
     const isFormula = Boolean(selection.fields[0]?.column.peek().isRealFormula.peek());
     if (isFormula) {
       this.activateEditorAtCursor({ init: "" });
-    }
-    else {
+    } else {
       const clearAction = tableUtil.makeDeleteAction(this.getSelection());
       if (clearAction) {
         return this.gristDoc.docData.sendAction(clearAction);
@@ -568,6 +590,24 @@ export default class DetailView extends BaseView {
       `Hide fields ${actions.map(a => a[1]).join(", ")} ` +
       `from ${this.tableModel.tableData.tableId}.`,
     );
+  }
+
+  /**
+   * Keeps the selected field visible in a card larger than its section.
+   */
+  protected _scrollFieldIntoView() {
+    if (this.isDisposed() || !this.viewSection.hasFocus.peek()) { return; }
+    const fieldDom = this.viewPane.querySelector(".selected_cursor")?.closest(".g_record_detail_el");
+    if (!fieldDom) { return; }
+    const pane = this.scrolly.peek() ? this.scrollPane : this.viewPane;
+    const fieldBox = fieldDom.getBoundingClientRect();
+    const paneBox = pane.getBoundingClientRect();
+    if (fieldBox.top < paneBox.top) {
+      pane.scrollTop -= paneBox.top - fieldBox.top;
+    } else if (fieldBox.bottom > paneBox.bottom) {
+      // A field taller than the pane gets its top shown.
+      pane.scrollTop += Math.min(fieldBox.bottom - paneBox.bottom, fieldBox.top - paneBox.top);
+    }
   }
 
   protected _clearSelection() {

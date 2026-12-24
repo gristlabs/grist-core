@@ -1,18 +1,13 @@
-/**
- * Exports `docBreadcrumbs()` which returns a styled breadcrumb for the current page:
- *
- *  [icon] Workspace (link) / Document name (editable) / Page name (editable)
- *
- * Workspace is a clickable link and document and page names are editable labels.
- */
+import { kbJumperAnchor } from "app/client/components/RegionFocusSwitcher";
 import { makeT } from "app/client/lib/localization";
 import { urlState } from "app/client/models/gristUrlState";
 import { cssHideForNarrowScreen, mediaNotSmall, testId, theme } from "app/client/ui2018/cssVars";
 import { editableLabel } from "app/client/ui2018/editableLabel";
 import { icon } from "app/client/ui2018/icons";
 import { cssLink } from "app/client/ui2018/links";
+import { tokens } from "app/common/ThemePrefs";
 
-import { BindableValue, dom, Observable, styled } from "grainjs";
+import { BindableValue, dom, DomContents, Observable, styled } from "grainjs";
 import { tooltip } from "popweasel";
 
 const t = makeT("breadcrumbs");
@@ -22,6 +17,49 @@ export const cssBreadcrumbs = styled("div", `
   white-space: nowrap;
   cursor: default;
 `);
+
+const cssFullBreadcrumbs = styled("ol", `
+  color: ${theme.lightText};
+  white-space: nowrap;
+  cursor: default;
+  display: flex;
+  align-items: center;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  margin-left: 16px;
+  & > li:not(:first-child)::before {
+    content: "/";
+    color: ${theme.lightText};
+    margin: 0 4px;
+    font-weight: normal;
+  }
+  & > li:last-child {
+    color: ${theme.text};
+    font-weight: ${tokens.headerControlTextWeight};
+  }
+`);
+
+/**
+ * fullBreadcrumbs() renders breadcrumbs for the top bar, styled like docBreadcrumbs(), but
+ * generic. Each passed-in argument becomes a level of the breadcrumbs.
+ */
+export function fullBreadcrumbs(...args: DomContents[]) {
+  return cssFullBreadcrumbs(args.map(arg => dom("li", arg)));
+}
+
+const cssHeadingBreadcrumbs = styled(cssFullBreadcrumbs, `
+  margin-left: 0;
+  font-weight: normal;
+  & > li:not(:first-child)::before {
+    content: "\\2022";
+    margin: 0 8px;
+  }
+`);
+
+export function headingBreadcrumbs(...args: DomContents[]) {
+  return cssHeadingBreadcrumbs(args.map(arg => dom("li", arg)));
+}
 
 export const separator = styled("span", `
   padding: 0 2px;
@@ -84,6 +122,13 @@ interface PartialWorkspace {
   name: string;
 }
 
+/**
+ * `docBreadcrumbs()` returns a styled breadcrumb for a Grist document page:
+ *
+ *  [icon] Workspace (link) / Document name (editable) / Page name (editable)
+ *
+ * Workspace is a clickable link and document and page names are editable labels.
+ */
 export function docBreadcrumbs(
   workspace: Observable<PartialWorkspace | null>,
   docName: Observable<string>,
@@ -139,6 +184,7 @@ export function docBreadcrumbs(
       save: options.docNameSave,
       inputArgs: [
         testId("bc-doc"),
+        kbJumperAnchor,
         cssEditableName.cls(""),
         dom.boolAttr("disabled", options.isDocNameReadOnly || false),
       ],
@@ -151,8 +197,7 @@ export function docBreadcrumbs(
       if (use(options.isFork) && !use(options.isTutorialFork)) {
         if (options.isProposable && use(options.isProposable)) {
           return cssTag(t("suggesting"), testId("proposing-changes-tag"));
-        }
-        else {
+        } else {
           return cssTag(t("unsaved"), testId("unsaved-tag"));
         }
       }
@@ -167,8 +212,7 @@ export function docBreadcrumbs(
           return cssTag(t("suggesting"), tooltip({ title: t(`You may make edits,
 but they will not affect the original document.
 You can propose them as suggestions.`) }), testId("fiddle-tag"));
-        }
-        else {
+        } else {
           return cssTag(t("fiddle"), tooltip({ title: t(`You may make edits, but they will create a new copy and will
 not affect the original document.`) }), testId("fiddle-tag"));
         }
@@ -179,8 +223,7 @@ not affect the original document.`) }), testId("fiddle-tag"));
             dom("a", dom.on("click", () => options.proposeChanges?.()),
               "suggesting ", icon("Pencil")),
             testId("propose-changes-tag"));
-        }
-        else {
+        } else {
           return cssTag(t("editing"), tooltip({
             title: "Editing directly. Work on a copy if you want to propose changes.",
           }), testId("direct-tag"));

@@ -3,7 +3,7 @@ import { getGristConfig } from "app/common/urlUtils";
 
 import { DomContents } from "grainjs";
 import { G } from "grainjs/dist/cjs/lib/browserGlobals";
-import i18next from "i18next";
+import i18next, { TOptions } from "i18next";
 
 export async function setupLocale() {
   const now = Date.now();
@@ -12,12 +12,12 @@ export async function setupLocale() {
   const ns = getGristConfig().namespaces ?? ["client"];
   // Initialize localization plugin
   try {
-    // We don't await this promise, as it is resolved synchronously due to initImmediate: false.
+    // We don't await this promise, as it is resolved synchronously due to initAsync: false.
     i18next.init({
       // By default we use english language.
       fallbackLng: "en",
       // We will load resources ourselves.
-      initImmediate: false,
+      initAsync: false,
       // Read language from navigator object.
       lng,
       // By default we use client namespace.
@@ -45,8 +45,7 @@ export async function setupLocale() {
         // Throw only if we don't have any fallbacks.
         if (lang === i18next.options.fallbackLng && n === i18next.options.defaultNS) {
           throw new Error(`Failed to load ${resourceUrl}`);
-        }
-        else {
+        } else {
           console.warn(`Failed to load ${resourceUrl}`);
           return;
         }
@@ -60,8 +59,7 @@ export async function setupLocale() {
     }
     await Promise.all(pathsToLoad);
     console.log("Localization initialized in " + (Date.now() - now) + "ms");
-  }
-  catch (error: any) {
+  } catch (error: any) {
     reportError(error);
   }
 }
@@ -88,7 +86,7 @@ export function setAnonymousLocale(lng: string) {
 /**
  * Resolves the translation of the given key using the given options.
  */
-export function tString(key: string, args?: any, instance = i18next): string {
+export function tString(key: string, args?: TOptions, instance = i18next): string {
   if (!instance.exists(key, args || undefined)) {
     const error = new Error(`Missing translation for key: ${key} and language: ${i18next.language}`);
     reportError(error);
@@ -108,13 +106,14 @@ export function t<T extends Record<string, any>>(key: string, args?: T | null, i
   return domT(key, args, instance.t);
 }
 
-function domT(key: string, args: any, tImpl: typeof i18next.t) {
+type TFunc = (key: string, args?: TOptions) => string;
+
+function domT(key: string, args: any, tImpl: TFunc) {
   // If there are any DomElements in args, handle it with missingInterpolationHandler.
   const domElements = !args ? [] : Object.entries(args).filter(([_, value]) => isLikeDomContents(value));
   if (!args || !domElements.length) {
     return tImpl(key, args || undefined);
-  }
-  else {
+  } else {
     // Make a copy of the arguments, and remove any dom elements from it. It will instruct
     // i18next library to use `missingInterpolationHandler` handler.
     const copy = { ...args };
@@ -125,25 +124,45 @@ function domT(key: string, args: any, tImpl: typeof i18next.t) {
     const result: string = tImpl(key, { ...copy, missingInterpolationHandler });
 
     // Now replace all markers with dom elements passed as arguments.
-    const parts = result.split(/(\[\[\[[^\]]+?\]\]\])/);
-    for (let i = 1; i < parts.length; i += 2) { // Every second element is our dom element.
-      const propName = parts[i].substring(3, parts[i].length - 3);
-      const domElement = args[propName] ?? `{{${propName}}}`; // If the prop is not there, simulate default behavior.
-      parts[i] = domElement;
-    }
-    return parts.filter(p => p !== "") as any; // Remove empty parts.
+    return splitInterpolationMarkers(result, args).filter(p => p !== "") as any; // Remove empty parts.
   }
+}
+
+/**
+ * Returns a marker for each of `props`, to pass to `t` in place of values that can't be
+ * interpolated as strings. See {@link splitInterpolationMarkers}.
+ */
+export function interpolationMarkers(props: Iterable<string>): Record<string, string> {
+  return Object.fromEntries(Array.from(props, prop => [prop, interpolationMarker(prop)]));
+}
+
+/**
+ * Splits translated `text` around its interpolation markers, replacing each with its value
+ * from `values` (or `{{prop}}` if missing, to simulate the default behavior). Values are at odd
+ * indices of the result.
+ */
+export function splitInterpolationMarkers<T>(text: string, values: Record<string, T>): (string | T)[] {
+  const parts: (string | T)[] = text.split(/(\[\[\[[^\]]+?\]\]\])/);
+  for (let i = 1; i < parts.length; i += 2) {
+    const prop = (parts[i] as string).slice(3, -3);
+    parts[i] = values[prop] ?? `{{${prop}}}`;
+  }
+  return parts;
+}
+
+function interpolationMarker(prop: string) {
+  return `[[[${prop}]]]`;
 }
 
 /**
  * Checks if the given key exists in the any supported language.
  */
-export function hasTranslation(key: string) {
+export function hasTranslation(key: string): boolean {
   return i18next.exists(key);
 }
 
 function missingInterpolationHandler(key: string, value: any) {
-  return `[[[${value[1]}]]]`;
+  return interpolationMarker(value[1]);
 }
 
 /**
@@ -164,7 +183,7 @@ function isLikeDomContents(value: any): boolean {
 export function makeT(scope: string, instance?: typeof i18next) {
   // Can't create the scopedInstance yet as it might not be initialized.
   let scopedInstance: null | typeof i18next = null;
-  let scopedResolver: null | typeof i18next.t = null;
+  let scopedResolver: null | TFunc = null;
   return function<T extends Record<string, any>>(key: string, args?: T | null) {
     // Create a scoped instance with disabled namespace and nested features.
     // This enables keys like `key1.key2:key3` to be resolved properly.
@@ -181,7 +200,7 @@ export function makeT(scope: string, instance?: typeof i18next) {
 
       // Override the resolver with a custom one, that will use the argument as a default.
       // This will remove all the overloads from the function, but we don't need them.
-      scopedResolver = (_key: string, _args?: any) => fixedResolver(_key, { defaultValue: _key, ..._args });
+      scopedResolver = (_key: string, _args?: TOptions) => fixedResolver(_key, { defaultValue: _key, ..._args });
     }
     return domT(key, args, scopedResolver!);
   };

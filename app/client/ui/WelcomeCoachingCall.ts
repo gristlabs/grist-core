@@ -15,6 +15,8 @@ import { dom, styled } from "grainjs";
 const t = makeT("WelcomeCoachingCall");
 
 export function shouldShowWelcomeCoachingCall(appModel: AppModel) {
+  if (!commonUrls.freeCoachingCall) { return false; }
+
   const { deploymentType } = getGristConfig();
   if (deploymentType !== "saas") { return false; }
 
@@ -54,8 +56,7 @@ export function showWelcomeCoachingCall(triggerElement: Element, appModel: AppMo
             new Date().setDate(new Date().getDate() + 7) :
             null,
         });
-      }
-      else {
+      } else {
         Object.assign(coachingPopup, {
           lastDismissedAt: Date.now(),
           timesDismissed: coachingPopup.timesDismissed + 1,

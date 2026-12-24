@@ -1,31 +1,44 @@
 import { GristDoc, GristDocImpl } from "app/client/components/GristDoc";
 import { IUndoState } from "app/client/components/UndoStack";
 import { UnsavedChange } from "app/client/components/UnsavedChanges";
+import { ariaDisabled } from "app/client/lib/domUtils";
 import { loadGristDoc } from "app/client/lib/imports";
 import { makeT } from "app/client/lib/localization";
+import { createSessionObs, isBoolean } from "app/client/lib/sessionObs";
 import { logTelemetryEvent } from "app/client/lib/telemetry";
 import { AppModel, getOrgNameOrGuest, reportError } from "app/client/models/AppModel";
 import { getDoc } from "app/client/models/gristConfigCache";
 import { docUrl, urlState } from "app/client/models/gristUrlState";
 import { addNewButton, cssAddNewButton } from "app/client/ui/AddNewButton";
 import { App } from "app/client/ui/App";
+import { buildDocGristImportMenuItem } from "app/client/ui/GristImportEntryPoints";
 import { cssLeftPanel, cssScrollPane } from "app/client/ui/LeftPanelCommon";
 import { buildPagesDom } from "app/client/ui/Pages";
 import { openPageWidgetPicker } from "app/client/ui/PageWidgetPicker";
 import { tools } from "app/client/ui/Tools";
+import { createVersionFooter } from "app/client/ui/VersionFooter";
 import { bigBasicButton } from "app/client/ui2018/buttons";
 import { testId } from "app/client/ui2018/cssVars";
-import { menu, menuDivider, menuIcon, menuItem, menuText } from "app/client/ui2018/menus";
+import { menu, menuDivider, menuIcon, menuItem, menuItemSubmenu, menuText } from "app/client/ui2018/menus";
 import { confirmModal } from "app/client/ui2018/modals";
+import { AssistantConfig } from "app/common/Assistant";
 import { mapGetOrSet, MapWithTTL } from "app/common/AsyncCreate";
 import { AsyncFlow, CancelledError, FlowRunner } from "app/common/AsyncFlow";
 import { delay } from "app/common/delay";
-import { OpenDocMode, OpenDocOptions, UserOverride } from "app/common/DocListAPI";
+import { OpenDocMode, OpenDocOptions, OpenLocalDocResult, UserOverride } from "app/common/DocListAPI";
+import { createEmptyDocStateComparison } from "app/common/DocState";
 import { FilteredDocUsageSummary } from "app/common/DocUsage";
 import { Features, mergedFeatures, Product } from "app/common/Features";
-import { buildUrlId, IGristUrlState, parseUrlId, UrlIdParts } from "app/common/gristUrls";
+import {
+  buildUrlId,
+  CompareEmphasis,
+  IGristUrlState,
+  parseUrlId,
+  UrlIdParts,
+} from "app/common/gristUrls";
 import { getReconnectTimeout } from "app/common/gutil";
 import { canEdit, isOwner } from "app/common/roles";
+import { getGristConfig } from "app/common/urlUtils";
 import { UserInfo } from "app/common/User";
 import {
   DOCTYPE_TEMPLATE,
@@ -40,7 +53,7 @@ import {
   Workspace,
 } from "app/common/UserAPI";
 
-import { Computed, Disposable, dom, DomArg, DomElementArg, Holder, Observable, subscribe } from "grainjs";
+import { Computed, Disposable, dom, DomArg, DomContents, DomElementArg, Holder, Observable, subscribe } from "grainjs";
 import isEqual from "lodash/isEqual";
 
 const t = makeT("DocPageModel");
@@ -97,6 +110,7 @@ export interface DocPageModel {
   isSnapshot: Observable<boolean>;
   isTutorialTrunk: Observable<boolean>;
   isTutorialFork: Observable<boolean>;
+  docAssistant: Observable<AssistantConfig | undefined>;
   isTemplate: Observable<boolean>;
   type: Observable<DocumentType>;
   importSources: ImportSource[];
@@ -106,6 +120,8 @@ export interface DocPageModel {
   undoState: Observable<IUndoState | null>;          // See UndoStack for details.
 
   gristDoc: Observable<GristDoc | null>;             // Instance of GristDoc once it exists.
+
+  innerLeftPanelOpen: Observable<boolean>;
 
   /** List of users with access to the document, null if not initialized. */
   docUsers: Observable<PermissionData | null>;
@@ -172,6 +188,23 @@ export class DocPageModelImpl extends Disposable implements DocPageModel {
   public readonly isTutorialFork = Computed.create(this, this.currentDoc,
     (use, doc) => doc ? doc.isTutorialFork : false);
 
+  /**
+   * The assistant settings that apply to this document.
+   * Unifies the installation's settings and per-org settings into one doc-scoped settings object.
+   * Unsaved forks aren't guaranteed to have the right site: so use the current page's org for those.
+   */
+  public readonly docAssistant = Computed.create(this,
+    this.isBareFork,
+    this.currentOrg,
+    (use, isBareFork, docOrg) => {
+      // The install's part is fixed for the life of the page, so only the site's is watched.
+      const { assistant } = getGristConfig();
+      if (!assistant) { return undefined; }
+      const org = isBareFork ? this.appModel.currentOrg : docOrg;
+      return org?.aiAssistant?.disabled ? undefined : assistant;
+    },
+  );
+
   public readonly isTemplate = Computed.create(this, this.currentDoc,
     (use, doc) => doc ? doc.isTemplate : false);
 
@@ -187,6 +220,8 @@ export class DocPageModelImpl extends Disposable implements DocPageModel {
   public readonly undoState: Observable<IUndoState | null> = Observable.create(this, null);
 
   public readonly docUsers = Observable.create<PermissionData | null>(this, null);
+
+  public readonly innerLeftPanelOpen = createSessionObs<boolean>(this, "innerLeftPanelOpen", false, isBoolean);
 
   private readonly _docUsersData = new MapWithTTL<"users", Promise<PermissionData>>(60 * 1000);
 
@@ -242,15 +277,17 @@ export class DocPageModelImpl extends Disposable implements DocPageModel {
         this.undoState.set(null);
         if (!urlId) {
           this._openerHolder.clear();
-        }
-        else {
+        } else {
           FlowRunner.create(
             this._openerHolder,
             (flow: AsyncFlow) => this.appModel.notifier.slowNotification(this._openDoc(flow, urlId, {
               openMode: urlOpenMode,
               linkParameters,
               originalUrlId: state.doc,
-            }, state.params?.compare)),
+            }, {
+              comparisonUrlId: state.params?.compare,
+              compareEmphasis: state.params?.compareEmphasis,
+            })),
           )
             .resultPromise.catch(err => this._onOpenError(err));
         }
@@ -268,8 +305,7 @@ export class DocPageModelImpl extends Disposable implements DocPageModel {
     this.autoDispose(this._isUnsavedFork.addListener((isUnsavedFork) => {
       if (isUnsavedFork) {
         UnsavedChange.create(this._unsavedChangeHolder);
-      }
-      else {
+      } else {
         this._unsavedChangeHolder.clear();
       }
     }));
@@ -298,9 +334,8 @@ export class DocPageModelImpl extends Disposable implements DocPageModel {
     const proposal = (proposals.proposals[0] ?? "empty") as Proposal | "empty";
     this.currentProposal.set(proposal);
     if (proposal === "empty" || proposal.status.status === "retracted") {
-      this.gristDoc.get()?.getActionCounter().setMark();
-    }
-    else {
+      this.gristDoc.get()?.getActionCounter().setMarkToBaseAction();
+    } else {
       this.gristDoc.get()?.getActionCounter().setMark(proposal.comparison.comparison?.left);
     }
     return proposal;
@@ -323,6 +358,7 @@ export class DocPageModelImpl extends Disposable implements DocPageModel {
           dom.create(tools, activeDoc, leftPanelOpen),
         ),
       ]),
+      createVersionFooter(leftPanelOpen),
     );
   }
 
@@ -338,8 +374,7 @@ export class DocPageModelImpl extends Disposable implements DocPageModel {
           { ...urlState().state.get(), ...docUrl(newDoc) },
           { replace: true, avoidReload: true },
         );
-      }
-      else {
+      } else {
         // This error won't be shown to user (caught by editableLabel).
         throw new Error(`doc name should not be empty`);
       }
@@ -421,7 +456,7 @@ contact the document owners to attempt a document recovery. [{{error}}]", { erro
   private _onOpenError(err: Error) {
     if (err instanceof CancelledError) {
       // This means that we started loading a new doc before the previous one finished loading.
-      console.log("DocPageModel _openDoc cancelled");
+      console.log("DocPageModel _openDoc cancelled", err.cause ?? "");
       return;
     }
     // Expected errors (e.g. Access Denied) produce a separate error page. For unexpected errors,
@@ -430,9 +465,12 @@ contact the document owners to attempt a document recovery. [{{error}}]", { erro
     this.offerRecovery(err);
   }
 
-  private async _openDoc(flow: AsyncFlow, urlId: string, options: OpenDocOptions,
-    comparisonUrlId: string | undefined): Promise<void> {
+  private async _openDoc(flow: AsyncFlow, urlId: string, options: OpenDocOptions, comparisonOptions: {
+    comparisonUrlId?: string,
+    compareEmphasis?: CompareEmphasis
+  }): Promise<void> {
     const { openMode: urlOpenMode, linkParameters } = options;
+    const { comparisonUrlId, compareEmphasis } = comparisonOptions;
     console.log(`DocPageModel _openDoc starting for ${urlId} (mode ${urlOpenMode})` +
       (comparisonUrlId ? ` (compare ${comparisonUrlId})` : ""));
     const gristDocModulePromise = loadGristDoc();
@@ -454,8 +492,7 @@ contact the document owners to attempt a document recovery. [{{error}}]", { erro
           forkId: fork.id,
           forkUserId: this.appModel.currentValidUser!.id,
         });
-      }
-      else {
+      } else {
         // Otherwise, create a new fork and prepare to navigate to it.
         const forkResult = await this._api.getDocAPI(doc.id).fork();
         flow.checkIfCancelled();
@@ -466,8 +503,7 @@ contact the document owners to attempt a document recovery. [{{error}}]", { erro
       await this._updateCurrentDoc(forkUrlId, "default");
       flow.checkIfCancelled();
       doc = this.currentDoc.get()!;
-    }
-    else {
+    } else {
       if (doc.urlId && doc.urlId !== urlId) {
         // Replace the URL to reflect the canonical urlId.
         await this.updateUrlNoReload(doc.urlId, doc.openMode);
@@ -509,7 +545,7 @@ contact the document owners to attempt a document recovery. [{{error}}]", { erro
     const docComm = gdModule.DocComm.create(flow, comm, openDocResponse, doc.id, this.appModel.notifier);
     flow.checkIfCancelled();
 
-    docComm.changeUrlIdEmitter.addListener(async (newUrlId: string) => {
+    docComm.changeUrlIdEmitter.addListener(async (newUrlId: string, openResponse: OpenLocalDocResult) => {
       // The current document has been forked, and should now be referred to using a new docId.
       const currentDoc = this.currentDoc.get();
       if (currentDoc) {
@@ -517,14 +553,42 @@ contact the document owners to attempt a document recovery. [{{error}}]", { erro
         await this.updateUrlNoReload(newUrlId, "default", { removeSlug: true, replaceUrl: false });
         await this._updateCurrentDoc(newUrlId, "default");
       }
+      // The baseAction in docInfo may have changed.
+      const docInfo = openResponse.doc._grist_DocInfo;
+      this.gristDoc.get()?.docData.receiveAction([
+        "ReplaceTableData", docInfo[1], docInfo[2], docInfo[3],
+      ]);
+      this.gristDoc.get()?.getActionCounter().setMarkToBaseAction();
     });
 
     // If a document for comparison is given, load the comparison, and provide it to the Gristdoc.
-    const comparison = comparisonUrlId ?
+    let comparison = comparisonUrlId ?
       await this._api.getDocAPI(urlId).compareDoc(comparisonUrlId, { detail: true }) : undefined;
+    let effectiveCompareEmphasis = compareEmphasis;
+
+    // In suggestion mode, automatically set up comparison to highlight changes.
+    let isSuggestionMode = false;
+    if (!comparison) {
+      const isProposable = Boolean(doc.options?.proposedChanges?.acceptProposals);
+      if (isProposable && doc.isFork) {
+        // Returning to an existing suggestion fork: fetch comparison against trunk.
+        comparison = await this._api.getDocAPI(urlId).compareDoc(
+          doc.idParts.trunkId, { detail: true });
+        isSuggestionMode = true;
+      } else if (isProposable && doc.isPreFork) {
+        // Fresh suggestion session: empty comparison that will track live edits.
+        comparison = createEmptyDocStateComparison();
+        isSuggestionMode = true;
+      }
+      if (comparison) {
+        effectiveCompareEmphasis = "local";
+      }
+    }
 
     const gristDoc = gdModule.GristDocImpl.create(flow, this._appObj, this.appModel, docComm, this, openDocResponse,
-      this.appModel.topAppModel.plugins, { comparison });
+      this.appModel.topAppModel.plugins,
+      { comparison, compareEmphasis: effectiveCompareEmphasis,
+        showAllRowsInComparison: isSuggestionMode });
 
     // Move ownership of docComm to GristDoc.
     gristDoc.autoDispose(flow.release(docComm));
@@ -557,31 +621,56 @@ function addMenu(importSources: ImportSource[], gristDoc: GristDoc, isReadonly: 
       elem => openPageWidgetPicker(elem, gristDoc, val => gristDoc.addNewPage(val).catch(reportError),
         { isNewPage: true, buttonLabel: t("Add page") }),
       menuIcon("Page"), t("Add page"), testId("dp-add-new-page"),
-      dom.cls("disabled", isReadonly),
+      ariaDisabled(isReadonly),
     ),
     menuItem(
       elem => openPageWidgetPicker(elem, gristDoc, val => gristDoc.addWidgetToPage(val).catch(reportError),
         { isNewPage: false, selectBy }),
       menuIcon("Widget"), t("Add widget to page"), testId("dp-add-widget-to-page"),
       // disable for readonly doc and all special views
-      dom.cls("disabled", use => typeof use(gristDoc.activeViewId) !== "number" || isReadonly),
+      ariaDisabled(use => typeof use(gristDoc.activeViewId) !== "number" || isReadonly),
     ),
     menuItem(() => gristDoc.addEmptyTable().catch(reportError),
       menuIcon("TypeTable"), t("Add empty table"), testId("dp-empty-table"),
-      dom.cls("disabled", isReadonly),
+      ariaDisabled(isReadonly),
     ),
     menuDivider(),
-    ...importSources.map((importSource, i) =>
-      menuItem(importSource.action,
-        menuIcon("Import"),
-        importSource.label,
-        testId(`dp-import-option`),
-        dom.cls("disabled", isReadonly),
-      ),
-    ),
+    buildImportMenu(importSources, isReadonly),
+    buildDocGristImportMenuItem(gristDoc, isReadonly),
     isReadonly ? menuText(t("You do not have edit access to this document")) : null,
     testId("dp-add-new-menu"),
   ];
+}
+
+// An "Import from..." submenu of the available import sources, shown as a single menu
+// item when there is only one source, and omitted when there are none.
+function buildImportMenu(importSources: ImportSource[], isReadonly: boolean): DomContents {
+  if (importSources.length === 0) { return null; }
+  if (importSources.length === 1) {
+    const [importSource] = importSources;
+    return menuItem(importSource.action,
+      menuIcon("Import"),
+      t("Import from {{importSource}}", { importSource: importSource.label }),
+      testId("dp-import-option"),
+      ariaDisabled(isReadonly),
+    );
+  }
+  return menuItemSubmenu(
+    () => [
+      ...importSources.map(importSource =>
+        menuItem(importSource.action,
+          importSource.label,
+          testId(`dp-import-option`),
+          ariaDisabled(isReadonly),
+        ),
+      ),
+      testId("dp-import-menu-items"),
+    ],
+    {},
+    menuIcon("Import"), t("Import from..."),
+    testId("dp-import-menu"),
+    ariaDisabled(isReadonly),
+  );
 }
 
 function buildDocInfo(doc: Document, mode: OpenDocMode | undefined): DocInfo {
@@ -605,14 +694,12 @@ function buildDocInfo(doc: Document, mode: OpenDocMode | undefined): DocInfo {
       // mode. Since the document's 'openMode' has no effect, don't bother trying
       // to set it here, as it'll potentially be confusing for other code reading it.
       openMode = "default";
-    }
-    else if (!isFork && (type === DOCTYPE_TEMPLATE || shouldSuggest)) {
+    } else if (!isFork && (type === DOCTYPE_TEMPLATE || shouldSuggest)) {
       // Templates should always open in fork mode by default.
       // A doc soliciting suggestions should also open in fork mode
       // when user doesn't have write access.
       openMode = "fork";
-    }
-    else {
+    } else {
       // Try to use the document's 'openMode' if it's set.
       openMode = doc.options?.openMode ?? "default";
     }
@@ -620,7 +707,8 @@ function buildDocInfo(doc: Document, mode: OpenDocMode | undefined): DocInfo {
 
   const isPreFork = openMode === "fork";
   const isTemplate = type === DOCTYPE_TEMPLATE && (isFork || isPreFork);
-  const isEditable = !isSnapshot && (canEdit(doc.access) || isPreFork);
+  // A document can be held read-only whatever the access level, so check both.
+  const isEditable = !isSnapshot && ((canEdit(doc.access) && !doc.readOnlyReason) || isPreFork);
   return {
     ...doc,
     isFork,
@@ -646,8 +734,7 @@ async function retryOnNetworkError<R>(flow: AsyncFlow, func: () => Promise<R>): 
   for (let attempt = 0; ; attempt++) {
     try {
       return await func();
-    }
-    catch (err) {
+    } catch (err) {
       // fetch() promises that network errors are reported as TypeError. We'll accept NetworkError too.
       if (err.name !== "TypeError" && err.name !== "NetworkError") {
         throw err;

@@ -1,3 +1,5 @@
+import { type ColumnsToMap } from "app/plugin/CustomSectionAPI";
+
 import sortBy from "lodash/sortBy";
 
 /**
@@ -23,6 +25,10 @@ export interface ICustomWidget {
    * Optional desired access level.
    */
   accessLevel?: AccessLevel;
+  /**
+   * Columns to map, which the widget can override in `grist.ready()`.
+   */
+  columns?: ColumnsToMap;
   /**
    * If set, Grist will render the widget after `grist.ready()`.
    *
@@ -106,8 +112,13 @@ export function matchWidget(widgets: ICustomWidget[], options: {
   pluginId?: string,
 }): ICustomWidget | undefined {
   const prefs = sortBy(widgets, (w) => {
-    return [w.widgetId !== options.widgetId,
-      (w.source?.pluginId || "") !== options.pluginId];
+    return [
+      w.widgetId !== options.widgetId,
+      // Prefer an exact plugin match if pluginId is given
+      !(options.pluginId && w.source?.pluginId === options.pluginId),
+      // Prefer a bundled widget copy over a remotely sourced one
+      !(w.source?.pluginId),
+    ];
   });
   if (prefs.length === 0) { return; }
   if (prefs[0].widgetId !== options.widgetId) { return; }

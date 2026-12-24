@@ -62,13 +62,14 @@ describe("AttachmentsWidget", function() {
     // Put 'foo1' in a cell, then replace it immediately with 'foo2'.
     // This is just setting up for testing undo behaviour below.
     await gu.getCell(1, 2).click();
-    await driver.sendKeys("foo1", Key.ENTER);
+    await gu.enterCell("foo1");
     await gu.waitForServer();
     await gu.getCell(1, 2).click();
-    await driver.sendKeys("foo2", Key.ENTER);
+    await gu.enterCell("foo2");
     await gu.waitForServer();
 
     await gu.getCell(0, 2).click();
+    await gu.waitAppFocus();
     await driver.sendKeys(Key.ENTER);
 
     await gu.fileDialogUpload("uploads/sample.pdf,uploads/grist.png", () =>
@@ -157,22 +158,32 @@ describe("AttachmentsWidget", function() {
         .height,
       36,
     );
+    await slider.sendKeys("a"); // Focus the slider.
+    await driver.sleep(20);
     for (let i = 0; i < 5; i++) {
       await slider.sendKeys(Key.RIGHT);
+      await driver.sleep(20);
+      assert.equal(
+        (await driver.find(".test-pw-thumbnail:last-child").getRect()).height,
+        36 + i + 1,
+      );
     }
+    await gu.waitForServer();
     assert.equal(
       (await driver.find(".test-pw-thumbnail:last-child").getRect()).height,
       41,
     );
     for (let i = 0; i < 3; i++) {
       await slider.sendKeys(Key.LEFT);
+      await driver.sleep(20);
     }
+    await gu.waitForServer();
     assert.equal(
       (await driver.find(".test-pw-thumbnail:last-child").getRect()).height,
       38,
     );
     // Wait to ensure the new setting is saved.
-    await driver.sleep(300);
+    await gu.waitForServer();
 
     // Thumbnail size setting should persist across refresh
     await driver.navigate().refresh();
@@ -187,6 +198,7 @@ describe("AttachmentsWidget", function() {
   it("should get correct headers from the server", async function() {
     const cell: any = gu.getCell(0, 2);
     await cell.click();
+    await gu.waitAppFocus();
     await driver.sendKeys(Key.ENTER);
 
     const fetchOptions = {
@@ -202,7 +214,7 @@ describe("AttachmentsWidget", function() {
     );
     assert.equal(
       respDownload.headers.get("Content-Security-Policy"),
-      "sandbox; default-src: 'none'",
+      "sandbox; default-src 'none'",
     );
 
     const hrefInline = await driver
@@ -255,14 +267,16 @@ describe("AttachmentsWidget", function() {
       .find(".test-pw-name")
       .doClick()
       .sendKeys("renamed.pdf", Key.ENTER);
+    await gu.waitForServer();
     // Wait for doc name input to lose focus, indicating that the save call completed.
     await driver.findWait(".test-bc-doc:not(:focus)", 2000);
     assert.equal(await driver.find(".test-pw-name").value(), "renamed.pdf");
 
     // Assert that the attachment has the correct download link.
     const href = await driver.find(".test-pw-download").getAttribute("href");
-    assert.include(href, "attId=1");
-    assert.include(href, "name=renamed.pdf");
+    assertAttachmentUrl(href, /\/attachments\/1\/download$/, {
+      rowId: "2", colId: "A", tableId: "Table1", name: "renamed.pdf", maybeNew: "1",
+    });
 
     // Assert that other previews can be viewed without closing the modal.
     await driver.find(".test-pw-right").click();
@@ -308,10 +322,11 @@ describe("AttachmentsWidget", function() {
     // Then do it again via the attachment editor.
     await gu.fileDialogUpload("uploads/grist.png", async () => {
       await gu.getCell({ col: 0, rowNum: 6 }).click();
+      await gu.waitAppFocus();
       await driver.sendKeys(Key.ENTER);
-      await driver.sleep(500);
-      await driver.find(".test-pw-add").click();
+      await driver.findWait(".test-pw-add", 2000).click();
     });
+    await driver.findContentWait(".test-pw-counter", /1 of 1/, 3000);
     await gu.waitToPass(async () =>
       assert.isTrue(
         await driver.find(".test-pw-attachment-content").isDisplayed(),
@@ -415,9 +430,10 @@ describe("AttachmentsWidget", function() {
       await driver.find(".test-pw-attachment-content").getTagName(),
       "object",
     );
-    assert.match(
+    assertAttachmentUrl(
       await driver.find(".test-pw-attachment-content").getAttribute("data"),
-      /name=renamed.pdf&rowId=2&colId=A&tableId=Table1&maybeNew=1&attId=1&inline=1/,
+      /\/attachments\/1\/download$/,
+      { rowId: "2", colId: "A", tableId: "Table1", name: "renamed.pdf", inline: "1", maybeNew: "1" },
     );
     assert.equal(
       await driver.find(".test-pw-attachment-content").getAttribute("type"),
@@ -430,9 +446,10 @@ describe("AttachmentsWidget", function() {
       await driver.find(".test-pw-attachment-content").getTagName(),
       "img",
     );
-    assert.match(
+    assertAttachmentUrl(
       await driver.find(".test-pw-attachment-content").getAttribute("src"),
-      /name=grist.png&rowId=2&colId=A&tableId=Table1&maybeNew=1&attId=2/,
+      /\/attachments\/2\/download$/,
+      { rowId: "2", colId: "A", tableId: "Table1", name: "grist.png", maybeNew: "1" },
     );
 
     await driver.sendKeys(Key.RIGHT);
@@ -441,9 +458,10 @@ describe("AttachmentsWidget", function() {
       await driver.find(".test-pw-attachment-content").getTagName(),
       "video",
     );
-    assert.match(
+    assertAttachmentUrl(
       await driver.find(".test-pw-attachment-content").getAttribute("src"),
-      /name=file1.mov&rowId=2&colId=A&tableId=Table1&maybeNew=1&attId=6&inline=1/,
+      /\/attachments\/6\/download$/,
+      { rowId: "2", colId: "A", tableId: "Table1", name: "file1.mov", inline: "1", maybeNew: "1" },
     );
 
     await driver.sendKeys(Key.RIGHT);
@@ -452,9 +470,10 @@ describe("AttachmentsWidget", function() {
       await driver.find(".test-pw-attachment-content").getTagName(),
       "audio",
     );
-    assert.match(
+    assertAttachmentUrl(
       await driver.find(".test-pw-attachment-content").getAttribute("src"),
-      /name=file2.mp3&rowId=2&colId=A&tableId=Table1&maybeNew=1&attId=7&inline=1/,
+      /\/attachments\/7\/download$/,
+      { rowId: "2", colId: "A", tableId: "Table1", name: "file2.mp3", inline: "1", maybeNew: "1" },
     );
 
     // Test that for an unsupported file, the extension is shown along with a message.
@@ -464,9 +483,10 @@ describe("AttachmentsWidget", function() {
       await driver.find(".test-pw-attachment-content").getTagName(),
       "object",
     );
-    assert.match(
+    assertAttachmentUrl(
       await driver.find(".test-pw-attachment-content").getAttribute("data"),
-      /name=file3.zip&rowId=2&colId=A&tableId=Table1&maybeNew=1&attId=8&inline=1/,
+      /\/attachments\/8\/download$/,
+      { rowId: "2", colId: "A", tableId: "Table1", name: "file3.zip", inline: "1", maybeNew: "1" },
     );
     assert.equal(
       await driver.find(".test-pw-attachment-content").getText(),
@@ -540,8 +560,7 @@ describe("AttachmentsWidget", function() {
       await gu.userActionsCollect(false);
       assert.deepEqual(await getCellThumbnailTitles(cell), ["grist.png"]);
       await gu.undo();
-    }
-    else {
+    } else {
       // If shouldSave is false, there should be no actions.
       await gu.userActionsVerify([]);
     }
@@ -594,8 +613,10 @@ describe("AttachmentsWidget", function() {
     await driver.wait(async () => !(await cell.find(".test-attachment-spinner").isPresent()), 2000);
 
     // check the upload was successful by comparing the number of thumbnails
-    const newThumbnailsCount = (await cell.findAll(".test-pw-thumbnail"))?.length || 0;
-    assert.equal(newThumbnailsCount, thumbnailsCount + 1);
+    await gu.waitToPass(async () => {
+      const newThumbnailsCount = (await cell.findAll(".test-pw-thumbnail"))?.length || 0;
+      assert.equal(newThumbnailsCount, thumbnailsCount + 1);
+    }, 1000);
     await gu.clearTestState();
   });
 
@@ -604,6 +625,7 @@ describe("AttachmentsWidget", function() {
     await driver.executeScript("window.testGrist = {fakeSlowUploads: true}");
     await gu.fileDialogUpload("uploads/grist.png", async () => {
       await cell.click();
+      await gu.waitAppFocus();
       await driver.sendKeys(Key.ENTER);
       await driver.sleep(500);
       await driver.find(".test-pw-add").click();
@@ -685,6 +707,7 @@ describe("AttachmentsWidget", function() {
     // Now double click on the empty cell in row 4, we should see "No attachments" message
     const emptyCell = gu.getCell({ col: "B", rowNum: 4 });
     await gu.dbClick(emptyCell);
+    await gu.waitAppFocus(false);
     assert.equal(await driver.findWait(".test-pw-attachment-content", 1000).getText(), "No attachments");
     // Close the preview
     await driver.sendKeys(Key.ESCAPE);
@@ -711,6 +734,19 @@ describe("AttachmentsWidget", function() {
     await revert();
   });
 });
+
+function assertAttachmentUrl(
+  url: string,
+  pathPattern: RegExp,
+  expectedQuery: Record<string, string>,
+) {
+  // Placeholder base lets us parse relative URLs; absolute URLs ignore it.
+  const parsed = new URL(url, "http://placeholder");
+  assert.match(parsed.pathname, pathPattern);
+  const actual: Record<string, string> = {};
+  parsed.searchParams.forEach((v, k) => { actual[k] = v; });
+  assert.deepEqual(actual, expectedQuery);
+}
 
 async function ensureDialogIsClosed() {
   await gu.waitToPass(async () => {

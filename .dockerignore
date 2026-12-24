@@ -9,9 +9,12 @@
 !app
 !buildtools
 !static
+!assets
 !bower_components
 !sandbox
 !plugins
 !test
 !ext
 **/_build
+/sandbox/pyodide/worker/node_modules
+static/locales

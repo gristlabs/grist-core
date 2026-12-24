@@ -13,6 +13,8 @@ export const Deps = {
   MAX_SECRETS_KEPT: 3,   // Maximum number of secrets stored per doc.
 };
 
+export type AccessTokenOAuthScope = "doc:read" | "doc:write" | "doc.schema:write" | "doc:download" | "doc:webhooks";
+
 /**
  * Non-optional information embedded in an access token. Currently
  * access tokens are tied to an individual user and document. In
@@ -24,6 +26,25 @@ export const Deps = {
 export interface AccessTokenInfo extends AccessTokenOptions {
   userId: number;
   docId: string;
+  /**
+   * When set, this token will be interpreted as an OAuthCredential instead of an AccessTokenCredential,
+   * provided the Grist build supports it.
+   *
+   * This results in a token valid for use with:
+   *  - endpoints supporting OAuth
+   *  - this specific document, within the given org
+   *  - the OAuth scopes set in the token
+   *
+   * This is intended to facilitate more granular checks than standard access tokens.
+   * It is only ever set server-side, and deliberately not part of AccessTokenOptions:
+   * it must never be accepted from callers.
+   */
+  oauth?: {
+    orgId: number;
+    // OAuth scopes to grant.
+    //  If read-only is set, this should not include any scopes other than "doc:read" and "doc:download"
+    scopes: AccessTokenOAuthScope[];
+  }
 }
 
 /**
@@ -32,9 +53,10 @@ export interface AccessTokenInfo extends AccessTokenOptions {
 export interface IAccessTokens {
   /**
    * Sign the content of an access token, returning a plain jwt-format
-   * string. A per-document secret will be used for signing.
+   * string. A per-document secret will be used for signing. The token
+   * expires after ttlMsecs, defaulting to the nominal TTL.
    */
-  sign(content: AccessTokenInfo): Promise<string>;
+  sign(content: AccessTokenInfo, options?: { ttlMsecs?: number }): Promise<string>;
 
   /**
    * Read the content of a token, verifying its signature.
@@ -102,9 +124,14 @@ export class AccessTokens implements IAccessTokens {
   }
 
   // Sign a token. We use JWT, and use its built-in expiration time.
-  public async sign(content: AccessTokenInfo): Promise<string> {
+  public async sign(content: AccessTokenInfo, options?: { ttlMsecs?: number }): Promise<string> {
     const encoder = await this._getOrCreateSecret(content.docId);
-    return jwt.sign(content, encoder, { expiresIn: this._dtMsec / 1000.0 });
+    // A ttlMsecs longer than _dtMsec risks outliving the secret that signed the token - keep it shorter.
+    if (options?.ttlMsecs && options.ttlMsecs > this._dtMsec) {
+      throw new Error(`Cannot mint an access token with a lifetime longer than ${this._dtMsec}ms`);
+    }
+    const ttlMsecs = options?.ttlMsecs ?? this._dtMsec;
+    return jwt.sign(content, encoder, { expiresIn: ttlMsecs / 1000.0 });
   }
 
   /**
@@ -126,8 +153,7 @@ export class AccessTokens implements IAccessTokens {
     try {
       // Try to verify with the secrets we already know about.
       return await this._verifyWithGivenDoc(docId, token);
-    }
-    catch (e) {
+    } catch (e) {
       // Retry with up-to-date secrets.
       await this._refreshSecrets(docId);
       return await this._verifyWithGivenDoc(docId, token);
@@ -145,8 +171,7 @@ export class AccessTokens implements IAccessTokens {
     for (const secret of secrets) {
       try {
         return this._verifyWithGivenSecret(secret, token);
-      }
-      catch (e) {
+      } catch (e) {
         if (String(e).match(/Token has expired/)) {
           // Give specific error about token expiration.
           throw e;
@@ -168,8 +193,7 @@ export class AccessTokens implements IAccessTokens {
       if (!userId) { throw new ApiError("no userId in access token", 401); }
       if (!docId) { throw new ApiError("no docId in access token", 401); }
       return content as AccessTokenInfo;
-    }
-    catch (e) {
+    } catch (e) {
       if (e.name === "TokenExpiredError") {
         throw new ApiError("Token has expired", 401);
       }

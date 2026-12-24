@@ -10,6 +10,12 @@ export const ClientJsonMemoryLimits = t.iface([], {
   "maxReservationSize": t.opt(t.union("number", "null")),
 });
 
+export const CapturedLogEntry = t.iface([], {
+  "level": "string",
+  "msg": "string",
+  "meta": "any",
+});
+
 export const ITestingHooks = t.iface([], {
   "getPort": t.func("number"),
   "setLoginSessionProfile": t.func("void", t.param("gristSidCookie", "string"), t.param("profile", t.union("UserProfile", "null")), t.param("org", "string", true)),
@@ -20,7 +26,9 @@ export const ITestingHooks = t.iface([], {
   "commSetClientPersistence": t.func("number", t.param("ttlMs", "number")),
   "commSetClientJsonMemoryLimits": t.func("ClientJsonMemoryLimits", t.param("limits", "ClientJsonMemoryLimits")),
   "closeDocs": t.func("void"),
-  "setDocWorkerActivation": t.func("void", t.param("workerId", "string"), t.param("active", t.union(t.lit('active'), t.lit('inactive'), t.lit('crash')))),
+  "setDocOpenPaused": t.func("void", t.param("paused", "boolean")),
+  "getDocOpenCount": t.func("number"),
+  "setDocWorkerActivation": t.func("void", t.param("workerId", "string"), t.param("active", t.union(t.lit("active"), t.lit("inactive"), t.lit("crash")))),
   "flushAuthorizerCache": t.func("void"),
   "flushDocs": t.func("void"),
   "getDocClientCounts": t.func(t.array(t.tuple("string", "number"))),
@@ -29,10 +37,17 @@ export const ITestingHooks = t.iface([], {
   "setWidgetRepositoryUrl": t.func("void", t.param("url", "string")),
   "getMemoryUsage": t.func("object"),
   "tickleUnhandledErrors": t.func("void", t.param("errType", "string")),
+  "addEnv": t.func("void", t.param("env", t.iface([], {
+    [t.indexKey]: "string",
+  }))),
+  "resetEnv": t.func("void"),
+  "captureLog": t.func(t.array("CapturedLogEntry"), t.param("capture", "boolean")),
+  "applySystemUserActions": t.func("void", t.param("docId", "string"), t.param("actions", t.array("UserAction"))),
 });
 
 const exportedTypeSuite: t.ITypeSuite = {
   ClientJsonMemoryLimits,
+  CapturedLogEntry,
   ITestingHooks,
 };
 export default exportedTypeSuite;

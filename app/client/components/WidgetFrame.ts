@@ -4,26 +4,35 @@ import * as commands from "app/client/components/commands";
 import { GristDoc } from "app/client/components/GristDoc";
 import { hooks } from "app/client/Hooks";
 import { get as getBrowserGlobals } from "app/client/lib/browserGlobals";
+import { withCustomCssVars } from "app/client/lib/customCssParser";
 import { makeTestId } from "app/client/lib/domUtils";
 import { sanitizeHttpUrl } from "app/client/lib/sanitizeUrl";
+import { isSyntheticRowId } from "app/client/models/DataTableModelWithDiff";
 import { ColumnRec, ViewSectionRec } from "app/client/models/DocModel";
 import { reportError } from "app/client/models/errors";
 import { gristThemeObs } from "app/client/ui2018/theme";
 import { AccessLevel, ICustomWidget, isSatisfied, matchWidget } from "app/common/CustomWidget";
 import { DisposableWithEvents } from "app/common/DisposableWithEvents";
-import { BulkColValues, fromTableDataAction, RowRecord } from "app/common/DocActions";
-import { extractInfoFromColType, reencodeAsAny } from "app/common/gristTypes";
+import { BulkColValues, CellValue, fromTableDataAction, RowRecord } from "app/common/DocActions";
+import { extractInfoFromColType, GristTypeInfo, reencodeAsTypedCellValue } from "app/common/gristTypes";
+import { TableData } from "app/common/TableData";
 import { convertThemeKeysToCssVars } from "app/common/ThemePrefs";
 import { getGristConfig } from "app/common/urlUtils";
+import { parseWidgetError } from "app/common/WidgetCreatorCode";
+import { LinkingInfo } from "app/plugin/CustomSectionAPI";
 import {
   AccessTokenOptions, CursorPos, CustomSectionAPI, FetchSelectedOptions, GristDocAPI, GristView,
   InteractionOptionsRequest, WidgetAPI, WidgetColumnMap,
 } from "app/plugin/grist-plugin-api";
+import { CellFormatType, UIRowId } from "app/plugin/GristAPI";
+import { GristObjCode } from "app/plugin/GristData";
+import { WidgetError } from "app/plugin/WidgetErrors";
 
 import { MsgType, Rpc } from "grain-rpc";
 import { Computed, Disposable, dom, Observable } from "grainjs";
 import debounce from "lodash/debounce";
 import flatMap from "lodash/flatMap";
+import identity from "lodash/identity";
 import isEqual from "lodash/isEqual";
 import noop from "lodash/noop";
 
@@ -49,6 +58,10 @@ export interface WidgetFrameOptions {
    * Url of external page. Iframe is rebuild each time the URL changes.
    */
   url: string | null;
+  /** HTML of the widget page, used instead of `url` in a sandboxed iframe. */
+  srcdoc?: string;
+  /** Called with the errors a `srcdoc` page reports. */
+  onWidgetError?: (error: WidgetError) => void;
   /**
    * ID of widget, if known. When set, the url for the specified widget
    * in the WidgetRepository, if found, will take precedence.
@@ -149,7 +162,7 @@ export class WidgetFrame extends DisposableWithEvents {
     );
 
     // Iframe is empty when url is not set.
-    this._isEmpty = Computed.create(this, use => !use(maybeUrl));
+    this._isEmpty = Computed.create(this, use => !use(maybeUrl) && this._options.srcdoc === undefined);
 
     // When isEmpty is switched to true, reset the ready state.
     this.autoDispose(this._isEmpty.addListener((isEmpty) => {
@@ -191,8 +204,7 @@ export class WidgetFrame extends DisposableWithEvents {
     this._rpc.registerFunc(name, (...args: any[]) => {
       if (access.check(this._options.access, "invoke")) {
         return handler(...args);
-      }
-      else {
+      } else {
         throwError(this._options.access);
       }
     });
@@ -203,6 +215,15 @@ export class WidgetFrame extends DisposableWithEvents {
    */
   public editOptions() {
     return this.callRemote("editOptions");
+  }
+
+  /**
+   * Asks the widget to print the page in its frame. Fails when the widget hasn't called ready(),
+   * because nothing in the frame would answer.
+   */
+  public async print() {
+    if (!this._readyCalled.get()) { throw new Error("The widget is not ready"); }
+    return await this.callRemote("print");
   }
 
   /**
@@ -218,7 +239,11 @@ export class WidgetFrame extends DisposableWithEvents {
       dom.style("visibility", use => use(this._visible) ? "visible" : "hidden"),
       dom.cls("clipboard_allow_focus"),
       dom.cls("custom_view"),
-      dom.attr("src", this._url),
+      this._options.srcdoc !== undefined ? [
+        // No allow-same-origin: the code must not get Grist's origin and the user's session.
+        { sandbox: "allow-scripts allow-modals allow-downloads allow-forms" },
+        dom.attr("srcdoc", this._options.srcdoc),
+      ] : dom.attr("src", this._url),
       // Allow widgets to write to the clipboard via the Clipboard API.
       { allow: "clipboard-write" },
       hooks.iframeAttributes,
@@ -237,8 +262,7 @@ export class WidgetFrame extends DisposableWithEvents {
     let urlObj: URL;
     try {
       urlObj = new URL(url);
-    }
-    catch (e) {
+    } catch (e) {
       console.error(e);
       return null;
     }
@@ -256,6 +280,12 @@ export class WidgetFrame extends DisposableWithEvents {
 
   private _onMessage(event: MessageEvent) {
     if (this._iframe && event.source === this._iframe.contentWindow && !this.isDisposed()) {
+      const { onWidgetError } = this._options;
+      const widgetError = onWidgetError && parseWidgetError(event.data);
+      if (widgetError) {
+        onWidgetError(widgetError);
+        return;
+      }
       // Previously, we forwarded messages targeted at "grist" to the back-end.
       // Now, we process them immediately in the context of the client for access
       // control purposes.  To do that, any message that comes in with mdest of
@@ -312,8 +342,7 @@ function wrapObject<T extends object>(impl: T, accessChecker: AccessChecker, acc
         }
         if (accessChecker.check(access, methodName)) {
           return target[methodName](...arguments);
-        }
-        else {
+        } else {
           throwError(access);
         }
       };
@@ -382,13 +411,11 @@ export class MethodAccess<T> implements AccessChecker {
       // If it was, check that minimum access level is granted.
       const minimum = this._accessMap.get(method as MethodMatcher<T>)!;
       return isSatisfied(access, minimum);
-    }
-    else if (this._accessMap.has("*")) {
+    } else if (this._accessMap.has("*")) {
       // If there is a default rule, check if it permits the access.
       const minimum = this._accessMap.get("*")!;
       return isSatisfied(access, minimum);
-    }
-    else {
+    } else {
       // By default, don't allow anything on this interface.
       return false;
     }
@@ -445,6 +472,7 @@ export class GristDocAPIImpl implements GristDocAPI {
   public async getAccessToken(options: AccessTokenOptions) {
     return this._doc.docComm.getAccessToken({
       readOnly: options.readOnly,
+      route: options.route,
     });
   }
 }
@@ -461,16 +489,18 @@ export class GristViewImpl implements GristView {
     // Hidden/Visible columns will eventually reflect what is available, but this operation
     // is not instant - and widget can receive rows with fields that are not in the mapping.
     const columns: ColumnRec[] = this._visibleColumns(options);
-    const rowIds = this._baseView.sortedRows.getKoArray().peek().filter(id => id != "new");
+    const rowIds = this._baseView.sortedRows.getKoArray().peek()
+      .filter(id => id !== "new" && !isSyntheticRowId(id));
     const data: BulkColValues = {};
-    const expandRefs = options.expandRefs !== false;
+    const expandRefs = options.expandRefs ?? (options.cellFormat === "typed" ? false : true);
+    const reencode = getReencode(options.cellFormat);
     for (const column of columns) {
       // Use the colId of the displayCol when expanding references, so
       // we don't get the underlying refId instead.
       const colId: string = expandRefs ? column.displayColModel.peek().colId.peek() : column.colId.peek();
-      const getter = this._baseView.tableModel.tableData.getRowPropFunc(colId);
+      const getter = this._tableData.getRowPropFunc(colId);
       const typeInfo = extractInfoFromColType(column.type.peek());
-      data[column.colId.peek()] = rowIds.map(r => reencodeAsAny(getter(r)!, typeInfo));
+      data[column.colId.peek()] = rowIds.map(r => reencode(getter(r)!, typeInfo));
     }
     data.id = rowIds;
     return data;
@@ -484,12 +514,13 @@ export class GristViewImpl implements GristView {
     // information here.
     const columns: ColumnRec[] = this._visibleColumns(options);
     const data: RowRecord = { id: rowId };
-    const expandRefs = options.expandRefs !== false;
+    const expandRefs = options.expandRefs ?? (options.cellFormat === "typed" ? false : true);
+    const reencode = getReencode(options.cellFormat);
     for (const column of columns) {
       const typeInfo = extractInfoFromColType(column.type.peek());
       const colId: string = expandRefs ? column.displayColModel.peek().colId.peek() : column.colId.peek();
-      data[column.colId.peek()] = reencodeAsAny(
-        this._baseView.tableModel.tableData.getValue(rowId, colId)!,
+      data[column.colId.peek()] = reencode(
+        this._tableData.getValue(rowId, colId)!,
         typeInfo,
       );
     }
@@ -517,6 +548,14 @@ export class GristViewImpl implements GristView {
     return Promise.resolve();
   }
 
+  /**
+   * The table without the diff of a comparison. In suggestion mode the widget sees the
+   * document as it would be after the suggestion is applied.
+   */
+  private get _tableData(): TableData {
+    return this._baseView.gristDoc.getTableModel(this._baseView.viewSection.tableId.peek()).tableData;
+  }
+
   private _visibleColumns(options: FetchSelectedOptions): ColumnRec[] {
     const columns: ColumnRec[] = this._baseView.viewSection.columns.peek();
     // If columns are mapped, return only those that are mapped.
@@ -525,8 +564,7 @@ export class GristViewImpl implements GristView {
       const mappedColumns = new Set(flatMap(Object.values(mappings)));
       const mapped = (col: ColumnRec) => mappedColumns.has(col.colId.peek());
       return columns.filter(mapped);
-    }
-    else if (options.includeColumns === "shown" || !options.includeColumns) {
+    } else if (options.includeColumns === "shown" || !options.includeColumns) {
       // Return columns that have been shown by the user, i.e. have a corresponding view field.
       const hiddenCols = this._baseView.viewSection.hiddenColumns.peek().map(c => c.id.peek());
       const notHidden = (col: ColumnRec) => !hiddenCols.includes(col.id.peek());
@@ -542,8 +580,7 @@ export class GristViewImpl implements GristView {
     if (options.includeColumns === "normal") {
       // Return all 'normal' columns of the table, regardless of whether the user has shown them.
       return columns;
-    }
-    else {
+    } else {
       // Return *all* columns, including special invisible columns like manualSort.
       return this._baseView.viewSection.table.peek().columns.peek().all();
     }
@@ -665,7 +702,7 @@ export class RecordNotifier extends BaseEventSource {
     }
     const state = {
       tableId: this._baseView.viewSection.table().tableId(),
-      rowId: this._baseView.cursor.getCursorPos().rowId || undefined,
+      rowId: getCursorRowId(this._baseView),
       dataChange: false,
     };
     this._notify(state);
@@ -686,18 +723,32 @@ export class ConfigNotifier extends BaseEventSource {
     return options;
   });
 
+  // Tracks the incoming link type (asTarget). linkingState is a ko.pureComputed that depends
+  // on linkSrcSectionRef, linkSrcColRef, linkTargetColRef, and column types (via LinkConfig),
+  // so this grainjs Computed catches any change to the incoming link configuration.
+  private _currentLinkTarget = Computed.create(this, (use) => {
+    const linkingState = use(this._section.linkingState);
+    if (linkingState?.isDisposed() === false) {
+      return use(linkingState.linkTypeDescription) ?? null;
+    }
+    return null;
+  });
+
+  // Tracks whether other sections link to us (asSource). linkedSections is a recordSet
+  // (ko.Computed<KoArray>) — grainjs use() can't subscribe to KoArray mutations, so we
+  // derive a boolean Computed separately.
+  private _currentLinkSource = Computed.create(this, (use) => {
+    return use(use(this._section.linkedSections).getObservable()).length > 0;
+  });
+
   // Debounced call to let the view know linked cursor changed.
   private _debounced = debounce((options?: { fromReady?: boolean }) => this._update(options), 0);
 
   constructor(private _section: ViewSectionRec, private _options: ConfigNotifierOptions) {
     super();
-    this.autoDispose(
-      this._currentConfig.addListener((newConfig, oldConfig) => {
-        if (isEqual(newConfig, oldConfig)) { return; }
-
-        this._debounced();
-      }),
-    );
+    this._debouncedOnChange(this._currentConfig);
+    this._debouncedOnChange(this._currentLinkTarget);
+    this._debouncedOnChange(this._currentLinkSource);
   }
 
   protected _ready() {
@@ -705,13 +756,26 @@ export class ConfigNotifier extends BaseEventSource {
     this._debounced({ fromReady: true });
   }
 
+  /** Subscribes to a Computed and calls _debounced() when the value changes (deep equality). */
+  private _debouncedOnChange<T>(obs: Computed<T>) {
+    this.autoDispose(obs.addListener((newVal, oldVal) => {
+      if (isEqual(newVal, oldVal)) { return; }
+      this._debounced();
+    }));
+  }
+
   private _update({ fromReady}: { fromReady?: boolean } = {}) {
     if (this.isDisposed()) { return; }
 
+    const linking: LinkingInfo = {
+      asTarget: this._currentLinkTarget.get(),
+      asSource: this._currentLinkSource.get(),
+    };
     this._notify({
       options: this._currentConfig.get(),
       settings: {
         accessLevel: this._accessLevel,
+        linking,
       },
       fromReady,
     });
@@ -740,8 +804,13 @@ export class ThemeNotifier extends BaseEventSource {
   private _update({ fromReady}: { fromReady?: boolean } = {}) {
     if (this.isDisposed()) { return; }
 
+    let themePayload = convertThemeKeysToCssVars(gristThemeObs().get());
+    if (getGristConfig().enableCustomCss) {
+      themePayload = withCustomCssVars(themePayload);
+    }
+
     this._notify({
-      theme: convertThemeKeysToCssVars(gristThemeObs().get()),
+      theme: themePayload,
       fromReady,
     });
   }
@@ -780,7 +849,7 @@ export class TableNotifier extends BaseEventSource {
     }
     const state = {
       tableId: this._baseView.viewSection.table().tableId(),
-      rowId: this._baseView.cursor.getCursorPos().rowId || undefined,
+      rowId: getCursorRowId(this._baseView),
       dataChange: true,
       mappingsChange: this._updateMapping,
     };
@@ -815,12 +884,53 @@ export class CustomSectionAPIImpl extends Disposable implements CustomSectionAPI
     }
     if (settings.columns !== undefined) {
       this._section.columnsToMap(settings.columns);
-    }
-    else {
+    } else {
       this._section.columnsToMap(null);
     }
     if (settings.allowSelectBy !== undefined) {
       this._section.allowSelectBy(settings.allowSelectBy);
     }
   }
+}
+
+function getReencode(cellFormat: CellFormatType | undefined): typeof reencodeAsAny {
+  switch (cellFormat) {
+    case "normal": return identity;
+    case "typed": return reencodeAsTypedCellValue;
+    default: return reencodeAsAny;
+  }
+}
+
+/**
+ * This function has been used by the Custom Widget API, but it has a defect in that it doesn't
+ * re-encode values of type RefList or Attachments. But changing it may break existing widgets.
+ *
+ * For new code, it's recommended to use `cellFormat: "typed"` option, which uses the more
+ * complete reencodeAsTypedCell() in gristTypes.ts. REST API now supports `?cellFormat=typed` too.
+ *
+ * Re-encodes a CellValue of a given Grist type as a value suitable to use in an Any column. E.g.
+ *    reencodeAsAny(123, 'Numeric') -> 123
+ *    reencodeAsAny(123, 'Date') -> ['d', 123]
+ *    reencodeAsAny(123, 'Reference', 'Table1') -> ['R', 'Table1', 123]
+ */
+function reencodeAsAny(value: CellValue, typeInfo: GristTypeInfo): CellValue {
+  if (typeof value === "number") {
+    switch (typeInfo.type) {
+      case "Date": return [GristObjCode.Date, value];
+      case "DateTime": return [GristObjCode.DateTime, value, typeInfo.timezone];
+      case "Ref": return [GristObjCode.Reference, typeInfo.tableId, value];
+    }
+  }
+  return value;
+}
+
+/**
+ * The row under the cursor, as a widget can see it: undefined when there is no row, and null
+ * for rows shown only by a comparison (e.g. removed rows in suggestion mode), which don't exist
+ * in the table. The plugin API calls onRecord for neither.
+ */
+function getCursorRowId(baseView: BaseView): UIRowId | null | undefined {
+  const rowId = baseView.cursor.getCursorPos().rowId;
+  if (isSyntheticRowId(rowId)) { return null; }
+  return rowId || undefined;
 }

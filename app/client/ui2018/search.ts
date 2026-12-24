@@ -41,6 +41,11 @@ const searchWrapper = styled("div", `
     width: 100% !important;
     border: 1px solid ${theme.searchBorder};
   }
+  @media (prefers-reduced-motion: reduce) {
+    & {
+      transition: none;
+    }
+  }
   @media ${mediaSmall} {
     & {
       width: 32px;
@@ -66,6 +71,11 @@ const expandedSearch = styled("div", `
     flex-grow: 1;
     opacity: 1;
   }
+  @media (prefers-reduced-motion: reduce) {
+    & {
+      transition: none;
+    }
+  }
 `);
 
 const searchInput = styled(input, `
@@ -82,6 +92,11 @@ const searchInput = styled(input, `
   transition: width ${EXPAND_TIME}s;
   .${searchWrapper.className}-expand & {
     width: 100%;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & {
+      transition: none;
+    }
   }
   &::placeholder {
     color: ${theme.inputPlaceholderFg};
@@ -153,8 +168,7 @@ export function searchBar(model: SearchModel, testId: TestId = noTestId, regionF
       regionFocusSwitcher?.focusRegion("top");
       if (focusedSearchElement) {
         focusedSearchElement.focus();
-      }
-      else {
+      } else {
         inputElem.focus();
       }
     }
@@ -176,6 +190,11 @@ export function searchBar(model: SearchModel, testId: TestId = noTestId, regionF
 
   const toggleMenu = debounce((_value?: boolean) => {
     model.isOpen.set(_value === undefined ? !model.isOpen.get() : _value);
+    // With reduced motion there is no transition to end, so the bar settles right away.
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      model.isExpanded.set(model.isOpen.get());
+      model.isCollapsed.set(!model.isOpen.get());
+    }
 
     // when we open the searchbar: focus the input, and make sure outside clicks will close the searchbar
     if (model.isOpen.get()) {
@@ -188,12 +207,10 @@ export function searchBar(model: SearchModel, testId: TestId = noTestId, regionF
         hasOutsideClicksListener = true;
       }
     // when we close the searchbar: focus back where we were and cleanup
-    }
-    else {
+    } else {
       if (regionIdOnOpen === "main") {
         regionFocusSwitcher?.focusRegion("main");
-      }
-      else {
+      } else {
         buttonElem.focus();
       }
       regionIdOnOpen = undefined;
@@ -248,6 +265,9 @@ export function searchBar(model: SearchModel, testId: TestId = noTestId, regionF
     testId("wrapper"),
     searchWrapper.cls("-expand", model.isOpen),
     dom.cls(wrapperClass),
+    dom.cls(`${wrapperClass}-expanded`, model.isExpanded),
+    dom.cls(`${wrapperClass}-collapsed`, model.isCollapsed),
+    dom.cls(`${wrapperClass}-running`, model.isRunning),
     dom.autoDispose(commandGroup),
     dom.onKeyDown({
       // The $ indicates to grainjs we don't want to stop propagation of the event here.
@@ -258,6 +278,22 @@ export function searchBar(model: SearchModel, testId: TestId = noTestId, regionF
           toggleMenu(false);
         }
       },
+    }),
+    dom.on("transitionstart", (ev, elem) => {
+      // Ignore if the event comes from a descendent.
+      if (ev.target !== elem) {
+        return;
+      }
+      model.isExpanded.set(false);
+      model.isCollapsed.set(false);
+    }),
+    dom.on("transitionend", (ev, elem) => {
+      // Ignore if the event comes from a descendent.
+      if (ev.target !== elem) {
+        return;
+      }
+      model.isExpanded.set(model.isOpen.get());
+      model.isCollapsed.set(!model.isOpen.get());
     }),
     dom.onDispose(() => {
       toggleMenu.cancel(); // Make sure we don't attempt to call delayed callback after disposal.

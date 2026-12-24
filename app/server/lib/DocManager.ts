@@ -2,13 +2,11 @@ import { ApiError } from "app/common/ApiError";
 import { mapSetOrClear, MapWithTTL } from "app/common/AsyncCreate";
 import { BrowserSettings } from "app/common/BrowserSettings";
 import { delay } from "app/common/delay";
-import { DocCreationInfo, DocEntry, DocListAPI,
-  OpenDocMode, OpenDocOptions, OpenLocalDocResult } from "app/common/DocListAPI";
+import { DocCreationInfo, OpenDocMode, OpenDocOptions, OpenLocalDocResult } from "app/common/DocListAPI";
 import { DocumentSettings, DocumentSettingsChecker } from "app/common/DocumentSettings";
 import { FilteredDocUsageSummary } from "app/common/DocUsage";
-import { parseUrlId } from "app/common/gristUrls";
+import { parseUrlId, SHARE_KEY_PREFIX } from "app/common/gristUrls";
 import { safeJsonParse } from "app/common/gutil";
-import { tbind } from "app/common/tbind";
 import { TelemetryMetadataByLevel } from "app/common/Telemetry";
 import { NEW_DOCUMENT_CODE } from "app/common/UserAPI";
 import { Document } from "app/gen-server/entity/Document";
@@ -29,6 +27,7 @@ import { IDocStorageManager } from "app/server/lib/IDocStorageManager";
 import { makeForkIds, makeId } from "app/server/lib/idUtils";
 import { insightLogDecorate, insightLogEntry } from "app/server/lib/InsightLog";
 import log from "app/server/lib/log";
+import { trackActiveDocs } from "app/server/lib/metrics";
 import { PluginManager } from "app/server/lib/PluginManager";
 import { getScope } from "app/server/lib/requestUtils";
 import { checkAllegedGristDoc } from "app/server/lib/serverUtils";
@@ -58,6 +57,12 @@ export const TIMING_ON_CACHE_TTL = 10 * 60 * 1000; // 10 minutes
 export interface IMemoryLoadEstimator {
   getTotalMemoryUsedMB(): number;
 }
+
+export const Deps = {
+  // Called at the start of every openDoc, and a no-op outside tests. Tests replace it to hold an
+  // open in progress. See TestingHooks.setDocOpenPaused().
+  testBeforeOpenDoc: async () => {},
+};
 
 /**
  * DocManager keeps track of "active" Grist documents, i.e. those loaded
@@ -95,6 +100,7 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
     public gristServer: GristServer,
   ) {
     super();
+    trackActiveDocs(this);
   }
 
   public setRecovery(docId: string, recovery: boolean) {
@@ -119,21 +125,6 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
   }
 
   /**
-   * Returns an implementation of the DocListAPI for the given Client object.
-   */
-  public getDocListAPIImpl(client: Client): DocListAPI {
-    return {
-      getDocList: tbind(this.listDocs, this, client),
-      createNewDoc: tbind(this.createNewDoc, this, client),
-      importSampleDoc: tbind(this.importSampleDoc, this, client),
-      importDoc: tbind(this.importDoc, this, client),
-      deleteDoc: tbind(this.deleteDoc, this, client),
-      renameDoc: tbind(this.renameDoc, this, client),
-      openDoc: tbind(this.openDoc, this, client),
-    };
-  }
-
-  /**
    * Returns the number of currently open docs.
    */
   public numOpenDocs(): number {
@@ -152,24 +143,6 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
   }
 
   /**
-   * Returns a promise for all known Grist documents and document invites to show in the doc list.
-   */
-  public async listDocs(client: Client): Promise<{ docs: DocEntry[], docInvites: DocEntry[] }> {
-    const docs = await this.storageManager.listDocs();
-    return { docs, docInvites: [] };
-  }
-
-  /**
-   * Creates a new document, fetches it, and adds a table to it.
-   * @returns {Promise:String} The name of the new document.
-   */
-  public async createNewDoc(client: Client): Promise<string> {
-    log.debug("DocManager.createNewDoc");
-    const docSession = makeExceptionalDocSession("nascent", { client });
-    return this.createNamedDoc(docSession, "Untitled");
-  }
-
-  /**
    * Add an ActiveDoc created externally. This is a hook used by
    * grist-static.
    */
@@ -181,38 +154,6 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
     const activeDoc: ActiveDoc = await this.createNewEmptyDoc(docSession, docId);
     await activeDoc.addInitialTable(docSession);
     return activeDoc.docName;
-  }
-
-  /**
-   * Creates a new document, fetches it, and adds a table to it.
-   * @param {String} sampleDocName: Doc name of a sample document.
-   * @returns {Promise:String} The name of the new document.
-   */
-  public async importSampleDoc(client: Client, sampleDocName: string): Promise<string> {
-    const sourcePath = this.storageManager.getSampleDocPath(sampleDocName);
-    if (!sourcePath) {
-      throw new Error(`no path available to sample ${sampleDocName}`);
-    }
-    log.info("DocManager.importSampleDoc importing", sourcePath);
-    const basenameHint = path.basename(sampleDocName);
-    const targetName = await docUtils.createNumbered(basenameHint, "-",
-      (name: string) => docUtils.createExclusive(this.storageManager.getPath(name)));
-
-    const targetPath = this.storageManager.getPath(targetName);
-    log.info("DocManager.importSampleDoc saving as", targetPath);
-    await docUtils.copyFile(sourcePath, targetPath);
-    return targetName;
-  }
-
-  /**
-   * Processes an upload, containing possibly multiple files, to create a single new document, and
-   * returns the new document's name/id.
-   */
-  public async importDoc(client: Client, uploadId: number): Promise<string> {
-    const userId = this._homeDbManager ? client.authSession.requiredUserId() : null;
-    const result = await this._doImportDoc(makeOptDocSession(client),
-      globalUploadSet.getUploadInfo(uploadId, this.makeAccessId(userId)), { naming: "classic" });
-    return result.id;
   }
 
   // Import a document, assigning it a unique id distinct from its title. Cleans up uploadId.
@@ -297,7 +238,7 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
    *
    */
   public async deleteDoc(client: Client | null, docName: string, deletePermanently: boolean): Promise<string> {
-    log.debug("DocManager.deleteDoc starting for %s", docName);
+    log.info("DocManager.deleteDoc starting for %s", docName);
     const docPromise = this._activeDocs.get(docName);
     if (docPromise) {
       // Call activeDoc's shutdown method first, to remove the doc from internal structures.
@@ -335,6 +276,8 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
       throw new Error("openDoc call with outdated parameter type");
     }
 
+    await Deps.testBeforeOpenDoc();
+
     const insightLog = insightLogEntry();
     insightLog?.addMeta(client.getLogMeta());
     insightLog?.addMeta({ docId });
@@ -362,8 +305,7 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
         // than a docId.
         throw new Error(`openDoc expected docId ${docAuth.docId} not urlId ${docId}`);
       }
-    }
-    else {
+    } else {
       log.debug(`DocManager.openDoc not using authorization for ${docId} because GRIST_SINGLE_USER`);
       auth = new DummyAuthorizer("owners", docId);
     }
@@ -394,8 +336,7 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
           // instance).
           docSession.forkingAsOwner = true;
           activeDoc.flushAccess(docSession);
-        }
-        else {
+        } else {
           // TODO: it would be kind to pass on a message to the client
           // to let them know they won't be able to fork.  They'll get
           // an error when they make their first change.  But currently
@@ -415,8 +356,7 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
       let docUsage: FilteredDocUsageSummary | undefined;
       try {
         docUsage = await activeDoc.getFilteredDocUsageSummary(docSession);
-      }
-      catch (e) {
+      } catch (e) {
         log.warn("DocManager.openDoc failed to get doc usage", e);
       }
       insightLog?.mark("getDocUsage");
@@ -453,11 +393,14 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
    * Shut down all open docs.
    */
   public async shutdownDocs() {
+    // One doc failing to shut down shouldn't cut short the wait for the others.
     await Promise.all(Array.from(
-      this._activeDocs.values(),
-      adocPromise => adocPromise.then(async (adoc) => {
+      this._activeDocs.entries(),
+      ([docName, adocPromise]) => adocPromise.then(async (adoc) => {
         log.debug("DocManager.shutdownDocs starting activeDoc shutdown", adoc.docName);
         await adoc.shutdown();
+      }).catch((err) => {
+        log.error("DocManager.shutdownDocs failed for %s: %s", docName, err);
       })));
   }
 
@@ -470,8 +413,7 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
     await this.shutdownDocs();
     try {
       await this.storageManager.closeStorage();
-    }
-    catch (err) {
+    } catch (err) {
       log.error("DocManager had problem shutting down storage: %s", err.message);
     }
 
@@ -520,25 +462,6 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
     this._memoryUsedMB.delete(activeDoc);
   }
 
-  public async renameDoc(client: Client, oldName: string, newName: string): Promise<void> {
-    log.debug("DocManager.renameDoc %s -> %s", oldName, newName);
-    const docPromise = this._activeDocs.get(oldName);
-    if (docPromise) {
-      const adoc: ActiveDoc = await docPromise;
-      await adoc.renameDocTo(makeOptDocSession(client), newName);
-      this._activeDocs.set(newName, docPromise);
-      const db = this._sqliteDbs.get(oldName);
-      if (db) {
-        this.registerSQLiteDB(newName, db);
-      }
-      this._activeDocs.delete(oldName);
-      this.unregisterSQLiteDB(oldName);
-    }
-    else {
-      await this.storageManager.renameDoc(oldName, newName);
-    }
-  }
-
   public markAsChanged(activeDoc: ActiveDoc, reason?: "edit") {
     // Ignore changes if document is muted or in the middle of a migration.
     if (!activeDoc.muted && !activeDoc.isMigrating()) {
@@ -549,6 +472,21 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
   public async makeBackup(activeDoc: ActiveDoc, name: string): Promise<string> {
     if (activeDoc.muted) { throw new Error("Document is disabled"); }
     return this.storageManager.makeBackup(activeDoc.docName, name);
+  }
+
+  /**
+   * Validate and copy an uploaded .grist file into the doc's storage path.
+   * Runs an SQLite integrity check on the source, copies it into place,
+   * and fixes up attachment store settings that may reference external stores
+   * not available in this environment.
+   */
+  public async importGristDoc(docSession: OptDocSession, docId: string, srcDocPath: string): Promise<void> {
+    // TODO: We should be skeptical of the upload file to close a possible
+    // security vulnerability. See https://phab.getgrist.com/T457.
+    const docPath: string = this.storageManager.getPath(docId);
+    await checkAllegedGristDoc(docSession, srcDocPath);
+    await docUtils.copyFile(srcDocPath, docPath);
+    await updateDocumentAttachmentStoreSettingToValidValue(docPath, this._attachmentStoreProvider);
   }
 
   /**
@@ -641,8 +579,7 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
             });
             return newDoc.loadDoc(docSession);
           }));
-    }
-    else {
+    } else {
       activeDoc = await this._activeDocs.get(docName)!;
     }
     return activeDoc;
@@ -659,8 +596,7 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
       // For the sake of existing tests, get the db from gristServer where it may not exist and we should give up,
       // rather than using this._homeDbManager which may exist and then it turns out the document itself doesn't.
       db = this.gristServer.getHomeDBManager();
-    }
-    catch (e) {
+    } catch (e) {
       if (e.message === "no db") {
         return;
       }
@@ -679,12 +615,16 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
 
   private async _getDocUrls(doc: Document) {
     try {
+      // If the document was accessed via a share key, doc.urlId will be
+      // share-key-prefixed (e.g. "s.abc123").  These URLs are passed to
+      // the sandbox as DOC_URL for SELF_HYPERLINK() and persist for the
+      // lifetime of the ActiveDoc, so use the canonical doc id instead.
+      const effectiveUrlId = doc.urlId?.startsWith(SHARE_KEY_PREFIX) ? doc.id : undefined;
       return {
-        docUrl: await this.gristServer.getResourceUrl(doc),
-        docApiUrl: await this.gristServer.getResourceUrl(doc, "api"),
+        docUrl: await this.gristServer.getResourceUrl(doc, { effectiveUrlId }),
+        docApiUrl: await this.gristServer.getResourceUrl(doc, { purpose: "api", effectiveUrlId }),
       };
-    }
-    catch (e) {
+    } catch (e) {
       // If there is no home url, we cannot construct links.  Accept this, for the benefit
       // of legacy tests.
       if (e.message !== "need APP_HOME_URL") {
@@ -745,16 +685,9 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
       }
       await options.register?.(id, basename);
       if (ext === ".grist") {
-        log.debug(`DocManager._doImportDoc: Importing .grist doc`);
-        // If the import is a grist file, copy it to the docs directory.
-        // TODO: We should be skeptical of the upload file to close a possible
-        // security vulnerability. See https://phab.getgrist.com/T457.
+        log.info(`DocManager._doImportDoc: Importing .grist doc`);
         const docName = await this._createNewDoc(id);
-        const docPath: string = this.storageManager.getPath(docName);
-        const srcDocPath = uploadInfo.files[0].absPath;
-        await checkAllegedGristDoc(docSession, srcDocPath);
-        await docUtils.copyFile(srcDocPath, docPath);
-        await updateDocumentAttachmentStoreSettingToValidValue(docPath, this._attachmentStoreProvider);
+        await this.importGristDoc(docSession, docName, uploadInfo.files[0].absPath);
         // Go ahead and claim this document. If we wanted to serve it
         // from a potentially different worker, we'd call addToStorage(docName)
         // instead (we used to do this). The upload should already be happening
@@ -763,19 +696,18 @@ export class DocManager extends EventEmitter implements IMemoryLoadEstimator {
         await this.storageManager.prepareLocalDoc(docName);
         this.storageManager.markAsChanged(docName, "edit");
         return { title: basename, id: docName };
-      }
-      else {
+      } else {
         const doc = await this.createNewEmptyDoc(docSession, id);
         await doc.oneStepImport(docSession, uploadInfo);
         return { title: basename, id: doc.docName };
       }
-    }
-    catch (err) {
+    } catch (err) {
+      // Errors that already explain what the user should do aren't worth reporting.
+      if (err instanceof ApiError) { throw err; }
       throw new ApiError(err.message, err.status || 400, {
         tips: [{ action: "ask-for-help", message: "Ask for help" }],
       });
-    }
-    finally {
+    } finally {
       await globalUploadSet.cleanup(uploadInfo.uploadId);
     }
   }
@@ -857,8 +789,7 @@ async function updateDocumentSettingsInPlace(
       JSON.stringify(newSettings),
       docInfoRow.id,
     );
-  }
-  finally {
+  } finally {
     await db.close();
   }
 }

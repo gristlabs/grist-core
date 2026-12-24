@@ -7,14 +7,26 @@ import { urlState } from "app/client/models/gristUrlState";
 import { App } from "app/client/ui/App";
 import { resizeFlexVHandle } from "app/client/ui/resizeHandle";
 import { hoverTooltip } from "app/client/ui/tooltips";
-import { transition, TransitionWatcher } from "app/client/ui/transitions";
+import { prepareForTransition, transition, TransitionWatcher } from "app/client/ui/transitions";
 import { cssHideForNarrowScreen, isScreenResizing, mediaNotSmall, mediaSmall, theme } from "app/client/ui2018/cssVars";
 import { isNarrowScreenObs } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { unstyledButton } from "app/client/ui2018/unstyled";
+import { useBindable } from "app/common/gutil";
 
 import {
-  dom, DomElementArg, DomElementMethod, MultiHolder, noTestId, Observable, styled, subscribe, TestId,
+  BindableValue,
+  Computed,
+  dom,
+  DomContents,
+  DomElementArg,
+  DomElementMethod,
+  MultiHolder,
+  noTestId,
+  Observable,
+  styled,
+  subscribe,
+  TestId,
 } from "grainjs";
 import debounce from "lodash/debounce";
 import noop from "lodash/noop";
@@ -24,22 +36,43 @@ const t = makeT("PagePanels");
 
 const AUTO_EXPAND_TIMEOUT_MS = 400;
 
-// delay must be greater than the time needed for transientInput to update focus (ie: 10ms);
+// Moving the focus arrives as a blur then a focus, in separate events. The delay keeps the
+// watcher from reading document.activeElement in the gap and deciding focus left the panel.
 const DELAY_BEFORE_TESTING_FOCUS_CHANGE_MS = 12;
 
+// data attributes added when panels are fully collapsed or expanded
+const FULLY_COLLAPSED_PANEL_DATASET_KEY = "data-fully-collapsed";
+const FULLY_EXPANDED_PANEL_DATASET_KEY = "data-fully-expanded";
+
+export interface IInnerLeftPanel {
+  buildDom(): DomContents;
+}
+
 export interface PageSidePanel {
-  // Note that widths need to start out with a correct default in JS (having them in CSS is not
-  // enough), needed for open/close transitions.
+  /**
+   * Width in pixels when panel is expanded.
+   *
+   * Note that widths need to start out with a correct default in JS (having them in CSS is not
+   * enough), needed for open/close transitions.
+   */
   panelWidth: Observable<number>;
   panelOpen: Observable<boolean>;
-  hideOpener?: boolean;           // If true, don't show the opener handle.
+  /**
+   * Width in pixels when panel is collapsed (default: 48). Set to 0 to fully hide panel.
+   */
+  collapsedWidth?: BindableValue<number | undefined>;
+  /**
+   * If true, don't show the opener handle.
+   */
+  hideOpener?: boolean;
   header?: DomElementArg;
   content: DomElementArg;
 }
 
 export interface PageContents {
-  leftPanel: PageSidePanel;
+  leftPanel?: PageSidePanel;      // If omitted, the left panel isn't shown at all.
   rightPanel?: PageSidePanel;     // If omitted, the right panel isn't shown at all.
+  innerLeftPanel?: PageSidePanel;
 
   headerMain: DomElementArg;
   contentMain: DomElementArg;
@@ -57,6 +90,7 @@ export function pagePanels(page: PageContents) {
   const testId = page.testId || noTestId;
   const left = page.leftPanel;
   const right = page.rightPanel;
+  const innerLeft = page.innerLeftPanel;
   const onResize = page.onResize || (() => null);
   const leftOverlap = Observable.create(null, false);
   const dragResizer = Observable.create(null, false);
@@ -65,10 +99,13 @@ export function pagePanels(page: PageContents) {
 
   const appObj = page.app;
 
-  let lastLeftOpen = left.panelOpen.get();
+  let lastLeftOpen = left?.panelOpen.get() || false;
   let lastRightOpen = right?.panelOpen.get() || false;
+  let lastInnerLeftOpen = innerLeft?.panelOpen.get() || false;
   let leftPaneDom: HTMLElement;
   let rightPaneDom: HTMLElement;
+  let mainPaneDom: HTMLElement;
+  let pinLeftExpansion: (() => void) | null = null;
   let mainHeaderDom: HTMLElement;
   let contentTopDom: HTMLElement;
   let onLeftTransitionFinish = noop;
@@ -84,11 +121,13 @@ export function pagePanels(page: PageContents) {
   // last desktop state.
   const sub1 = subscribe(isNarrowScreenObs(), (use, narrow) => {
     if (narrow) {
-      lastLeftOpen = leftOverlap.get() ? false : left.panelOpen.get();
+      lastLeftOpen = !left || leftOverlap.get() ? false : left.panelOpen.get();
       lastRightOpen = right?.panelOpen.get() || false;
+      lastInnerLeftOpen = innerLeft?.panelOpen.get() || false;
     }
-    left.panelOpen.set(narrow ? false : lastLeftOpen);
+    left?.panelOpen.set(narrow ? false : lastLeftOpen);
     right?.panelOpen.set(narrow ? false : lastRightOpen);
+    innerLeft?.panelOpen.set(narrow ? false : lastInnerLeftOpen);
 
     // overlap should always be OFF when switching screen mode
     leftOverlap.set(false);
@@ -100,17 +139,32 @@ export function pagePanels(page: PageContents) {
   //   - reset the focus switcher to behave like a normal browser navigation (lose focus).
   const sub2 = subscribe(isNarrowScreenObs(), urlState().state, (use, narrow, state) => {
     if (narrow) {
-      left.panelOpen.set(false);
+      left?.panelOpen.set(false);
     }
     regionFocusSwitcher?.reset();
   });
 
   const pauseSavingLeft = (yesNo: boolean) => {
-    (left.panelOpen as SessionObs<boolean>)?.pauseSaving?.(yesNo);
+    (left?.panelOpen as SessionObs<boolean>)?.pauseSaving?.(yesNo);
   };
 
+  const leftCollapsedWidth = Computed.create(null, (use) => {
+    const width = left?.collapsedWidth ? useBindable(use, left.collapsedWidth) : undefined;
+    return width ?? 48;
+  });
+
   const commandsGroup = commands.createGroup({
-    leftPanelOpen: () => new Promise((resolve) => {
+    leftPanelOpen: () => new Promise((resolve, reject) => {
+      if (!left) {
+        reject(new Error("PagePanels leftPanelOpen called while left panel is undefined"));
+        return;
+      }
+      if (pinLeftExpansion) {
+        pinLeftExpansion();
+        resolve(undefined);
+        return;
+      }
+
       const watcher = new TransitionWatcher(leftPaneDom);
       watcher.onDispose(() => resolve(undefined));
       left.panelOpen.set(true);
@@ -125,6 +179,8 @@ export function pagePanels(page: PageContents) {
       watcher.onDispose(() => resolve(undefined));
       right.panelOpen.set(true);
     }),
+    innerLeftPanelOpen: () => innerLeft?.panelOpen.set(true),
+    innerLeftPanelClose: () => innerLeft?.panelOpen.set(false),
   }, null, true);
   let contentWrapper: HTMLElement;
   return cssPageContainer(
@@ -132,6 +188,7 @@ export function pagePanels(page: PageContents) {
     dom.autoDispose(sub2),
     dom.autoDispose(commandsGroup),
     dom.autoDispose(leftOverlap),
+    dom.autoDispose(leftCollapsedWidth),
     regionFocusSwitcher ? dom.autoDispose(regionFocusSwitcher) : null,
     dom("div", testId("top-panel"), page.contentTop, (elem) => { contentTopDom = elem; }),
     dom.maybe(page.banner, () => {
@@ -152,145 +209,203 @@ export function pagePanels(page: PageContents) {
       (el) => {
         regionFocusSwitcher?.onPageDomLoaded(el);
       },
-      leftPaneDom = cssLeftPane(
-        testId("left-panel"),
-        regionFocusSwitcher?.panelAttrs("left", t("Main navigation and document settings (left panel)")),
-        cssOverflowContainer(
-          contentWrapper = cssLeftPanelContainer(
-            cssLeftPaneHeader(
-              left.header,
-              dom.style("margin-bottom", use => use(bannerHeight) + "px"),
+      (left ? [
+        leftPaneDom = cssLeftPane(
+          testId("left-panel"),
+          regionFocusSwitcher?.panelAttrs("left", t("Main navigation and document settings (left panel)")),
+          cssOverflowContainer(
+            contentWrapper = cssLeftPanelContainer(
+              cssLeftPaneHeader(
+                left.header,
+                dom.style("margin-bottom", use => use(bannerHeight) + "px"),
+              ),
+              left.content,
             ),
-            left.content,
           ),
-        ),
 
-        // Show plain border when the resize handle is hidden.
-        cssResizeDisabledBorder(
-          dom.hide(use => use(left.panelOpen) && !use(leftOverlap)),
-          cssHideForNarrowScreen.cls(""),
-          testId("left-disabled-resizer"),
-        ),
+          // Show plain border when the resize handle is hidden.
+          cssResizeDisabledBorder(
+            dom.hide(use => use(left.panelOpen) && !use(leftOverlap)),
+            cssHideForNarrowScreen.cls(""),
+            testId("left-disabled-resizer"),
+          ),
 
-        dom.style("width", use => use(left.panelOpen) ? use(left.panelWidth) + "px" : ""),
+          dom.style("width", (use) => {
+            if (use(left.panelOpen)) {
+              return use(left.panelWidth) + "px";
+            } else if (left.collapsedWidth) {
+              return use(leftCollapsedWidth) + "px";
+            } else {
+              return "";
+            }
+          }),
 
-        // Opening/closing the left pane, with transitions.
-        cssLeftPane.cls("-open", left.panelOpen),
-        transition(use => (use(isNarrowScreenObs()) ? false : use(left.panelOpen)), {
-          prepare(elem, open) {
-            elem.style.width = (open ? 48 : left.panelWidth.get()) + "px";
-          },
-          run(elem, open) {
-            elem.style.width = contentWrapper.style.width = (open ? left.panelWidth.get() : 48) + "px";
-          },
-          finish() {
-            onResize();
-            contentWrapper.style.width = "";
-            onLeftTransitionFinish();
-          },
-        }),
+          // Opening/closing the left pane, with transitions.
+          cssLeftPane.cls("-open", left.panelOpen),
 
-        // opening left panel on hover
-        dom.on("mouseenter", (evt1, elem) => {
-          if (left.panelOpen.get() ||
+          dom.boolAttr(FULLY_EXPANDED_PANEL_DATASET_KEY, left.panelOpen),
+          dom.boolAttr(FULLY_COLLAPSED_PANEL_DATASET_KEY, use => !use(left.panelOpen)),
+          transition(use => (use(isNarrowScreenObs()) ? false : use(left.panelOpen)), {
+            prepare(elem, open) {
+              const width = (open ? leftCollapsedWidth.get() : left.panelWidth.get()) + "px";
+              elem.style.width = width;
+            },
+            run(elem, open) {
+              const width = (open ? left.panelWidth.get() : leftCollapsedWidth.get()) + "px";
+              elem.style.width = width;
+              contentWrapper.style.width = width;
+              onPanelTransitionStart(elem);
+            },
+            finish(elem, open) {
+              onResize();
+              contentWrapper.style.width = "";
+              onLeftTransitionFinish();
+              onPanelTransitionFinished(elem, open);
+            },
+          }),
+
+          // opening left panel on hover
+          dom.on("mouseenter", (evt1, elem) => {
+            if (left.panelOpen.get() ||
 
             // when no opener should not auto-expand
-            left.hideOpener ||
+              left.hideOpener ||
 
             // if user is resizing the window, don't expand.
-            isScreenResizingObs.get()) { return; }
+              isScreenResizingObs.get()) { return; }
 
-          let isMouseInsideLeftPane = true;
-          let isFocusInsideLeftPane = false;
-          let isMouseDragging = false;
+            let isMouseInsideLeftPane = true;
+            let isFocusInsideLeftPane = false;
+            let isMouseDragging = false;
 
-          const owner = new MultiHolder();
-          const startExpansion = () => {
-            leftOverlap.set(true);
-            pauseSavingLeft(true); // prevents from updating state in the window storage
-            left.panelOpen.set(true);
-            onLeftTransitionFinish = noop;
-            watchBlur();
-          };
-          const startCollapse = () => {
-            left.panelOpen.set(false);
-            pauseSavingLeft(false);
-            // turns overlap off only when the transition finishes
-            onLeftTransitionFinish = once(() => leftOverlap.set(false));
-            clear();
-          };
-          const clear = () => {
-            if (owner.isDisposed()) { return; }
-            clearTimeout(timeoutId);
-            owner.dispose();
-          };
-          dom.onDisposeElem(elem, clear);
+            const owner = new MultiHolder();
+            const startExpansion = () => {
+              // The panel may have been opened some other way (e.g. by closing the inner left
+              // panel) while we were waiting to expand. It's already open.
+              if (left.panelOpen.get()) {
+                stopExpandOnHover();
+                return;
+              }
+              leftOverlap.set(true);
+              pauseSavingLeft(true); // prevents from updating state in the window storage
+              left.panelOpen.set(true);
+              // If the panel gets closed some other way while expanded on hover, stop overlapping
+              // and stop watching once it's collapsed.
+              onLeftTransitionFinish = () => {
+                if (left.panelOpen.get()) { return; }
+                pauseSavingLeft(false);
+                leftOverlap.set(false);
+                stopExpandOnHover();
+              };
+              // While expanded on hover, the leftPanelOpen command pins the panel open instead.
+              pinLeftExpansion = pinExpansion;
+              watchBlur();
+              // Focus arriving somewhere can be checked right away; the delay is for focus leaving.
+              owner.autoDispose(dom.onElem(document, "focusin", () => { watchBlur(); watchBlur.flush(); }));
+            };
+            // Turns a hover expansion into a regular open panel. The panel stays where it is, and
+            // the main pane slides over to make room for it, starting from under the panel.
+            const pinExpansion = () => {
+              pauseSavingLeft(false);
+              prepareForTransition(mainPaneDom, () => {
+                mainPaneDom.style.marginLeft = `${leftCollapsedWidth.get() - left.panelWidth.get()}px`;
+                leftPaneDom.style.zIndex = "2";
+                leftOverlap.set(false);
+              });
+              mainPaneDom.style.transition = "margin-left 0.4s";
+              mainPaneDom.style.marginLeft = "";
+              const watcher = new TransitionWatcher(mainPaneDom);
+              watcher.onDispose(() => {
+                mainPaneDom.style.transition = "";
+                leftPaneDom.style.zIndex = "";
+                onResize();
+              });
+              onLeftTransitionFinish = noop;
+              stopExpandOnHover();
+            };
+            const startCollapse = () => {
+              left.panelOpen.set(false);
+              pauseSavingLeft(false);
+              // turns overlap off only when the transition finishes
+              onLeftTransitionFinish = once(() => leftOverlap.set(false));
+              stopExpandOnHover();
+            };
+            const stopExpandOnHover = () => {
+              // Each hover has its own pinExpansion, and stopExpandOnHover() of an earlier hover
+              // may still run after a later one (e.g. on dispose). Only reset if it's our own.
+              if (pinLeftExpansion === pinExpansion) { pinLeftExpansion = null; }
+              if (owner.isDisposed()) { return; }
+              clearTimeout(timeoutId);
+              owner.dispose();
+            };
+            dom.onDisposeElem(elem, stopExpandOnHover);
 
-          // updates isFocusInsideLeftPane and starts watch for blur on activeElement.
-          const watchBlur = debounce(() => {
-            if (owner.isDisposed()) { return; }
-            isFocusInsideLeftPane = Boolean(leftPaneDom.contains(document.activeElement) ||
-              document.activeElement?.closest(".grist-floating-menu"));
-            maybeStartCollapse();
-            if (document.activeElement) {
-              maybePatchDomAndChangeFocus(); // This is to support projects test environment
-              watchElementForBlur(document.activeElement, watchBlur);
-            }
-          }, DELAY_BEFORE_TESTING_FOCUS_CHANGE_MS);
+            // updates isFocusInsideLeftPane and starts watch for blur on activeElement.
+            const watchBlur = debounce(() => {
+              if (owner.isDisposed()) { return; }
+              isFocusInsideLeftPane = Boolean(leftPaneDom.contains(document.activeElement) ||
+                document.activeElement?.closest(".grist-floating-menu"));
+              maybeStartCollapse();
+              if (document.activeElement) {
+                maybePatchDomAndChangeFocus(); // This is to support projects test environment
+                watchElementForBlur(document.activeElement, watchBlur);
+              }
+            }, DELAY_BEFORE_TESTING_FOCUS_CHANGE_MS);
 
-          // starts collapsed only if neither mouse nor focus are inside the left pane. Return true
-          // if started collapsed, false otherwise.
-          const maybeStartCollapse = () => {
-            if (!isMouseInsideLeftPane && !isFocusInsideLeftPane && !isMouseDragging) {
-              startCollapse();
-            }
-          };
+            // starts collapsed only if neither mouse nor focus are inside the left pane. Return true
+            // if started collapsed, false otherwise.
+            const maybeStartCollapse = () => {
+              if (!isMouseInsideLeftPane && !isFocusInsideLeftPane && !isMouseDragging) {
+                startCollapse();
+              }
+            };
 
-          // mouse events
-          const onMouseEvt = (evt: MouseEvent) => {
-            const rect = leftPaneDom.getBoundingClientRect();
-            isMouseInsideLeftPane = evt.clientX <= rect.right;
-            isMouseDragging = evt.buttons !== 0;
-            maybeStartCollapse();
-          };
-          owner.autoDispose(dom.onElem(document, "mousemove", onMouseEvt));
-          owner.autoDispose(dom.onElem(document, "mouseup", onMouseEvt));
+            // mouse events
+            const onMouseEvt = (evt: MouseEvent) => {
+              const rect = leftPaneDom.getBoundingClientRect();
+              isMouseInsideLeftPane = evt.clientX <= rect.right;
+              isMouseDragging = evt.buttons !== 0;
+              maybeStartCollapse();
+            };
+            owner.autoDispose(dom.onElem(document, "mousemove", onMouseEvt));
+            owner.autoDispose(dom.onElem(document, "mouseup", onMouseEvt));
 
-          // Enables collapsing when the cursor leaves the window. This comes handy in a split
-          // screen setup, especially when Grist is on the right side: moving the cursor back and
-          // forth between the 2 windows, the cursor is likely to hover the left pane and expand it
-          // inadvertendly. This line collapses it back.
-          const onMouseLeave = () => {
-            isMouseInsideLeftPane = false;
-            maybeStartCollapse();
-          };
-          owner.autoDispose(dom.onElem(document.body, "mouseleave", onMouseLeave));
+            // Enables collapsing when the cursor leaves the window. This comes handy in a split
+            // screen setup, especially when Grist is on the right side: moving the cursor back and
+            // forth between the 2 windows, the cursor is likely to hover the left pane and expand it
+            // inadvertendly. This line collapses it back.
+            const onMouseLeave = () => {
+              isMouseInsideLeftPane = false;
+              maybeStartCollapse();
+            };
+            owner.autoDispose(dom.onElem(document.body, "mouseleave", onMouseLeave));
 
-          // schedule start of expansion
-          const timeoutId = setTimeout(startExpansion, AUTO_EXPAND_TIMEOUT_MS);
-        }),
-        cssLeftPane.cls("-overlap", leftOverlap),
-        cssLeftPane.cls("-dragging", dragResizer),
-      ),
+            // schedule start of expansion
+            const timeoutId = setTimeout(startExpansion, AUTO_EXPAND_TIMEOUT_MS);
+          }),
+          cssLeftPane.cls("-overlap", leftOverlap),
+          cssLeftPane.cls("-dragging", dragResizer),
+        ),
 
-      // Resizer for the left pane.
-      // TODO: resizing to small size should collapse. possibly should allow expanding too
-      cssResizeFlexVHandle(
-        { target: "left", onSave: (val) => {
-          left.panelWidth.set(val); onResize();
-          leftPaneDom.style.width = val + "px";
-          setTimeout(() => dragResizer.set(false), 0);
-        },
-        onDrag: (val) => { dragResizer.set(true); } },
-        testId("left-resizer"),
-        dom.show(use => use(left.panelOpen) && !use(leftOverlap)),
-        cssHideForNarrowScreen.cls("")),
+        // Resizer for the left pane.
+        // TODO: resizing to small size should collapse. possibly should allow expanding too
+        cssResizeFlexVHandle(
+          { target: "left", onSave: (val) => {
+            left.panelWidth.set(val); onResize();
+            leftPaneDom.style.width = val + "px";
+            setTimeout(() => dragResizer.set(false), 0);
+          },
+          onDrag: (val) => { dragResizer.set(true); } },
+          testId("left-resizer"),
+          dom.show(use => use(left.panelOpen) && !use(leftOverlap)),
+          cssHideForNarrowScreen.cls("")),
+      ] : null),
 
-      cssMainPane(
+      mainPaneDom = cssMainPane(
         mainHeaderDom = cssTopHeader(
           testId("top-header"),
           regionFocusSwitcher?.panelAttrs("top", t("Document header")),
-          (left.hideOpener ? null :
+          (!left || left.hideOpener ? null :
             unstyledButton(
               { "aria-label": left.panelOpen.get() ?
                 t("Close navigation panel (left panel)") :
@@ -327,10 +442,55 @@ export function pagePanels(page: PageContents) {
           dom.style("margin-bottom", use => use(bannerHeight) + "px"),
         ),
 
-        cssContentMainPane(
-          testId("main-content"),
-          regionFocusSwitcher?.panelAttrs("main", t("Main content")),
-          page.contentMain,
+        cssMainBody(
+          (innerLeft ? [
+            cssInnerLeftPane(
+              testId("inner-left-panel"),
+              innerLeft.content,
+
+              dom.style("width", (use) => {
+                if (!use(innerLeft.panelOpen) || use(isNarrowScreenObs())) { return ""; }
+                return use(innerLeft.panelWidth) + "px";
+              }),
+
+              cssInnerLeftPane.cls("-open", innerLeft.panelOpen),
+              dom.boolAttr(FULLY_EXPANDED_PANEL_DATASET_KEY, innerLeft.panelOpen),
+              dom.boolAttr(FULLY_COLLAPSED_PANEL_DATASET_KEY, use => !use(innerLeft.panelOpen)),
+              transition(use => (use(isNarrowScreenObs()) ? false : use(innerLeft.panelOpen)), {
+                // Called with transitions off.
+                prepare(elem, open) {
+                  // The pane already has its new width, so offset it by the panel width to keep the
+                  // layout as it was:
+                  //  - When opening, a negative margin cancels the new width, leaving the pane hidden
+                  //    under the main content.
+                  //  - When closing, a positive margin keeps the space the pane took up.
+                  elem.style.marginRight = (open ? -1 : 1) * innerLeft.panelWidth.get() + "px";
+                },
+                // Called with transitions on. Animate margin-right to 0, so the main content slides
+                // over to uncover the pane or to fill its space.
+                run(elem, open) {
+                  elem.style.marginRight = "";
+                  onPanelTransitionStart(elem);
+                },
+                finish(elem, open) {
+                  onResize();
+                  onPanelTransitionFinished(elem, open);
+                },
+              }),
+            ),
+
+            cssResizeFlexVHandle(
+              { target: "left", onSave: (val) => { innerLeft.panelWidth.set(val); onResize(); } },
+              testId("inner-left-resizer"),
+              dom.show(innerLeft.panelOpen),
+              cssHideForNarrowScreen.cls("")),
+          ] : null),
+
+          cssContentMainPane(
+            testId("main-content"),
+            regionFocusSwitcher?.panelAttrs("main", t("Main content")),
+            page.contentMain,
+          ),
         ),
 
         cssMainPane.cls("-left-overlap", leftOverlap),
@@ -357,17 +517,27 @@ export function pagePanels(page: PageContents) {
 
           // Opening/closing the right pane, with transitions.
           cssRightPane.cls("-open", right.panelOpen),
+          dom.boolAttr(FULLY_EXPANDED_PANEL_DATASET_KEY, right.panelOpen),
+          dom.boolAttr(FULLY_COLLAPSED_PANEL_DATASET_KEY, use => !use(right.panelOpen)),
           transition(use => (use(isNarrowScreenObs()) ? false : use(right.panelOpen)), {
-            prepare(elem, open) { elem.style.marginLeft = (open ? -1 : 1) * right.panelWidth.get() + "px"; },
-            run(elem, open) { elem.style.marginLeft = ""; },
-            finish: onResize,
+            prepare(elem, open) {
+              elem.style.marginLeft = (open ? -1 : 1) * right.panelWidth.get() + "px";
+            },
+            run(elem, open) {
+              elem.style.marginLeft = "";
+              onPanelTransitionStart(elem);
+            },
+            finish(elem, open) {
+              onResize();
+              onPanelTransitionFinished(elem, open);
+            },
           }),
         )] : null
       ),
       cssContentOverlay(
-        dom.show(use => use(left.panelOpen) || Boolean(right && use(right.panelOpen))),
+        dom.show(use => Boolean(left && use(left.panelOpen)) || Boolean(right && use(right.panelOpen))),
         dom.on("click", () => {
-          left.panelOpen.set(false);
+          if (left) { left.panelOpen.set(false); }
           if (right) { right.panelOpen.set(false); }
         }),
         testId("overlay"),
@@ -375,16 +545,19 @@ export function pagePanels(page: PageContents) {
       dom.maybe(isNarrowScreenObs(), () =>
         cssBottomFooter(
           testId("bottom-footer"),
-          cssPanelOpenerNarrowScreenBtn(
-            cssPanelOpenerNarrowScreen(
-              "FieldTextbox",
-              dom.on("click", () => {
-                right?.panelOpen.set(false);
-                toggleObs(left.panelOpen);
-              }),
-              testId("left-opener-ns"),
-            ),
-            cssPanelOpenerNarrowScreenBtn.cls("-open", left.panelOpen),
+          (!left ? null :
+            cssPanelOpenerNarrowScreenBtn(
+              cssPanelOpenerNarrowScreen(
+                "FieldTextbox",
+                dom.on("click", () => {
+                  right?.panelOpen.set(false);
+                  innerLeft?.panelOpen.set(false);
+                  toggleObs(left.panelOpen);
+                }),
+                testId("left-opener-ns"),
+              ),
+              cssPanelOpenerNarrowScreenBtn.cls("-open", left.panelOpen),
+            )
           ),
           page.contentBottom,
           (!right ? null :
@@ -392,7 +565,8 @@ export function pagePanels(page: PageContents) {
               cssPanelOpenerNarrowScreen(
                 "Settings",
                 dom.on("click", () => {
-                  left.panelOpen.set(false);
+                  left?.panelOpen.set(false);
+                  innerLeft?.panelOpen.set(false);
                   toggleObs(right.panelOpen);
                 }),
                 testId("right-opener-ns"),
@@ -446,8 +620,16 @@ const cssContentMain = styled(cssHBox, `
 
 // div wrapping the contentMain passed to pagePanels
 const cssContentMainPane = styled(cssVBox, `
-  flex-grow: 1;
+  flex: 1 1 0px;
+  min-width: 0px;
   overflow: auto;
+  background-color: ${theme.mainPanelBg};
+`);
+
+const cssMainBody = styled(cssHBox, `
+  flex: 1 1 0px;
+  min-height: 0;
+  isolation: isolate;
 `);
 
 export const cssLeftPane = styled(cssVBox, `
@@ -587,6 +769,53 @@ const cssRightPaneHeader = styled(cssHeader, `
   background-color: ${theme.rightPanelBg};
   border-bottom: 0;
 `);
+const cssInnerLeftPane = styled(cssVBox, `
+  position: relative;
+  background-color: ${theme.mainPanelBg};
+  width: 0px;
+  margin-right: 0px;
+  overflow: hidden;
+  transition: margin-right 0.4s;
+  z-index: -1;
+
+  &[${FULLY_COLLAPSED_PANEL_DATASET_KEY}] {
+    visibility: hidden;
+  }
+  &-open {
+    width: 440px;
+    min-width: 400px;
+    max-width: 640px;
+  }
+  @media ${mediaSmall} {
+    & {
+      width: 100vw;
+      position: fixed;
+      z-index: 10;
+      top: 0;
+      bottom: ${bottomFooterHeightPx}px;
+      left: calc(-100vw - 15px);
+      visibility: hidden;
+      box-shadow: 10px 0 5px rgba(0, 0, 0, 0.2);
+      transition: left 0.4s, visibility 0.4s;
+      will-change: left;
+    }
+    &-open {
+      left: 0;
+      visibility: visible;
+      width: 100vw;
+      min-width: 0;
+      max-width: none;
+    }
+  }
+  @media print {
+    & {
+      display: none;
+    }
+  }
+  .interface-singlePage & {
+    display: none;
+  }
+`);
 const cssBottomFooter = styled("div", `
   height: ${bottomFooterHeightPx}px;
   background-color: ${theme.bottomFooterBg};
@@ -674,7 +903,7 @@ const cssContentOverlay = styled("div", `
   opacity: 0.5;
   display: none;
   z-index: 9;
-  @media ${mediaSmall} {
+  @media screen and ${mediaSmall} {
     & {
       display: unset;
     }
@@ -720,4 +949,16 @@ function watchHeightElem(elem: HTMLElement, callback: (height: number) => void) 
   observer.observe(elem, { childList: true, subtree: true, attributes: true });
   dom.onDisposeElem(elem, () => observer.disconnect());
   onChange();
+}
+
+// Called from run(), not prepare(): a change that reverses a transition in progress skips
+// prepare(), and the boolAttr bindings have already marked the new state as finished.
+function onPanelTransitionStart(elem: HTMLElement) {
+  elem.removeAttribute(FULLY_COLLAPSED_PANEL_DATASET_KEY);
+  elem.removeAttribute(FULLY_EXPANDED_PANEL_DATASET_KEY);
+}
+
+function onPanelTransitionFinished(elem: HTMLElement, open: boolean) {
+  const key = open ? FULLY_EXPANDED_PANEL_DATASET_KEY : FULLY_COLLAPSED_PANEL_DATASET_KEY;
+  elem.setAttribute(key, "");
 }

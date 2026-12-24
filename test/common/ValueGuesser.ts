@@ -160,6 +160,12 @@ describe("ValueGuesser", function() {
       },
     );
 
+    // A date that would lose its leading zero when formatted prevents guessing, fallback to Text
+    check(
+      [...arrayRepeat(9, "1/15/2020"), "01/05/2020"],
+      { colInfo: { type: "Text" } },
+    );
+
     // A mixture of Date and DateTime cannot be guessed as either, fallback to Text
     check(
       [

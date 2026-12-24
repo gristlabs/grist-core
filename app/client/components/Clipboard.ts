@@ -12,9 +12,8 @@
  *
  * Usage:
  *    Components need to register copy/cut/paste actions with command.js:
- *      .copy() should return @pasteObj (defined below).
- *      .paste(plainText, [cutSelection]) should take a plainText value and an optional cutSelection
- *      parameter which will specify the selection that should be cleared as part of paste.
+ *      .copy() and .cut() should return CopyContent (defined below), or nothing.
+ *      .paste(content) should take PasteContent (defined below).
  *      .input(char) should take a single input character and will be called when the user types a
  *      visible character (useful if component wants to interpret typing into a cell, for example).
  */
@@ -25,8 +24,10 @@ import { copyToClipboard, readDataFromClipboard } from "app/client/lib/clipboard
 import { FocusLayer } from "app/client/lib/FocusLayer";
 import { makeT } from "app/client/lib/localization";
 import { makePasteHtml, makePasteText, parsePasteHtml, PasteData } from "app/client/lib/tableUtil";
+import { testPendingPastes } from "app/client/lib/testPendingOps";
 import { ShortcutKey, ShortcutKeyContent } from "app/client/ui/ShortcutKey";
 import { confirmModal } from "app/client/ui2018/modals";
+import { visuallyHidden } from "app/client/ui2018/visuallyHidden";
 import { isNonNullish } from "app/common/gutil";
 import { tsvDecode } from "app/common/tsvFormat";
 
@@ -40,7 +41,7 @@ import type { TableData } from "app/common/TableData";
 const t = makeT("Clipboard");
 
 /**
- * Paste object that should be returned by implementation of `copy`.
+ * Cells copied or cut from a view.
  */
 export interface PasteObj {
   docName: string;
@@ -51,6 +52,20 @@ export interface PasteObj {
 }
 
 export type CutCallback = () => DocAction | null;
+
+/**
+ * What implementations of `copy` and `cut` return: cells, or text to copy as is.
+ */
+export type CopyContent = PasteObj | string;
+
+/**
+ * What implementations of `paste` receive.
+ */
+export interface PasteContent {
+  text: string;                     // The pasted text, unparsed.
+  cells: PasteData;                 // The same paste, parsed into cells.
+  cutCallback: CutCallback | null;  // Returns the action to clear the cut cells, if any.
+}
 
 export class Clipboard extends Disposable {
   public static commands = {
@@ -93,7 +108,7 @@ export class Clipboard extends Disposable {
 
   // In the event of a cut a callback is provided by the viewsection that is the target of the cut.
   // When called it returns the additional removal action needed for a cut.
-  private _cutCallback: (() => unknown) | null = null;
+  private _cutCallback: CutCallback | null = null;
 
   // The plaintext content of the cut callback. Used to verify that we are pasting the results
   // of the cut, rather than new data from outside.
@@ -101,7 +116,23 @@ export class Clipboard extends Disposable {
 
   constructor(private _app: App) {
     super();
-    this.copypasteField = dom("textarea", dom.cls("copypaste"), dom.cls("mousetrap"),
+    this.copypasteField = dom("textarea",
+      {
+        "id": "copypaste-field",
+        "class": "copypaste mousetrap",
+        // This "fake active descendant" helps handling screen readers.
+        // Context:
+        //   when focused on an input, SRs try to help you understanding what's happening.
+        //   For example, NVDA announces the current input value when pressing arrow keys.
+        //   But in our case, we use this clipboard input as a trick to handle keyboard focus as a whole in Grist.
+        //   We don't really want SRs to help us on understanding this input. We actually want to make it so that they
+        //   don't even know there is an input.
+        // So, this dummy activedescendant makes SRs think focus is actually on the targetted thing, not the input.
+        // So, "input helpers" are disabled. And the targetted thing is an empty element, so the idea is that SRs
+        // don't say anything about it. Note that it's not _exactly_ what happens, but we are close.
+        "aria-owns": "fake-active-descendant",
+        "aria-activedescendant": "fake-active-descendant",
+      },
       dom.on("input", (event, elem) => {
         const value = elem.value;
         elem.value = "";
@@ -112,9 +143,49 @@ export class Clipboard extends Disposable {
       dom.on("copy", this._onCopy.bind(this)),
       dom.on("cut", this._onCut.bind(this)),
       dom.on("paste", this._onPaste.bind(this)),
+      // The contextmenu event can be triggered with keyboard shortcuts. In that case, we redirect the event to the
+      // active cursor element, if any.
+      dom.on("contextmenu", (event) => {
+        redirectContextmenuEvent(event);
+      }),
+      // On Mac, no contextmenu event is triggered when pressing usual shortcuts, so we
+      // manually check for Shift+F10 or Ctrl+Enter (the default ContextMenu shortcut on macOS)
+      dom.on("keydown", (event) => {
+        if (!isMac) {
+          return;
+        }
+        if (event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          redirectContextmenuEvent(event);
+          return;
+        }
+        if (event.key === "Enter" && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+          redirectContextmenuEvent(event);
+          return;
+        }
+      }),
     );
-    document.body.appendChild(this.copypasteField);
-    this.onDispose(() => { dom.domDispose(this.copypasteField); this.copypasteField.remove(); });
+    const fakeActiveDescendant = dom("div", {
+      id: "fake-active-descendant",
+      // The role "application" helps some screen readers automatically change their navigation mode to navigate
+      // in widgets through grist keyboard shortcuts directly, without having to enable focus/app mode manually.
+      // [*]: One downside is the word "application" can literally be announced when focus gets on the clipboard.
+      // I'm guessing it's an okay downside compared to the benefit of automatic app mode switching, but this definitely
+      // needs feedback from actual screen reader users.
+      role: "application",
+    });
+    // The element is added to a container div, and not to the body directly. This helps preventing NVDA announce
+    // the document `<title>` when focusing back on the clipboard, when coming from a region (panels).
+    // The `aria-owns` attr is used to make SRs think that the #floating-editor, appearing when editing a grid cell,
+    // is a child of this container, again to prevent SRs from announcing unnecessary context switching.
+    const copypasteContainer = visuallyHidden({ "id": "copypaste-container", "aria-owns": "floating-editor" });
+    copypasteContainer.appendChild(this.copypasteField);
+    copypasteContainer.appendChild(fakeActiveDescendant);
+    document.body.appendChild(copypasteContainer);
+
+    this.onDispose(() => {
+      dom.domDispose(this.copypasteField);
+      copypasteContainer.remove();
+    });
 
     FocusLayer.create(this, {
       defaultFocusElem: this.copypasteField,
@@ -171,12 +242,17 @@ export class Clipboard extends Disposable {
   }
 
   private _doContextMenuCut() {
-    const pasteObj: PasteObj = commands.allCommands.cut.run();
+    const pasteObj: CopyContent | undefined = commands.allCommands.cut.run();
     void this._copyToClipboard(pasteObj, "cut");
   }
 
-  private _setCBdata(pasteObj: PasteObj, clipboardData: DataTransfer) {
+  private _setCBdata(pasteObj: CopyContent | undefined, clipboardData: DataTransfer) {
     if (!pasteObj) { return; }
+
+    if (typeof pasteObj === "string") {
+      clipboardData.setData("text/plain", pasteObj);
+      return;
+    }
 
     const plainText = makePasteText(pasteObj.data, pasteObj.selection, false);
     clipboardData.setData("text/plain", plainText);
@@ -186,8 +262,17 @@ export class Clipboard extends Disposable {
     this._setCutCallback(pasteObj, plainText);
   }
 
-  private async _copyToClipboard(pasteObj: PasteObj, action: "cut" | "copy", includeColHeaders: boolean = false) {
+  private async _copyToClipboard(
+    pasteObj: CopyContent | undefined,
+    action: "cut" | "copy",
+    includeColHeaders: boolean = false,
+  ) {
     if (!pasteObj) { return; }
+
+    if (typeof pasteObj === "string") {
+      await copyToClipboard(pasteObj);
+      return;
+    }
 
     const plainText = makePasteText(pasteObj.data, pasteObj.selection, includeColHeaders);
     let data;
@@ -197,15 +282,13 @@ export class Clipboard extends Disposable {
         "text/plain": new Blob([plainText], { type: "text/plain" }),
         "text/html": new Blob([htmlText], { type: "text/html" }),
       });
-    }
-    else {
+    } else {
       data = plainText;
     }
 
     try {
       await copyToClipboard(data);
-    }
-    catch {
+    } catch {
       showUnavailableMenuCommandModal(action);
       return;
     }
@@ -225,8 +308,7 @@ export class Clipboard extends Disposable {
     if (pasteObj.cutCallback) {
       this._cutCallback = pasteObj.cutCallback;
       this._cutData = cutData;
-    }
-    else {
+    } else {
       this._cutCallback = null;
       this._cutData = null;
     }
@@ -254,8 +336,7 @@ export class Clipboard extends Disposable {
     let clipboardItems: ClipboardItem[];
     try {
       clipboardItems = await readDataFromClipboard();
-    }
-    catch {
+    } catch {
       showUnavailableMenuCommandModal("paste");
       return;
     }
@@ -271,15 +352,25 @@ export class Clipboard extends Disposable {
       if (this._cutCallback) {
         // Cuts should only be possible on the first paste after a cut and only if the data being
         // pasted matches the data that was cut.
-        commands.allCommands.paste.run(pasteData, this._cutCallback);
+        this._runPaste({ text: plainText, cells: pasteData, cutCallback: this._cutCallback });
       }
-    }
-    else {
+    } else {
       this._cutData = null;
-      commands.allCommands.paste.run(pasteData, null);
+      this._runPaste({ text: plainText, cells: pasteData, cutCallback: null });
     }
     // The cut callback should only be usable once so it needs to be cleared after every paste.
     this._cutCallback = null;
+  }
+
+  /**
+   * Runs the paste command, counted so tests can wait for it. Nothing awaits a paste, and a file
+   * paste is an upload followed by a separate action, so in-flight request counts go quiet in
+   * between and look like success. Counting here rather than in each view's paste command keeps
+   * it to the one place a paste is dispatched from. See PendingOps.
+   */
+  private _runPaste(content: PasteContent) {
+    // Floated, as the bare run() call was before: nothing awaits a paste.
+    void testPendingPastes.track(async () => commands.allCommands.paste.run(content));
   }
 }
 
@@ -289,6 +380,21 @@ const FOCUS_TARGET_TAGS = new Set([
   "SELECT",
   "IFRAME",
 ]);
+
+function redirectContextmenuEvent(event: MouseEvent | KeyboardEvent) {
+  event.preventDefault();
+  event.stopPropagation();
+  const activeCursor = document.querySelector(".active_cursor");
+  if (activeCursor) {
+    const rect = activeCursor.getBoundingClientRect();
+    activeCursor.dispatchEvent(new PointerEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.left,
+      clientY: rect.bottom,
+    }));
+  }
+}
 
 /**
  * Returns data formatted as a 2D array of strings, suitable for pasting within Grist.
@@ -300,8 +406,7 @@ const FOCUS_TARGET_TAGS = new Set([
 function getPasteData(plainText: string, htmlText: string, fileItems: File[]): PasteData {
   try {
     return parsePasteHtml(htmlText);
-  }
-  catch (e) {
+  } catch (e) {
     const text = plainText.replace(/^\uFEFF/, "");
     if (text) {
       return tsvDecode(plainText.replace(/\r\n?/g, "\n").trimEnd());
@@ -324,8 +429,7 @@ async function getTextFromClipboardItem(clipboardItem: ClipboardItem | undefined
 
   try {
     return (await clipboardItem.getType(type)).text();
-  }
-  catch {
+  } catch {
     // No clipboard data exists for the MIME type.
     return "";
   }

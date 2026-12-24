@@ -57,8 +57,9 @@ class FocusLayerManager extends Disposable {
     super();
 
     const grabFocus = this.grabFocus.bind(this);
+    const grabFocusCb = () => grabFocus();
 
-    this.autoDispose(dom.onElem(window, "focus", grabFocus));
+    this.autoDispose(dom.onElem(window, "focus", grabFocusCb));
     this.grabFocus();
 
     // The following block of code deals with what happens when the window is in the background.
@@ -69,9 +70,9 @@ class FocusLayerManager extends Disposable {
       const addRemove = onOff ? window.addEventListener : window.removeEventListener;
       // Note the third argument useCapture=true, which lets us notice these events before other
       // code that might call .stopPropagation on them.
-      addRemove.call(window, "click", grabFocus, true);
-      addRemove.call(window, "mousedown", grabFocus, true);
-      addRemove.call(window, "keydown", grabFocus, true);
+      addRemove.call(window, "click", grabFocusCb, true);
+      addRemove.call(window, "mousedown", grabFocusCb, true);
+      addRemove.call(window, "keydown", grabFocusCb, true);
     }
     this.autoDispose(dom.onElem(window, "blur", setBackgroundCapture.bind(null, true)));
     this.autoDispose(dom.onElem(window, "focus", setBackgroundCapture.bind(null, false)));
@@ -83,13 +84,24 @@ class FocusLayerManager extends Disposable {
     this._focusLayers.push(layer);
     // Move the focus to the new layer. Not just grabFocus, because if the focus is on the previous
     // layer's defaultFocusElem, the new layer might consider it "allowed" and never get the focus.
-    setTimeout(() => layer.defaultFocusElem.focus({ preventScroll: true }), 0);
+    // Deferred, since the element is usually still being built, and cannot take focus until it is
+    // attached to the page. If the focus is already inside the new layer (e.g. after a click), it
+    // stays there.
+    setTimeout(() => {
+      if (layer.defaultFocusElem.contains(document.activeElement)) {
+        this.grabFocus();
+      } else {
+        layer.focusDefaultElem();
+      }
+    }, 0);
   }
 
   public removeLayer(layer: FocusLayer) {
     arrayRemove(this._focusLayers, layer);
-    // Give the remaining layers a chance to check focus.
-    this.grabFocus();
+    // Give the remaining layers a chance to check focus, synchronously if the focus fell to the
+    // body along with this layer's element.
+    const focusLost = document.activeElement === document.body;
+    this.grabFocus(focusLost ? layer.defaultFocusElem : undefined);
   }
 
   public getCurrentLayer(): FocusLayer | undefined {
@@ -98,8 +110,29 @@ class FocusLayerManager extends Disposable {
 
   /**
    * Select the default focus element, or wait until the current element loses focus.
+   *
+   * The focus is done asynchronously at the end of the event loop, to make sure focus is done on the correct element.
+   *
+   * This has one downside: when handling focus after a DOM el removal, since the focus grab is done asynchronously,
+   * the focus is set back to the body by the browser for a tiny millisecond, before being set to the correct element
+   * by the FocusLayer.
+   * In practice, this makes some screen readers announce too much context when switching focus to and from elements,
+   * event if they are next to each other in the DOM. Because the SR thinks we moved out of their container, since
+   * focus has been set back to the body in between for a millisecond.
+   *
+   * To handle that specific use-case, you can pass the element from which you want to grab focus,
+   * and the FocusLayer will grab focus synchronously if the element is not there anymore.
    */
-  public grabFocus() {
+  public grabFocus(fromElement?: Element) {
+    if (fromElement && !fromElement.isConnected) {
+      if (this._timeoutId) {
+        clearTimeout(this._timeoutId);
+        this._timeoutId = null;
+      }
+      this._doGrabFocus();
+      return;
+    }
+
     if (!this._timeoutId) {
       this._timeoutId = setTimeout(() => this._doGrabFocus(), 0);
     }
@@ -119,10 +152,11 @@ class FocusLayerManager extends Disposable {
       return;
     }
     if (document.activeElement && layer.allowFocus(document.activeElement)) {
-      watchElementForBlur(document.activeElement, () => this.grabFocus());
+      // we instantly grab focus back if the watched element is gone from the page, to prevent screen
+      // readers from announcing "virtual" context switching
+      watchElementForBlur(document.activeElement, elem => this.grabFocus(elem));
       layer.onDefaultBlur();
-    }
-    else {
+    } else {
       layer.defaultFocusElem.focus({ preventScroll: true });
       layer.onDefaultFocus();
     }
@@ -134,8 +168,8 @@ class FocusLayerManager extends Disposable {
  */
 export class FocusLayer extends Disposable implements FocusLayerOptions {
   // FocusLayer.grabFocus() allows triggering the focus check manually.
-  public static grabFocus() {
-    _focusLayerManager.get(null)?.grabFocus();
+  public static grabFocus(fromElement?: Element) {
+    _focusLayerManager.get(null)?.grabFocus(fromElement);
   }
 
   /**
@@ -176,7 +210,14 @@ export class FocusLayer extends Disposable implements FocusLayerOptions {
     const manager = managerRefCount.get();
     manager.addLayer(this);
     this.onDispose(() => manager.removeLayer(this));
-    this.autoDispose(dom.onElem(this.defaultFocusElem, "blur", () => manager.grabFocus()));
+    this.autoDispose(dom.onElem(this.defaultFocusElem, "blur", (event, elem) => manager.grabFocus(elem)));
+  }
+
+  /**
+   * Focuses the default element. Has no effect if that element is not attached to the page.
+   */
+  public focusDefaultElem() {
+    this.defaultFocusElem.focus({ preventScroll: true });
   }
 
   public onDefaultFocus() {
@@ -199,12 +240,12 @@ export class FocusLayer extends Disposable implements FocusLayerOptions {
  * Because elements getting removed from the DOM don't always trigger 'blur' event, this also
  * uses MutationObserver to watch for the element to get removed from DOM.
  */
-export function watchElementForBlur(elem: Element, callback: () => void) {
+export function watchElementForBlur(elem: Element, callback: (elem: Element) => void) {
   const maybeDone = () => {
     if (document.activeElement !== elem) {
       lis.dispose();
       observer.disconnect();
-      callback();
+      callback(elem);
     }
   };
   const lis = dom.onElem(elem, "blur", maybeDone);

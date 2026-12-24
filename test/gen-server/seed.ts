@@ -24,6 +24,7 @@
 
 /* eslint-disable @import-x/order */
 
+import "app/server/lib/lockdown";
 import * as path from "path";
 
 import { addPath } from "app-module-path";
@@ -49,13 +50,18 @@ import {
 } from "app/server/lib/dbUtils";
 import { FlexServer } from "app/server/lib/FlexServer";
 import * as fse from "fs-extra";
-import { Connection, Repository } from "typeorm";
+import { Connection, DataSource, Repository } from "typeorm";
 
 const ACCESS_GROUPS = ["owners", "editors", "viewers", "guests", "members"];
 
 export const testDailyApiLimitFeatures = {
   ...teamFreeFeatures,
   baseMaxApiUnitsPerDocumentPerDay: 3,
+};
+
+export const testHighDailyApiLimitFeatures = {
+  ...teamFreeFeatures,
+  baseMaxApiUnitsPerDocumentPerDay: 5000,
 };
 
 export const testMaxNewUserInvitesFeatures = {
@@ -73,6 +79,10 @@ const testProducts = [
   {
     name: "testDailyApiLimit",
     features: testDailyApiLimitFeatures,
+  },
+  {
+    name: "testHighDailyApiLimit",
+    features: testHighDailyApiLimitFeatures,
   },
   {
     name: "testMaxNewUserInvites",
@@ -249,6 +259,17 @@ export const exampleOrgs = [
     ],
   },
   {
+    name: "TestHighDailyApiLimit",
+    domain: "testhighdailyapilimit",
+    product: "testHighDailyApiLimit",
+    workspaces: [
+      {
+        name: "TestHighDailyApiLimitWs",
+        docs: [],
+      },
+    ],
+  },
+  {
     name: "TestMaxNewUserInvites",
     domain: "testmaxnewuserinvites",
     product: "testMaxNewUserInvites",
@@ -278,6 +299,7 @@ export const exampleOrgs = [
 const exampleUsers: { [user: string]: { [org: string]: string } } = {
   Chimpy: {
     TestDailyApiLimit: "owners",
+    TestHighDailyApiLimit: "owners",
     TestMaxNewUserInvites: "owners",
     TestAuditLogs: "owners",
     FreeTeam: "owners",
@@ -362,8 +384,7 @@ class Seed {
         guests,
         members,
       };
-    }
-    else {
+    } else {
       return {
         owners,
         editors,
@@ -575,7 +596,7 @@ export async function removeConnection() {
   await connection.destroy();
 }
 
-export async function createInitialDb(connection?: Connection, migrateAndSeedData: boolean | "migrateOnly" = true) {
+export async function createInitialDb(connection?: DataSource, migrateAndSeedData: boolean | "migrateOnly" = true) {
   // In jenkins tests, we may want to reset the database to a clean
   // state.  If so, TEST_CLEAN_DATABASE will have been set.  How to
   // clean the database depends on what kind of database it is.  With
@@ -603,13 +624,11 @@ export async function createInitialDb(connection?: Connection, migrateAndSeedDat
         }
         connection = await getOrCreateConnection();
       }
-    }
-    else if (opt.type === "postgres") {
+    } else if (opt.type === "postgres") {
       // recreate schema, destroying everything that was inside it
       await connection.query("DROP SCHEMA public CASCADE;");
       await connection.query("CREATE SCHEMA public;");
-    }
-    else {
+    } else {
       throw new Error(`do not know how to clean a ${opt.type} db`);
     }
   }
@@ -641,10 +660,13 @@ export async function createBenchmarkDb(connection?: Connection) {
   });
 }
 
-export async function createServer(port: number, initDb = createInitialDb): Promise<FlexServer> {
+export async function createServer(
+  port: number, initDb: (ds: DataSource) => Promise<void> = createInitialDb,
+): Promise<FlexServer> {
   const flexServer = new FlexServer(port);
   flexServer.addJsonSupport();
   await flexServer.start();
+  await initDb(await getOrCreateConnection());
   await flexServer.initHomeDBManager();
   flexServer.addDocWorkerMap();
   await flexServer.addLoginMiddleware();
@@ -654,8 +676,8 @@ export async function createServer(port: number, initDb = createInitialDb): Prom
   flexServer.addWidgetRepository();
   flexServer.addHomeApi();
   flexServer.addScimApi();
+  await flexServer.addTelemetry();
   flexServer.addApiErrorHandlers();
-  await initDb(flexServer.getHomeDBManager().connection);
   flexServer.summary();
   return flexServer;
 }
@@ -701,8 +723,7 @@ function _generateData(numOrgs: number, numWorkspaces: number, numDocs: number) 
 export function setUpDB(context?: Context) {
   if (!process.env.TYPEORM_DATABASE) {
     process.env.TYPEORM_DATABASE = ":memory:";
-  }
-  else {
+  } else {
     if (context) { context.timeout(60000); }
   }
 }
@@ -712,26 +733,22 @@ async function main() {
   if (cmd === "init") {
     await createInitialDb();
     return;
-  }
-  else if (cmd === "benchmark") {
+  } else if (cmd === "benchmark") {
     const connection = await getOrCreateConnection();
     await createInitialDb(connection, false);
     await createBenchmarkDb(connection);
     return;
-  }
-  else if (cmd === "migrate") {
+  } else if (cmd === "migrate") {
     process.env.TYPEORM_LOGGING = "true";
     const connection = await getOrCreateConnection();
     await runMigrations(connection);
     return;
-  }
-  else if (cmd === "revert") {
+  } else if (cmd === "revert") {
     process.env.TYPEORM_LOGGING = "true";
     const connection = await getOrCreateConnection();
     await undoLastMigration(connection);
     return;
-  }
-  else if (cmd === "serve") {
+  } else if (cmd === "serve") {
     const home = await createServer(3000);
     console.log(`Home API demo available at ${home.getOwnUrl()}`);
     return;

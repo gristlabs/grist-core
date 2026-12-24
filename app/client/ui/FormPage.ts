@@ -34,13 +34,29 @@ export class FormPage extends Disposable {
   }
 
   public buildDom() {
+    document.documentElement.classList.add(htmlStyles.className);
+    document.body.classList.add(bodyStyles.className);
     return cssPageContainer(
       dom.domComputed((use) => {
         const error = use(this._model.error);
-        if (error) { return dom.create(FormErrorPage, error); }
+        if (error) {
+          return [
+            dom.create(FormErrorPage, error),
+            () => {
+              window.setTimeout(() => document.getElementById("form-heading")?.focus(), 0);
+            },
+          ];
+        }
 
         const submitted = use(this._model.submitted);
-        if (submitted) { return dom.create(FormSuccessPage, this._model); }
+        if (submitted) {
+          return [
+            dom.create(FormSuccessPage, this._model),
+            () => {
+              window.setTimeout(() => document.getElementById("form-heading")?.focus(), 0);
+            },
+          ];
+        }
 
         return this._buildFormPageDom();
       }),
@@ -80,7 +96,7 @@ export class FormPage extends Disposable {
                 handleSubmit({
                   pending: this._model.submitting,
                   onSubmit: (_formData, formElement) => this._handleFormSubmit(formElement),
-                  onSuccess: () => this._handleFormSubmitSuccess(),
+                  onSuccess: (recordId: number) => this._handleFormSubmitSuccess(recordId),
                   onError: e => this._handleFormError(e),
                 }),
               ),
@@ -96,16 +112,16 @@ export class FormPage extends Disposable {
   }
 
   private async _handleFormSubmit(formElement: HTMLFormElement) {
-    await this._model.submitForm(new TypedFormData(formElement));
+    return await this._model.submitForm(new TypedFormData(formElement));
   }
 
-  private async _handleFormSubmitSuccess() {
+  private async _handleFormSubmitSuccess(recordId: number) {
     const formLayout = this._model.formLayout.get();
     if (!formLayout) { throw new Error("formLayout is not defined"); }
 
     const { successURL } = formLayout;
     if (successURL) {
-      const url = sanitizeHttpUrl(successURL);
+      const url = sanitizeHttpUrl(successURL)?.replace(/\{\{ID\}\}/g, `${recordId}`);
       if (url) {
         window.location.href = url;
       }
@@ -123,11 +139,24 @@ export class FormPage extends Disposable {
   }
 }
 
+/**
+ * The `html` and `body` styles below are manually set on form page load.
+ * They are meant to override the default Grist app CSS rules, where height is fixed to 100% of the viewport.
+ * Here, we actually want a usual browser behavior with a normally scrolling page.
+ * We'd rather 'fix' the html and body styles like this, rather than having a child div that scrolls:
+ * this prevents an additional keyboard focus on a scrollable wrapper div when pressing Tab, when using Firefox.
+ */
+const htmlStyles = styled("html", `
+  height: auto;
+  overflow: visible;
+`);
+
+const bodyStyles = styled("body", `
+  height: auto;
+`);
+
 const cssPageContainer = styled("div", `
-  height: 100%;
-  width: 100%;
   padding: 20px;
-  overflow: auto;
 `);
 
 const cssFormBorder = styled("div", `

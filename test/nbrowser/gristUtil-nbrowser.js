@@ -83,6 +83,9 @@ const gu = {
   async clickCellRC(r, c) {
     const cell = gu.getCell(c, r + 1);
     await cell.click();
+    // Keyboard input goes to the .copypaste element, which is focused asynchronously.
+    // Without this, a following sendKeys/paste can silently do nothing.
+    await gu.waitAppFocus();
     return cell;
   },
 
@@ -177,9 +180,9 @@ const gu = {
   },
 
   async copyDoc(docId, flag) {
-    const result = await guBase.copyDoc(session.name, "docs", "Home", docId);
-    await session.loadDoc(`/doc/${result.id}`);
-    return result;
+    const newDocId = await guBase.copyDoc(session.name, "docs", "Home", docId);
+    await session.loadDoc(`/doc/${newDocId}`);
+    return newDocId;
   },
 
   async clickCell(rowIndexOrPosOrCell, colIndex) {
@@ -193,6 +196,7 @@ const gu = {
     }
     const cell = guBase.getCell(rowIndexOrPosOrCell, colIndex);
     await cell.click();
+    await gu.waitAppFocus();
   },
 
   /**
@@ -264,6 +268,7 @@ const gu = {
     }
     await $("$Widget_dateFormat").wait().click();
     await $(`.test-select-menu .test-select-row:contains(${value})`).wait().click();
+    await gu.waitForServer();
   },
 
   /**
@@ -276,6 +281,7 @@ const gu = {
     }
     await $("$Widget_timeFormat").wait().click();
     await $(`.test-select-menu .test-select-row:contains(${value})`).wait().click();
+    await gu.waitForServer();
   },
 
   async getDetailValues(...options) {
@@ -420,7 +426,7 @@ const gu = {
     },
     addNewTable: async () => {
       await $(".test-dp-add-new").wait().click();
-      await $(".test-dp-empty-table").click();
+      await $(".test-dp-empty-table").wait().click();
       // if we selected a new table, there will be a popup for a name
       const prompts = await $(".test-modal-prompt");
       const prompt = prompts[0];

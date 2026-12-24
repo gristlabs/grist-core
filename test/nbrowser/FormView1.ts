@@ -23,7 +23,7 @@ import { EnvironmentSnapshot, fixturesRoot } from "test/server/testUtils";
 
 import path from "path";
 
-import { addToRepl, assert, driver, Key } from "mocha-webdriver";
+import { addToRepl, assert, driver, Key, WebElement } from "mocha-webdriver";
 
 describe("FormView1", function() {
   this.timeout(20_000);   // Default for each test or hook.
@@ -51,8 +51,10 @@ describe("FormView1", function() {
   });
 
   after(async function() {
-    oldEnv.restore();
-    await server.restart(true);
+    if (!gu.noCleanup) {
+      oldEnv.restore();
+      await server.restart(true);
+    }
   });
   afterEach(() => gu.checkForErrors());
 
@@ -164,11 +166,32 @@ describe("FormView1", function() {
     assert.isFalse(await driver.find(".test-form-success-page").isPresent());
   }
 
+  // tests to check after a select field click (when a dropdown shows up)
+  async function assertDropdownScreenReaderBehavior(dropdownContainer: WebElement) {
+    const searchInput = await dropdownContainer.find(".test-sd-search input");
+    // Check that the search input is focused on dropdown opening
+    await driver.wait(async () => await searchInput.hasFocus(), 100);
+    assert.isTrue(await searchInput.hasFocus());
+    // Check that screen-reader related attributes are there
+    assert.equal(await searchInput.getAttribute("role"), "combobox");
+    assert.equal(await searchInput.getAttribute("aria-autocomplete"), "list");
+    assert.equal(await searchInput.getAttribute("aria-expanded"), "true");
+    const listbox = await dropdownContainer.find('[role="listbox"]');
+    assert.equal(await searchInput.getAttribute("aria-controls"), await listbox.getAttribute("id"));
+    assert.match(await searchInput.getAttribute("aria-label"), /^Search options for/);
+    assert.match(await listbox.getAttribute("aria-label"), /^Options for/);
+    const options = await listbox.findAll('[role="option"]');
+    // check that screen reader related attribute are correctly updated when navigating
+    await gu.sendKeys(Key.ARROW_DOWN);
+    assert.equal(await options[0].getAttribute("aria-selected"), "true");
+    assert.equal(await searchInput.getAttribute("aria-activedescendant"), await options[0].getAttribute("id"));
+  };
+
   describe("on personal site", async function() {
     before(async function() {
       const adminSession = await gu.session().user("support").login();
       adminApi = adminSession.createHomeApi();
-      const session = await gu.session().login();
+      const session = await gu.session().login({ showTips: true });
       docId = await session.tempNewDoc(cleanup);
       api = session.createHomeApi();
     });
@@ -216,7 +239,7 @@ describe("FormView1", function() {
       await gu.getCell("D", 1).click();
       await gu.openColumnPanel();
       await driver.find(".test-field-set-trigger").click();
-      await gu.waitAppFocus(false);
+      await gu.waitForAceEditor(driver, { hasFocus: true });
       await gu.sendKeys('"Hello from trigger"', Key.ENTER);
       await gu.waitForServer();
       await gu.closeRawTable();
@@ -237,7 +260,7 @@ describe("FormView1", function() {
       await gu.getCell("D", 1).click();
       await gu.openColumnPanel();
       await driver.find(".test-field-set-trigger").click();
-      await gu.waitAppFocus(false);
+      await gu.waitForAceEditor(driver, { hasFocus: true });
       await gu.sendKeys('f"{user.Email} {user.Name}"', Key.ENTER);
       await gu.waitForServer();
       await gu.closeRawTable();
@@ -322,10 +345,39 @@ describe("FormView1", function() {
       await removeForm();
     });
 
+    it("max length for single-line Text field", async function() {
+      const formUrl = await createFormWith("Text");
+      await gu.openColumnPanel();
+      await gu.waitForSidePanel("right", "expanded");
+      const constraintInput = await driver.find(".test-tb-form-field-constraint input");
+      await constraintInput.sendKeys(5);
+      await constraintInput.sendKeys(Key.ENTER);
+      await gu.waitForServer();
+      // We are in a new window.
+      await gu.onNewTab(async () => {
+        await driver.get(formUrl);
+        // click on the label: this implictly tests if the label is correctly associated with the input
+        await driver.findWait('label[for="D"]', 2000).click();
+        await gu.sendKeys("Hello");
+        assert.equal(await driver.find('input[name="D"]').value(), "Hello");
+        assert.equal(await driver.find(".test-form-text-constraint").getText(), "(5 / 5)");
+        await driver.find(".test-form-reset").click();
+        await driver.find(".test-modal-confirm").click();
+        assert.equal(await driver.find('input[name="D"]').value(), "");
+        await driver.find('input[name="D"]').click();
+        await gu.sendKeys("Hello World");
+        await assertSubmitOnEnterIsDisabled();
+        await driver.find('button[type="submit"]').click();
+        await waitForConfirm();
+      });
+      // Make sure we see the new record.
+      await expectSingle("Hello");
+      await removeForm();
+    });
+
     it("can submit a form with multi-line Text field", async function() {
       const formUrl = await createFormWith("Text");
       await gu.openColumnPanel();
-      await gu.waitForSidePanel();
       await driver.findContent(".test-tb-form-field-format .test-select-button", /Multi line/).click();
       await gu.waitForServer();
       // We are in a new window.
@@ -345,6 +397,36 @@ describe("FormView1", function() {
       });
       // Make sure we see the new record.
       await expectSingle("Hello,\nWorld");
+      await removeForm();
+    });
+
+    it("max length for multi-line Text field", async function() {
+      const formUrl = await createFormWith("Text");
+      await gu.openColumnPanel();
+      await gu.waitForSidePanel("right", "expanded");
+      await driver.findContent(".test-tb-form-field-format .test-select-button", /Multi line/).click();
+      const constraintInput = await driver.find(".test-tb-form-field-constraint input");
+      await constraintInput.sendKeys(7);
+      await constraintInput.sendKeys(Key.ENTER);
+      await gu.waitForServer();
+      // We are in a new window.
+      await gu.onNewTab(async () => {
+        await driver.get(formUrl);
+        // click on the label: this implictly tests if the label is correctly associated with the textarea
+        await driver.findWait('label[for="D"]', 2000).click();
+        await gu.sendKeys("Hello");
+        assert.equal(await driver.find('textarea[name="D"]').value(), "Hello");
+        assert.equal(await driver.find(".test-form-text-constraint").getText(), "(5 / 7)");
+        await driver.find(".test-form-reset").click();
+        await driver.find(".test-modal-confirm").click();
+        assert.equal(await driver.find('textarea[name="D"]').value(), "");
+        await driver.find('textarea[name="D"]').click();
+        await gu.sendKeys("Hello,", Key.ENTER, "World");
+        await driver.find('button[type="submit"]').click();
+        await waitForConfirm();
+      });
+      // Make sure we see the new record.
+      await expectSingle("Hello,\n");
       await removeForm();
     });
 
@@ -455,6 +537,7 @@ describe("FormView1", function() {
             await driver.findAll(".test-sd-searchable-list-item", e => e.getText()), ["Foo", "Bar", "Baz"],
           ),
         500);
+        await assertDropdownScreenReaderBehavior(await driver.findWait(".grist-floating-menu", 1000));
         await gu.sendKeys("Baz", Key.ENTER);
         assert.equal(await driver.find('select[name="D"]').value(), "Baz");
         await driver.find(".test-form-reset").click();
@@ -472,10 +555,9 @@ describe("FormView1", function() {
         await driver.findContentWait(".test-sd-searchable-list-item", "Bar", 2000).click();
         // Check keyboard shortcuts work.
         assert.equal(await driver.find(".test-form-search-select").getText(), "Bar");
-        await driver.sleep(50);
+        await gu.waitForFocus('select[name="D"]');
         await gu.sendKeys(Key.BACK_SPACE);
-        await gu.waitToPass(async () =>
-          assert.equal(await driver.find(".test-form-search-select").getText(), "Select..."), 500);
+        assert.equal(await driver.find(".test-form-search-select").getText(), "Select...");
         await gu.sendKeys(Key.ENTER);
         await driver.findContentWait(".test-sd-searchable-list-item", "Bar", 2000).click();
         await driver.find('button[type="submit"]').click();
@@ -681,6 +763,63 @@ describe("FormView1", function() {
       await removeForm();
     });
 
+    it("can limit choices in a form with ChoiceList field", async function() {
+      const choices = Array.from({ length: 35 }, (_, i) => `Option ${i + 1}`);
+      const formUrl = await createFormWith("Choice List");
+
+      // Set 35 choices without a limit.
+      await gu.sendActions([
+        ["ModifyColumn", "Table1", "D", {
+          widgetOptions: JSON.stringify({ choices }),
+        }],
+      ]);
+
+      // Open the config panel and set Options Limit to 5 via the UI.
+      await gu.openColumnPanel();
+      const limitInput = await driver.findWait(".test-form-field-options-limit", 2000);
+      await limitInput.click();
+      await gu.selectAll();
+      await driver.sendKeys("5", Key.TAB);
+      await gu.waitForServer();
+
+      await gu.onNewTab(async () => {
+        await driver.get(formUrl);
+        await driver.findWait('input[name="D[]"]', 2000);
+        const items = await driver.findAll('input[name="D[]"]');
+        assert.equal(items.length, 5);
+      });
+
+      // Raise the limit to 35 via the UI.
+      const limitInput2 = await driver.findWait(".test-form-field-options-limit", 2000);
+      await limitInput2.click();
+      await gu.selectAll();
+      await driver.sendKeys("35", Key.TAB);
+      await gu.waitForServer();
+
+      await gu.onNewTab(async () => {
+        await driver.get(formUrl);
+        await driver.findWait('input[name="D[]"]', 2000);
+        const items = await driver.findAll('input[name="D[]"]');
+        assert.equal(items.length, 35);
+      });
+
+      // Clear the limit via the UI — should fall back to the default of 30.
+      const limitInput3 = await driver.findWait(".test-form-field-options-limit", 2000);
+      await limitInput3.click();
+      await gu.selectAll();
+      await driver.sendKeys(Key.DELETE, Key.TAB);
+      await gu.waitForServer();
+
+      await gu.onNewTab(async () => {
+        await driver.get(formUrl);
+        await driver.findWait('input[name="D[]"]', 2000);
+        const items = await driver.findAll('input[name="D[]"]');
+        assert.equal(items.length, 30);
+      });
+
+      await removeForm();
+    });
+
     it("can submit a form with select Ref field", async function() {
       const formUrl = await createFormWith("Reference");
       // Add some options.
@@ -706,9 +845,11 @@ describe("FormView1", function() {
           ["", "1", "2", "3"],
         );
         await driver.find(".test-form-search-select").click();
+        await driver.findWait(".test-sd-searchable-list-item", 1000);
         assert.deepEqual(
           await driver.findAll(".test-sd-searchable-list-item", e => e.getText()), ["Foo", "Bar", "Baz"],
         );
+        await assertDropdownScreenReaderBehavior(await driver.findWait(".grist-floating-menu", 1000));
         await gu.sendKeys("Baz", Key.ENTER);
         assert.equal(await driver.find('select[name="D"]').value(), "3");
         await driver.find(".test-form-reset").click();
@@ -726,6 +867,7 @@ describe("FormView1", function() {
         await driver.findContentWait(".test-sd-searchable-list-item", "Bar", 2000).click();
         // Check keyboard shortcuts work.
         assert.equal(await driver.find(".test-form-search-select").getText(), "Bar");
+        await gu.waitForFocus('select[name="D"]');
         await gu.sendKeys(Key.BACK_SPACE);
         assert.equal(await driver.find(".test-form-search-select").getText(), "Select...");
         await gu.sendKeys(Key.ENTER);
@@ -762,6 +904,7 @@ describe("FormView1", function() {
         await driver.findWait('select[name="D"]', 2000);
         await driver.findWait('label[for="D"]', 2000);
         await driver.find(".test-form-search-select").click();
+        await driver.findWait(".test-sd-searchable-list-item", 2000);
         assert.deepEqual(
           await driver.findAll(".test-sd-searchable-list-item", e => e.getText()),
           twoLettersCombination.slice(0, 100),
@@ -874,13 +1017,57 @@ describe("FormView1", function() {
         await driver.find('button[type="submit"]').click();
         await waitForConfirm();
       });
-      await expectInD([null, null, null, ["L", 2, 1]]);
+      await expectInD([null, null, null, ["L", 1, 2]]);
 
       // Remove 3 records.
       await gu.sendActions([
         ["BulkRemoveRecord", "Table1", [1, 2, 3, 4]],
       ]);
 
+      await removeForm();
+    });
+
+    it("can limit references in a form with RefList field", async function() {
+      const formUrl = await createFormWith("Reference List");
+      await gu.openColumnPanel();
+      await gu.setRefShowColumn("A");
+      // Add 10 records.
+      await gu.sendActions(
+        Array.from({ length: 10 }, (_, i) => ["AddRecord", "Table1", null, { A: `Item ${i + 1}` }]),
+      );
+
+      // Set a limit of 3 via the config UI.
+      const limitInput = await driver.findWait(".test-form-field-options-limit", 2000);
+      await limitInput.click();
+      await gu.selectAll();
+      await driver.sendKeys("3", Key.TAB);
+      await gu.waitForServer();
+
+      await gu.onNewTab(async () => {
+        await driver.get(formUrl);
+        await driver.findWait('input[name="D[]"]', 2000);
+        const items = await driver.findAll('input[name="D[]"]');
+        assert.equal(items.length, 3);
+      });
+
+      // Raise the limit to 10 via the config UI.
+      const limitInput2 = await driver.findWait(".test-form-field-options-limit", 2000);
+      await limitInput2.click();
+      await gu.selectAll();
+      await driver.sendKeys("10", Key.TAB);
+      await gu.waitForServer();
+
+      await gu.onNewTab(async () => {
+        await driver.get(formUrl);
+        await driver.findWait('input[name="D[]"]', 2000);
+        const items = await driver.findAll('input[name="D[]"]');
+        assert.equal(items.length, 10);
+      });
+
+      // Clean up records and form.
+      await gu.sendActions([
+        ["BulkRemoveRecord", "Table1", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+      ]);
       await removeForm();
     });
 
@@ -905,6 +1092,18 @@ describe("FormView1", function() {
         await driver.findWait('button[type="submit"]', 2000).click();
         await waitForConfirm();
         assert.isFalse(await gu.isAlertShown());
+      });
+      await removeForm();
+    });
+
+    it("redirects to valid URLs on submission with id substitution", async function() {
+      const url = await createFormWith("Text", {
+        redirectUrl: externalSite.getUrl().href + "?id={{ID}}&title=untitled-{{ID}}",
+      });
+      await gu.onNewTab(async () => {
+        await driver.get(url);
+        await driver.findWait('button[type="submit"]', 2000).click();
+        await gu.waitForUrl(/localtest\.datagrist\.com.*\?id=(\d+)&title=untitled-\1/);
       });
       await removeForm();
     });
@@ -1284,7 +1483,7 @@ describe("FormView1", function() {
 
       // Now unhide it using menu.
       await plusButton().click();
-      await driver.find(".test-forms-menu-unmapped").click();
+      await driver.findWait(".test-forms-menu-unmapped", 200).click();
       await gu.waitForServer();
 
       assert.deepEqual(await labels(), ["A", "B", "C", "Choice"]);
@@ -1347,6 +1546,7 @@ describe("FormView1", function() {
     it("cutting works", async function() {
       const revert = await gu.begin();
       await question("A").click();
+      await gu.waitAppFocus();
       // Send copy command.
       await clipboard.lockAndPerform(async (cb) => {
         await cb.cut();
@@ -1368,6 +1568,7 @@ describe("FormView1", function() {
       await clickMenu("Paragraph");
       await gu.waitForServer();
       await element("Paragraph", 5).click();
+      await gu.waitAppFocus();
       await clipboard.lockAndPerform(async (cb) => {
         await cb.cut();
         // Go over A and paste there.
@@ -1396,6 +1597,23 @@ describe("FormView1", function() {
       assert.isTrue(await elements[8].matches(".test-forms-Paragraph"));
 
       await revert();
+    });
+
+    it("pasting from the menu works", async function() {
+      await question("A").click();
+      await gu.waitAppFocus();
+      await clipboard.lockAndPerform(async (cb) => {
+        await cb.cut();
+        await question("C").rightClick();
+        await clickMenu("Paste");
+        // The menu reads the clipboard first, and waitForPaste doesn't cover that.
+        await gu.waitToPass(async () => {
+          assert.deepEqual(await labels(), ["B", "A", "C"]);
+        });
+        await gu.waitForPaste();
+      });
+      await gu.undo();
+      assert.deepEqual(await labels(), ["A", "B", "C"]);
     });
 
     const checkInitial = async () => assert.deepEqual(await labels(), ["A", "B", "C"]);
@@ -1451,8 +1669,7 @@ describe("FormView1", function() {
         if (type === "Section") {
           await doTestStruct("Insert section above");
           await doTestStruct("Insert section below");
-        }
-        else {
+        } else {
           await doTestStruct();
         }
       });

@@ -42,7 +42,25 @@ const maxSQLiteVariables = 500;     // Actually could be 999, so this is playing
 
 const PENDING_VALUE = [GristObjCode.Pending];
 
-const SHRINK_RATIO_FOR_PUSH = 0.1;
+export const Deps = {
+  // Whether to compact documents at all when they are closed for inactivity.
+  VACUUM_ON_CLOSE: appSettings.section("docStorage").flag("vacuumOnClose").requireBool({
+    envVar: "GRIST_VACUUM_ON_CLOSE",
+    defaultValue: true,
+  }),
+
+  // A document is compacted when its free space reaches this fraction of its size,
+  // clamped between the floor and ceiling below.
+  MIN_FREE_RATIO_FOR_VACUUM: 0.2,
+
+  // The floor skips compactions that reclaim too little to be worth a push.
+  FLOOR_FREE_BYTES_FOR_VACUUM: 2 * 1024 * 1024,
+
+  // The ceiling caps waste in large documents, where the ratio alone would leave
+  // too much sitting in the file: a 1GB document just under the ratio still holds nearly
+  // 200MB. It costs at most one VACUUM per 100MB a document frees.
+  CEIL_FREE_BYTES_FOR_VACUUM: 100 * 1024 * 1024,
+};
 
 // Number of days that soft-deleted attachments are kept in file storage before being completely deleted.
 // Once a file is deleted it can't be restored by undo, so we want it to be impossible or at least extremely unlikely
@@ -57,10 +75,11 @@ export const REMOVE_UNUSED_ATTACHMENTS_DELAY = { delayMs: 60 * 60 * 1000, varian
  */
 export function getSqliteMode() {
   return appSettings.section("features")
-    .section("sqlite").flag("mode").readString({
+    .section("sqlite").flag("mode").requireString({
       envVar: "GRIST_SQLITE_MODE",
-      acceptedValues: ["wal", "sync"],
-    }) as "wal" | "sync" | undefined;
+      defaultValue: "nosync",
+      acceptedValues: ["nosync", "sync", "wal"],
+    }) as "nosync" | "sync" | "wal";
 }
 
 export class DocStorage implements ISQLiteDB, OnDemandStorage {
@@ -198,8 +217,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
         try {
           await db.exec("ALTER TABLE _gristsys_Action ADD COLUMN linkId INTEGER");
           log.debug("${migrationLabel}: Column linkId added to _gristsys_Action");
-        }
-        catch (err) {
+        } catch (err) {
           if (!(/duplicate/.test(err.message))) {
             // ok if column already existed
             throw err;
@@ -323,8 +341,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
           // Rebuild the table only if any column's SQL (e.g. DEFAULT values) have changed.
           if (newColSpecSql === origColSpecSql) {
             debuglog(`${migrationLabel}: ${tableId} unchanged: (${newColSpecSql})`);
-          }
-          else {
+          } else {
             debuglog(`${migrationLabel}: ${tableId} changed: (${newColSpecSql})`);
             const tmpTableId = DocStorage._makeTmpTableId(tableId);
             return db.runEach(
@@ -499,8 +516,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
       if (isList(val) && val.every(tok => (typeof (tok) === "string"))) {
         return JSON.stringify(val.slice(1));
       }
-    }
-    else if (isRefListType(gristType)) {
+    } else if (isRefListType(gristType)) {
       if (isList(val) && val.slice(1).every((tok: any) => (typeof (tok) === "number"))) {
         return JSON.stringify(val.slice(1));
       }
@@ -573,8 +589,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
       if (typeof val === "string" && val.startsWith("[")) {
         try {
           return ["L", ...JSON.parse(val)];
-        }
-        catch (e) {
+        } catch (e) {
           // Fall through without parsing
         }
       }
@@ -732,15 +747,13 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
       "PRAGMA trusted_schema = OFF;",  // mitigation suggested by https://www.sqlite.org/security.html#untrusted_sqlite_database_files
     ];
     const sqliteMode = getSqliteMode();
-    if (sqliteMode === undefined) {
+    if (sqliteMode === "nosync") {
       // Historically, Grist has used this setting.
       settings.push("PRAGMA synchronous = OFF;");
-    }
-    else if (sqliteMode === "sync") {
+    } else if (sqliteMode === "sync") {
       // This is a safer, but potentially slower, setting for general use.
       settings.push("PRAGMA synchronous = FULL;");
-    }
-    else if (sqliteMode === "wal") {
+    } else if (sqliteMode === "wal") {
       // This is a good modern setting for servers, but awkward
       // on a Desktop for users who interact with their documents
       // directly as files on the file system. With WAL, at any
@@ -916,6 +929,22 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
   }
 
   /**
+   * Returns the total number of rows in a given table
+   */
+  public async getRowCount(tableId: string): Promise<number> {
+    const row = await this.get(`SELECT COUNT(*) AS count FROM ${quoteIdent(tableId)}`);
+    return row?.count ?? 0;
+  }
+
+  /**
+   * Returns the row ids of a given table
+   */
+  public async getRowIds(tableId: string): Promise<number[]> {
+    const rows = await this.all(`SELECT id FROM ${quoteIdent(tableId)}`);
+    return rows.map(row => row.id);
+  }
+
+  /**
    * Look up Grist type of column.
    */
   public getColumnType(tableId: string, colId: string): string | undefined {
@@ -938,8 +967,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
       const colValues: TableColValues = this.decodeMarshalledData(marshalled, tableId);
       if (!fullValues) {
         fullValues = colValues;
-      }
-      else {
+      } else {
         for (const col of Object.keys(colValues)) {
           fullValues[col].push(...colValues[col]);
         }
@@ -1042,8 +1070,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
     for (const action of docActions) {
       try {
         await this.applyStoredAction(action);
-      }
-      catch (e) {
+      } catch (e) {
         // If the table doesn't have a manualSort column, we'll try
         // again without setting manualSort. This should never happen
         // for regular Grist documents, but could happen for a
@@ -1071,8 +1098,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
     const f = (this as any)["_process_" + actionType];
     if (!_.isFunction(f)) {
       log.error("Unknown action: " + actionType);
-    }
-    else {
+    } else {
       await f.apply(this, action.slice(1));
       const tableId = action[1]; // The first argument is always tableId;
       if (DocStorage._isMetadataTable(tableId) && actionType !== "AddTable") {
@@ -1336,8 +1362,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
 
     if (fromTableId === toTableId) {
       return Promise.resolve();
-    }
-    else if (fromTableId.toLowerCase() === toTableId.toLowerCase()) {
+    } else if (fromTableId.toLowerCase() === toTableId.toLowerCase()) {
       const tmpTableId = DocStorage._makeTmpTableId(fromTableId);
       sql.push("ALTER TABLE " + quoteIdent(fromTableId) +
         " RENAME TO " + quoteIdent(tmpTableId));
@@ -1485,8 +1510,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
     }
     try {
       return (await this.all(queries.join(" UNION ALL "))) as any[];
-    }
-    catch (e) {
+    } catch (e) {
       // We throw an informative error if we fail to process the attachment references, although this shouldn't happen
       // cf: https://github.com/gristlabs/grist-core/issues/1565
       const errorMessage = `findAttachmentReferences failed: unable to process attachment references` +
@@ -1579,28 +1603,66 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
   }
 
   /**
-   * Run a VACUUM on the document and mark it as changed only
-   * if the saved space is above the ratio defined in SHRINK_RATIO_FOR_PUSH.
-   * Therefore if the doc storage is a remote one (like S3), it would be pushed
-   * only when we meet this condition, otherwise it is assumed not to be necessary.
+   * How much of the document is on the freelist, as a fraction of its pages and in bytes.
+   * These PRAGMAs read the file header rather than scanning, so this is cheap at any size.
+   */
+  public async getFreelistStats(): Promise<{ freeRatio: number, freeBytes: number }> {
+    const pageCount = (await this.get("PRAGMA page_count"))?.page_count;
+    const freeCount = (await this.get("PRAGMA freelist_count"))?.freelist_count ?? 0;
+    const pageSize = (await this.get("PRAGMA page_size"))?.page_size ?? 0;
+    if (!pageCount) { return { freeRatio: 0, freeBytes: 0 }; }
+    return { freeRatio: freeCount / pageCount, freeBytes: freeCount * pageSize };
+  }
+
+  /**
+   * VACUUM the document if there is enough space to reclaim to justify it, then push the
+   * result. Once a VACUUM has run the push is not optional, since it changes the file's
+   * checksum, and the next open would otherwise discard the local copy and download the
+   * document again.
+   *
+   * The decision is based on the freelist, which holds the wholly freed pages that bulk
+   * deletion leaves behind, such as pruning action history or dropping a large table. A
+   * busy document reuses those pages, while one that has shrunk for good keeps them. It
+   * is not an estimate of what a VACUUM would save, since the freelist cannot see
+   * partially filled pages, but SQLite reuses those anyway.
    */
   public async vacuum(): Promise<void> {
+    if (!Deps.VACUUM_ON_CLOSE) { return; }
     const db = this._getDB();
 
     const initSize = await this.storageManager.getFsFileSize(this.docName);
-    log.rawInfo("Start Vacuum of doc ", { docId: this.docName });
-    await db.vacuum();
-    const size = await this.storageManager.getFsFileSize(this.docName);
-    if (size <= initSize * (1 - SHRINK_RATIO_FOR_PUSH)) {
-      log.rawInfo("Mark doc as changed because vacuuming saved more space than the minimal ratio.", {
+    const { freeRatio, freeBytes } = await this.getFreelistStats();
+    const threshold = Math.min(
+      Math.max(Math.floor(initSize * Deps.MIN_FREE_RATIO_FOR_VACUUM), Deps.FLOOR_FREE_BYTES_FOR_VACUUM),
+      Deps.CEIL_FREE_BYTES_FOR_VACUUM,
+    );
+    if (freeBytes < threshold) {
+      log.rawInfo("Skipping Vacuum of doc, nothing worth reclaiming", {
         docId: this.docName,
-        minimalRatio: SHRINK_RATIO_FOR_PUSH,
+        threshold,
+        freeRatio,
+        freeBytes,
         initSize,
-        currentSize: size,
       });
+      return;
+    }
+    log.rawInfo("Start Vacuum of doc", { docId: this.docName });
+    try {
+      await db.vacuum();
+    } finally {
+      // vacuum() can reject after the file has already been rewritten, so mark it changed
+      // regardless. If it wasn't rewritten, the push finds the checksum unchanged and skips
+      // the upload.
       this._cachedDataSize = null;
       this.storageManager.markAsChanged(this.docName);
     }
+    log.rawInfo("Mark doc as changed because vacuuming rewrote it.", {
+      docId: this.docName,
+      freeRatio,
+      freeBytes,
+      initSize,
+      currentSize: await this.storageManager.getFsFileSize(this.docName).catch(() => null),
+    });
   }
 
   public async getPluginDataItem(pluginId: string, key: string): Promise<any> {
@@ -1712,8 +1774,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
   private async _markAsChanged<T>(promise: Promise<T>): Promise<T> {
     try {
       return await promise;
-    }
-    finally {
+    } finally {
       this._cachedDataSize = null;
       this.storageManager.markAsChanged(this.docName);
     }
@@ -1728,8 +1789,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
       this._db = await SQLiteDB.openDB(this.docPath, DocStorage.docStorageSchema, mode, hooks);
       log.debug("DB %s open successfully", this.docName);
       return this._db.getMigrationVersion();
-    }
-    catch (err) {
+    } catch (err) {
       log.debug("DB %s open error: %s", this.docName, err);
       throw err;
     }
@@ -1741,8 +1801,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
   private async _applyMaybeBulkUpdateOrAddSql(sql: string, sqlParams: any[][]): Promise<void> {
     if (sqlParams.length === 1) {
       await this.run(sql, ...sqlParams[0]);
-    }
-    else {
+    } else {
       const stmt = await this.prepare(sql);
       for (const param of sqlParams) {
         await stmt.run(...param);
@@ -1864,8 +1923,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
     if (!this._db) {
       if (this._db === undefined) {
         throw new Error("Tried to use DocStorage database before it was opened");
-      }
-      else {
+      } else {
         throw new Error("Tried to use DocStorage database after it was closed");
       }
     }
@@ -1914,8 +1972,7 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
       const params = query.where?.params || [];
       try {
         return await db.allMarshal(sql, ...params);
-      }
-      finally {
+      } finally {
         await Promise.all(tableNames.map(tableName => db.exec(`DROP TABLE ${tableName}`)));
       }
     });
@@ -1981,13 +2038,11 @@ export class DocStorage implements ISQLiteDB, OnDemandStorage {
     // fails.
     try {
       await db.run("INSERT INTO _gristsys_Files (ident) VALUES (?)", fileIdent);
-    }
-    catch (err) {
+    } catch (err) {
       // If UNIQUE constraint failed, this ident must already exist.
       if (/^(SQLITE_CONSTRAINT: )?UNIQUE constraint failed/.test(err.message)) {
         return false;
-      }
-      else {
+      } else {
         throw err;
       }
     }

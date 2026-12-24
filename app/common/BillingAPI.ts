@@ -2,6 +2,7 @@ import { BaseAPI, IOptions } from "app/common/BaseAPI";
 import { TEAM_FREE_PLAN } from "app/common/Features";
 import { FullUser } from "app/common/LoginSessionAPI";
 import { StringUnion } from "app/common/StringUnion";
+import { UpgradePlacement } from "app/common/Telemetry";
 import { addCurrentOrgToPath } from "app/common/urlUtils";
 import { BillingAccount, ManagerDelta, OrganizationWithoutAccessInfo } from "app/common/UserAPI";
 
@@ -129,6 +130,7 @@ export interface IBillingSubscription {
   lastChargeError?: string;    // The last charge error, if any, to show in case of a bad status.
   lastChargeTime?: number;     // The time of the last charge attempt.
   limit?: ILimit | null;
+  apiLimit?: ILimit | null;    // How many api calls the plan allows per month, if it sets a limit.
   balance?: number;            // The balance of the account.
 
   // Current product name. Even if not paid or not in good standing.
@@ -142,7 +144,7 @@ export interface IBillingSubscription {
 export interface ILimit {
   limitValue: number;
   currentUsage: number;
-  type: string; // Limit type, for now only assistant is supported.
+  type: string; // Limit type, either assistant or apiCallsPerMonth.
   price: number; // If this is 0, it means it is a free plan.
 }
 
@@ -196,10 +198,10 @@ export interface PlanSelection {
   priceId?: string; // stripe id of the price
   offerId?: string; // stripe id of the offer
   count?: number;   // number of units for the plan (suggested as it might be different).
+  placement?: UpgradePlacement; // the UI element whose upgrade prompt led to this plan selection.
 }
 
 export interface BillingAPI {
-  isDomainAvailable(domain: string): Promise<boolean>;
   getPlans(plan?: PlanSelection): Promise<IBillingPlan[]>;
   getSubscription(): Promise<IBillingSubscription>;
   getBillingAccount(): Promise<FullBillingAccount>;
@@ -229,13 +231,6 @@ export interface BillingAPI {
 export class BillingAPIImpl extends BaseAPI implements BillingAPI {
   constructor(private _homeUrl: string, options: IOptions = {}) {
     super(options);
-  }
-
-  public async isDomainAvailable(domain: string): Promise<boolean> {
-    return this.requestJson(`${this._url}/api/billing/domain`, {
-      method: "POST",
-      body: JSON.stringify({ domain }),
-    });
   }
 
   public async getPlans(plan?: PlanSelection): Promise<IBillingPlan[]> {
@@ -276,9 +271,7 @@ export class BillingAPIImpl extends BaseAPI implements BillingAPI {
     });
   }
 
-  public async createTeam(name: string, domain: string, plan: {
-    product?: string, priceId?: string, count?: number
-  }, next?: string): Promise<{
+  public async createTeam(name: string, domain: string, plan: PlanSelection, next?: string): Promise<{
     checkoutUrl?: string,
     orgUrl?: string,
   }> {

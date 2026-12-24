@@ -18,8 +18,7 @@ export type Role = NonMemberRole | "members";
 export function getEffectiveRole(role: Role | null): BasicRole | null {
   if (role === GUEST || role === MEMBER) {
     return VIEWER;
-  }
-  else {
+  } else {
     return role;
   }
 }
@@ -84,6 +83,14 @@ export function getStrongestRole<T extends Role | null>(...args: T[]): T {
  */
 export function getWeakestRole<T extends Role | null>(...args: T[]): T {
   return getFirstMatchingRole(roleOrder.slice().reverse(), args);
+}
+
+/**
+ * Returns true if `have` is at least as permissive as `needed`.
+ * Null for have never satisfies a non-null needed; null for needed is always satisfied.
+ */
+export function roleAtLeast(have: Role | null, needed: Role | null): boolean {
+  return getStrongestRole(have, needed) === have;
 }
 
 // Returns which of the `anyOf` args comes first in `array`. Helper for getStrongestRole

@@ -94,16 +94,17 @@ describe("Fork", function() {
             if (mode === "anonymous") {
               visitedSites = ["@Guest"];
               await personal.anon.login();
-            }
-            else {
+            } else {
               visitedSites = ["Test Grist", `@${personal.name}`];
               await personal.login();
             }
             const anonApi = personal.anon.createHomeApi();
             const activeApi = (mode === "anonymous") ? anonApi : api;
             const id = await (content === "empty" ? activeApi.newUnsavedDoc() :
-              activeApi.importUnsavedDoc(Buffer.from("A,B\n999,2\n"),
-                { filename: "foo.csv" }));
+              activeApi.importUnsavedDoc({
+                contents: new Blob([Buffer.from("A,B\n999,2\n")]),
+                name: "foo.csv",
+              }));
             await personal.loadDoc(`/doc/${id}`);
             await gu.dismissWelcomeTourIfNeeded();
             await gu.toggleSidePanel("left", "open");
@@ -115,8 +116,7 @@ describe("Fork", function() {
             assert.include(visitedSites, await driver.find(".test-dm-org").getText());
             if (content === "imported") {
               assert.equal(await gu.getCell({ rowNum: 1, col: 0 }).getText(), "999");
-            }
-            else {
+            } else {
               assert.equal(await gu.getCell({ rowNum: 1, col: 0 }).getText(), "");
             }
             // editing should work
@@ -351,13 +351,17 @@ describe("Fork", function() {
         // Check others without view access to trunk cannot see fork
         await team.user("user2").login();
         await driver.get(forkUrl);
-        assert.match(await driver.findWait(".test-error-header", 2000).getText(), /Access denied/);
-        assert.equal(await driver.find(".test-dm-logo").isDisplayed(), true);
+        await gu.waitToPass(async () => {
+          assert.match(await driver.findWait(".test-error-header", 2000).getText(), /Access denied/);
+          assert.equal(await driver.find(".test-dm-logo").isDisplayed(), true);
+        });
 
         await server.removeLogin();
         await driver.get(forkUrl);
-        assert.match(await driver.findWait(".test-error-header", 2000).getText(), /Access denied/);
-        assert.equal(await driver.find(".test-dm-logo").isDisplayed(), true);
+        await gu.waitToPass(async () => {
+          assert.match(await driver.findWait(".test-error-header", 2000).getText(), /Access denied/);
+          assert.equal(await driver.find(".test-dm-logo").isDisplayed(), true);
+        });
       });
 
       it("fails to create forks with inconsistent user id", async function() {
@@ -379,8 +383,10 @@ describe("Fork", function() {
         // new doc user2 has no access granted via the doc, or
         // workspace, or org).
         await altSession.loadDoc(`/doc/new~${forkId}~${userId}`, { wait: false });
-        assert.match(await driver.findWait(".test-error-header", 2000).getText(), /Access denied/);
-        assert.equal(await driver.find(".test-dm-logo").isDisplayed(), true);
+        await gu.waitToPass(async () => {
+          assert.match(await driver.findWait(".test-error-header", 2000).getText(), /Access denied/);
+          assert.equal(await driver.find(".test-dm-logo").isDisplayed(), true);
+        });
 
         // Same, but as an anonymous user.
         const anonSession = await altSession.anon.login();
@@ -390,8 +396,10 @@ describe("Fork", function() {
 
         // A new doc cannot be created either (because of access mismatch).
         await altSession.loadDoc(`/doc/new~${forkId}~${userId}`, { wait: false });
-        assert.match(await driver.findWait(".test-error-header", 2000).getText(), /Access denied/);
-        assert.equal(await driver.find(".test-dm-logo").isDisplayed(), true);
+        await gu.waitToPass(async () => {
+          assert.match(await driver.findWait(".test-error-header", 2000).getText(), /Access denied/);
+          assert.equal(await driver.find(".test-dm-logo").isDisplayed(), true);
+        });
 
         // Now as a user who *is* allowed to create the fork.
         // But doc forks cannot be casually created this way anymore, so it still doesn't work.
@@ -445,7 +453,7 @@ describe("Fork", function() {
         const forkUrl = await driver.getCurrentUrl();
         assert.equal(await driver.findWait(".test-unsaved-tag", 4000).isPresent(), true);
 
-        await driver.executeScript("history.back()");
+        await gu.goBack();
         await gu.waitForUrl(/\/m\/fork/);
         assert.equal(await driver.getCurrentUrl(), initialUrl);
         await gu.waitForDocToLoad();
@@ -489,7 +497,7 @@ describe("Fork", function() {
         await gu.waitForUrl(/~/);
 
         // navigate back history
-        await driver.navigate().back();
+        await gu.goBack();
         await gu.waitForDocToLoad();
 
         // check number of entries in add new menu are the same
@@ -497,11 +505,14 @@ describe("Fork", function() {
 
         // helper that get the number of items in the add new menu
         async function getAddNewEntryCount() {
-          await driver.find(".test-dp-add-new").click();
-          const items = await driver.findAll(".grist-floating-menu li", e => e.getText());
-          assert.include(items, "Import from file");
+          await gu.openDocImportMenu();
+          let items: string[];
+          await gu.waitToPass(async () => {
+            items = await driver.findAll(".grist-floating-menu li", e => e.getText());
+            assert.include(items, "File");
+          }, 1000);
           await driver.sendKeys(Key.ESCAPE);
-          return items.length;
+          return items!.length;
         }
       });
 
@@ -579,7 +590,7 @@ describe("Fork", function() {
 
         // check Replace Original gives expected button, and press it.
         await driver.find(".test-tb-share").click();
-        await driver.find(".test-replace-original").click();
+        await driver.findWait(".test-replace-original", 1000).click();
         let confirmButton = driver.findWait(".test-modal-confirm", 3000);
         assert.equal(await confirmButton.getText(), "Update");
         await confirmButton.click();
@@ -600,7 +611,7 @@ describe("Fork", function() {
         assert.equal(await driver.findWait(".test-unsaved-tag", 4000).isPresent(), true);
         // check Replace Original gives a scarier button, and press it anyway.
         await driver.find(".test-tb-share").click();
-        await driver.find(".test-replace-original").click();
+        await driver.findWait(".test-replace-original", 1000).click();
         confirmButton = driver.findWait(".test-modal-confirm", 3000);
         assert.equal(await confirmButton.getText(), "Overwrite");
         await confirmButton.click();
@@ -615,7 +626,7 @@ describe("Fork", function() {
         assert.equal(await driver.findWait(".test-unsaved-tag", 4000).isPresent(), true);
         // check Replace Original mentions that the document is the same as the trunk.
         await driver.find(".test-tb-share").click();
-        await driver.find(".test-replace-original").click();
+        await driver.findWait(".test-replace-original", 1000).click();
         confirmButton = driver.findWait(".test-modal-confirm", 3000);
         assert.equal(await confirmButton.getText(), "Update");
         assert.match(await driver.find(".test-modal-dialog").getText(),
@@ -648,14 +659,13 @@ describe("Fork", function() {
           // check Replace Original does not let us proceed because we don't have
           // editing rights on trunk.
           await driver.find(".test-tb-share").click();
-          assert.equal(await driver.find(".test-replace-original").matches(".disabled"), true);
+          assert.equal(await driver.findWait(".test-replace-original", 1000).matches('[aria-disabled="true"]'), true);
           // Clicking the disabled element does nothing.
           await driver.find(".test-replace-original").click();
           assert.equal(await gu.findOpenMenu().isDisplayed(), true);
           await assert.isRejected(driver.findWait(".test-modal-dialog", 500), /Waiting for element/);
           await gu.refreshDismiss();
-        }
-        finally {
+        } finally {
           await api.updateDocPermissions(doc.id, { users: { [altSession.email]: null } });
         }
       });

@@ -23,16 +23,16 @@
  */
 
 import { GristWSConnection } from "app/client/components/GristWSConnection";
-import * as dispose from "app/client/lib/dispose";
 import * as log from "app/client/lib/log";
 import { ApiError } from "app/common/ApiError";
-import { CommRequest, CommResponse, CommResponseBase, CommResponseError, ValidEvent } from "app/common/CommTypes";
+import {
+  CommClientConnect, CommRequest, CommResponse, CommResponseBase, CommResponseError, ValidEvent,
+} from "app/common/CommTypes";
+import { DisposableWithEvents } from "app/common/DisposableWithEvents";
 import { UserAction } from "app/common/DocActions";
 import { DocListAPI, OpenDocOptions, OpenLocalDocResult } from "app/common/DocListAPI";
 import { GristServerAPI } from "app/common/GristServerAPI";
 import { getInitialDocAssignment } from "app/common/urlUtils";
-
-import { Events as BackboneEvents } from "backbone";
 
 /**
  * A request that is currently being processed.
@@ -47,6 +47,8 @@ export interface CommRequestInFlight {
   methodName: string;
   requestMsg: string;
   sent: boolean;
+  // Which connection it went out on; only that one can say what became of it.
+  sentOn: GristWSConnection | null;
 }
 
 function isCommResponseError(msg: CommResponse | CommResponseError): msg is CommResponseError {
@@ -57,30 +59,16 @@ function isCommResponseError(msg: CommResponse | CommResponseError): msg is Comm
  * Comm object provides the interfaces to communicate with the server.
  * Each method that calls to the server returns a promise for the response.
  */
-export class Comm extends dispose.Disposable implements GristServerAPI, DocListAPI {
+export class Comm extends DisposableWithEvents implements GristServerAPI, DocListAPI {
   // methods defined by GristServerAPI
-  public logout = this._wrapMethod("logout");
-  public updateProfile = this._wrapMethod("updateProfile");
-  public getDocList = this._wrapMethod("getDocList");
-  public createNewDoc = this._wrapMethod("createNewDoc");
-  public importSampleDoc = this._wrapMethod("importSampleDoc");
-  public importDoc = this._wrapMethod("importDoc");
-  public deleteDoc = this._wrapMethod("deleteDoc");
   // openDoc has special definition below
-  public renameDoc = this._wrapMethod("renameDoc");
   public getConfig = this._wrapMethod("getConfig");
   public updateConfig = this._wrapMethod("updateConfig");
   public showItemInFolder = this._wrapMethod("showItemInFolder");
-  public getBasketTables = this._wrapMethod("getBasketTables");
-  public embedTable = this._wrapMethod("embedTable");
   public reloadPlugins = this._wrapMethod("reloadPlugins");
 
   public pendingRequests: Map<number, CommRequestInFlight>;
   public nextRequestNumber: number = 0;
-
-  protected listenTo: BackboneEvents["listenTo"];            // set by Backbone
-  protected trigger: BackboneEvents["trigger"];              // set by Backbone
-  protected stopListening: BackboneEvents["stopListening"];  // set by Backbone
 
   // This is a map from docId to the connection for the server that manages
   // that docId.  In classic Grist, which doesn't have fixed docIds or multiple
@@ -90,9 +78,10 @@ export class Comm extends dispose.Disposable implements GristServerAPI, DocListA
   private _singleWorkerMode: boolean = getInitialDocAssignment() === null;  // is this classic Grist?
   private _reportError?: (err: Error) => void;  // optional callback for errors
 
-  public create(reportError?: (err: Error) => void) {
+  constructor(reportError?: (err: Error) => void) {
+    super();
     this._reportError = reportError;
-    this.autoDisposeCallback(() => {
+    this.onDispose(() => {
       for (const connection of this._connections.values()) { connection.dispose(); }
       this._connections.clear();
     });
@@ -261,6 +250,7 @@ export class Comm extends dispose.Disposable implements GristServerAPI, DocListA
         methodName,
         requestMsg,
         sent,
+        sentOn: sent ? connection : null,
       });
     });
   }
@@ -276,7 +266,7 @@ export class Comm extends dispose.Disposable implements GristServerAPI, DocListA
     if (this._singleWorkerMode) { docId = null; }
     if (docId === null) {
       if (this._connections.size > 0) {
-        return this._connections.values().next().value;
+        return this._connections.values().next().value!;
       }
       throw new Error("no connection available");
     }
@@ -346,27 +336,24 @@ export class Comm extends dispose.Disposable implements GristServerAPI, DocListA
               (message.shouldFork ? ` (should fork)` : ""));
             this._reportError?.(err);
             r.reject(err);
-          }
-          else {
+          } else {
             log.debug(`Comm response #${reqId} ${r.methodName} OK`);
             r.resolve(message.data);
           }
-        }
-        finally {
+        } finally {
           this.pendingRequests.delete(reqId);
         }
-      }
-      else {
+      } else {
         log.warn("Comm: Response to unknown reqId " + reqId);
       }
-    }
-    else {
+    } else {
       if (message.type === "clientConnect") {
-        // Reject or re-send any pending requests as appropriate in the order in which they were
-        // added to the pendingRequests map.
+        // Wait for, re-send, or reject any pending requests as appropriate, in the order in which
+        // they were added to the pendingRequests map.
+        const reconnected = this._connections.get(docId) ?? null;
         for (const [id, req] of this.pendingRequests) {
           if (reqMatchesConnection(req.docId, docId)) {
-            this._resendPendingRequest(id, req);
+            this._resendPendingRequest(id, req, message, reconnected);
           }
         }
       }
@@ -375,28 +362,45 @@ export class Comm extends dispose.Disposable implements GristServerAPI, DocListA
       if (ValidEvent.guard(message.type)) {
         log.debug("Comm: Triggering event " + message.type);
         this.trigger(message.type, message);
-      }
-      else {
+      } else {
         log.warn("Comm: Server message of unknown type " + message.type);
       }
     }
   }
 
-  private _resendPendingRequest(reqId: number, r: CommRequestInFlight) {
+  private _resendPendingRequest(reqId: number, r: CommRequestInFlight, connectMsg: CommClientConnect,
+    reconnected: GristWSConnection | null) {
     let error = null;
     const connection = this._connection(r.docId);
-    if (r.sent) {
-      // If we sent a request, and reconnected before getting a response, we don't know what
-      // happened. The safer choice is to reject the request.
-      error = "interrupted by reconnect";
+
+    // lastReceivedReqId speaks only for requests that went out on the connection being resumed.
+    // Ids come from one counter shared by every connection on the page, and are handed out when a
+    // request is made rather than when it is sent, so one we sent elsewhere, or have not sent at
+    // all, can be numbered below it too.
+    const { lastReceivedReqId } = connectMsg;
+    const serverSpeaksForThis = r.sent && r.sentOn === reconnected && !connectMsg.needReload &&
+      lastReceivedReqId !== undefined;
+
+    if (serverSpeaksForThis && typeof lastReceivedReqId === "number" && reqId <= lastReceivedReqId) {
+      // The server has it, so wait rather than ask again. Safe because a response prepared while
+      // the socket was down is replayed as a missed message, and if any were lost the server sets
+      // needReload, ruled out above.
+      log.debug("Comm: req #" + reqId + " " + r.methodName + " survived the reconnect");
+      return;
     }
-    else if (r.clientId !== null && r.clientId !== connection.clientId) {
+
+    if (r.clientId !== null && r.clientId !== connection.clientId) {
       // If we are waiting to send this request for a particular clientId, but clientId changed.
       error = "pending with outdated clientId";
-    }
-    else {
-      // Waiting to send the request, and clientId is fine: go ahead and send it.
+    } else if (r.sent && !serverSpeaksForThis) {
+      // We sent it, and reconnected without learning whether it arrived. The safer choice is to
+      // reject it.
+      error = "interrupted by reconnect";
+    } else {
+      // Never sent, or the server read past it without seeing it: either way it has had no
+      // effect yet.
       r.sent = connection.send(r.requestMsg);
+      r.sentOn = r.sent ? connection : null;
     }
     if (error) {
       log.warn("Comm: Rejecting req #" + reqId + " " + r.methodName + ": " + error);
@@ -409,8 +413,6 @@ export class Comm extends dispose.Disposable implements GristServerAPI, DocListA
     return this._makeRequest.bind(this, null, null, name);
   }
 }
-
-Object.assign(Comm.prototype, BackboneEvents);
 
 function reqMatchesConnection(reqDocId: string | null, connDocId: string | null) {
   return reqDocId === connDocId || !reqDocId || !connDocId;

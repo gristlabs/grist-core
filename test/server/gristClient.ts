@@ -35,11 +35,22 @@ export class GristClient {
   private _docData?: DocData;  // accumulate tabular info like a real client.
   private _consumer: () => void;
   private _ignoreTrivialActions: boolean = false;
+  private _ignorePresenceUpdates: boolean = false;
+  private _sawClientConnect: boolean = false;
 
   constructor(public ws: GristClientSocket) {
     ws.onmessage = (data: string) => {
       const msg = pick(JSON.parse(data),
         ["reqId", "error", "errorCode", "data", "type", "docFD"]);
+      if (this._ignorePresenceUpdates && msg.type === "docUserPresenceUpdate") {
+        return;
+      }
+      // The server repeats clientConnect 250ms after connecting (see Client.sendConnectMessage).
+      // Skip the repeat, as the browser client does.
+      if (msg.type === "clientConnect") {
+        if (this._sawClientConnect) { return; }
+        this._sawClientConnect = true;
+      }
       if (this._ignoreTrivialActions && msg.type === "docUserAction" &&
         msg.data?.actionGroup?.internal === true &&
         msg.data?.docActions?.length === 0) {
@@ -67,6 +78,10 @@ export class GristClient {
   // message can be awkward. Call this method to ignore it.
   public ignoreTrivialActions() {
     this._ignoreTrivialActions = true;
+  }
+
+  public ignorePresenceUpdates() {
+    this._ignorePresenceUpdates = true;
   }
 
   public flush() {
@@ -131,7 +146,7 @@ export class GristClient {
     return this.send("ping");
   }
 
-  // Helper to read the next docUserAction ignoring anything else (e.g. a duplicate clientConnect).
+  // Helper to read the next docUserAction ignoring anything else.
   public async readDocUserAction(): Promise<DocAction[]> {
     while (true) {
       const msg = await this.readMessage();
@@ -182,8 +197,7 @@ export async function openClient(server: FlexServer, email: string, org: string,
       await scopedSession.updateUserProfile({} as any, profile);
     }
     headers.Cookie = cookie;
-  }
-  else {
+  } else {
     headers[emailHeader] = email;
   }
   const ws = new GristClientSocket("ws://localhost:" + server.getOwnPort() + `/o/${org}`, {

@@ -211,12 +211,10 @@ class WebhookExternalTable implements IExternalTable {
           const webhookId = await this._addWebhook(rec);
           values.webhookId = webhookId;
           notes.push("Added");
-        }
-        catch (e) {
+        } catch (e) {
           notes.push("Incomplete" + " | " + this._getErrorString(e).replace(/^Error: /, "").replace("\n", " | "));
         }
-      }
-      else {
+      } else {
         notes.push("Updated");
       }
       if (!values.status) {
@@ -256,8 +254,7 @@ class WebhookExternalTable implements IExternalTable {
         actions.push(
           ["UpdateRecord", this.name, rowId, values],
         );
-      }
-      else {
+      } else {
         actions.push(
           ["AddRecord", this.name, null, values],
         );
@@ -476,15 +473,14 @@ function _prepareWebhookInitialActions(tableId: string): DocAction[] {
  */
 function _mapWebhookValues(webhookSummary: UIWebhookSummary): Partial<WebhookSchemaType> {
   const fields = webhookSummary.fields;
-  const { eventTypes, watchedColIdsText } = fields;
-  const watchedColIds = watchedColIdsText ?
-    watchedColIdsText.split(";").filter(colId => colId.trim() !== "") :
-    [];
+  const { eventTypes, watchedColIdsText = "" } = fields;
+  const safeEventTypes = Array.isArray(eventTypes) ? eventTypes : [];
+  const watchedColIds = watchedColIdsText.split(";").filter(colId => colId.trim() !== "");
   return {
     ...fields,
     webhookId: webhookSummary.id,
     status: JSON.stringify(webhookSummary.usage),
-    eventTypes: [GristObjCode.List, ...eventTypes],
+    eventTypes: [GristObjCode.List, ...safeEventTypes],
     watchedColIds: [GristObjCode.List, ...watchedColIds],
   };
 }

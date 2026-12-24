@@ -14,7 +14,13 @@ FROM node:22-trixie AS prod-builder
 
 # Install all node dependencies.
 WORKDIR /grist
+
+# Extensions are supplied via the `ext` build-context (and installed explicitly
+# below), so skip the `postinstall` hook.
+ENV GRIST_SKIP_EXT_AUTOSETUP=1
+
 COPY package.json yarn.lock /grist/
+COPY buildtools/install_edition.sh /grist/buildtools/install_edition.sh
 RUN \
   yarn install --prod --frozen-lockfile --verbose --network-timeout 600000
 
@@ -43,11 +49,15 @@ COPY test/chai-as-promised.js /grist/test/chai-as-promised.js
 COPY app /grist/app
 COPY stubs /grist/stubs
 COPY buildtools /grist/buildtools
-# Copy locales files early. During build process they are validated.
-COPY static/locales /grist/static/locales
-RUN WEBPACK_EXTRA_MODULE_PATHS=/node_modules yarn run build:prod
+# Copy resource files early. During build process they are validated.
+COPY assets /grist/assets
+# Channel/commit are only set on tagged releases.
+ARG GRIST_BUILD_CHANNEL=
+ARG GRIST_BUILD_COMMIT=
+RUN GRIST_BUILD_CHANNEL=${GRIST_BUILD_CHANNEL} GRIST_BUILD_COMMIT=${GRIST_BUILD_COMMIT} \
+ WEBPACK_EXTRA_MODULE_PATHS=/node_modules yarn run build:prod
 # We don't need them anymore, they will by copied to the final image.
-RUN rm -rf /grist/static/locales
+RUN rm -rf /grist/assets
 
 
 # Prepare material for optional pyodide sandbox
@@ -88,6 +98,7 @@ FROM docker.io/gristlabs/gvisor-unprivileged:buster AS sandbox
 FROM node:22-trixie-slim
 
 ARG GRIST_ALLOW_AUTOMATIC_VERSION_CHECKING=false
+ARG GRIST_EXT_FULL_EDITION_BASE_URL=https://grist-static.com/grist-full-edition
 
 # Install curl for docker healthchecks, libexpat1 and libsqlite3-0 for python3
 # library binary dependencies, and procps for managing gvisor processes.
@@ -129,6 +140,7 @@ COPY bower_components /grist/bower_components
 COPY sandbox /grist/sandbox
 COPY plugins /grist/plugins
 COPY static /grist/static
+COPY assets /grist/assets
 
 # Make optional pyodide sandbox available
 COPY --from=builder /grist/sandbox/pyodide /grist/sandbox/pyodide
@@ -154,13 +166,6 @@ WORKDIR /grist
 #   docker run -p 8484:8484 -it <image>
 # Variables will need to be overridden for other setups.
 #
-# GRIST_SANDBOX_FLAVOR is set to unsandboxed by default, because it
-# appears that the services people use to run docker containers have
-# a wide variety of security settings and the functionality needed for
-# sandboxing may not be possible in every case. For default docker
-# settings, you can get sandboxing as follows:
-#   docker run --env GRIST_SANDBOX_FLAVOR=gvisor -p 8484:8484 -it <image>
-#
 # "NODE_OPTIONS=--no-deprecation" is set because there is a punycode
 # deprecation nag that is relevant to developers but not to users.
 # TODO: upgrade package.json to avoid using all package versions
@@ -175,22 +180,20 @@ WORKDIR /grist
 ENV \
   GRIST_ORG_IN_PATH=true \
   GRIST_HOST=0.0.0.0 \
-  GRIST_SINGLE_PORT=true \
   GRIST_SERVE_SAME_ORIGIN=true \
   GRIST_DATA_DIR=/persist/docs \
   GRIST_INST_DIR=/persist \
   GRIST_SESSION_COOKIE=grist_core \
   GRIST_ALLOW_AUTOMATIC_VERSION_CHECKING=${GRIST_ALLOW_AUTOMATIC_VERSION_CHECKING} \
+  GRIST_EXT_FULL_EDITION_BASE_URL=${GRIST_EXT_FULL_EDITION_BASE_URL} \
   GVISOR_FLAGS="-unprivileged -ignore-cgroups" \
-  GRIST_SANDBOX_FLAVOR=unsandboxed \
-  NODE_OPTIONS="--no-deprecation" \
+  NODE_OPTIONS="--no-deprecation --disable-proto=delete" \
   NODE_ENV=production \
   TYPEORM_DATABASE=/persist/home.sqlite3
 
 EXPOSE 8484
 
-# When run without any arguments, we run the Grist server within
-# a simple supervisor.
+# When run without any arguments, we run the Grist server directly.
 # When arguments are supplied they are treated as a command to run,
 # as is default for docker. We arrange to have a "cli" command that
 # is the same as "yarn cli" run from the source code repo.
@@ -200,4 +203,4 @@ EXPOSE 8484
 #  --json "select * from _gristsys_ActionHistory"
 
 ENTRYPOINT ["./sandbox/docker_entrypoint.sh"]
-CMD ["node", "./sandbox/supervisor.mjs"]
+CMD ["./sandbox/run.sh"]

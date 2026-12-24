@@ -1,7 +1,13 @@
+import { InstallPrefs } from "app/common/Install";
+import { InstallPrefsWithSources } from "app/common/InstallAPI";
 import { Activation } from "app/gen-server/entity/Activation";
 import { HomeDBManager } from "app/gen-server/lib/homedb/HomeDBManager";
 import { makeId } from "app/server/lib/idUtils";
+import { getTelemetryPrefs } from "app/server/lib/Telemetry";
 
+import * as crypto from "crypto";
+
+import omit from "lodash/omit";
 import pick from "lodash/pick";
 import { EntityManager } from "typeorm";
 
@@ -27,14 +33,20 @@ export class ActivationsManager {
       if (!activation) {
         activation = manager.create(Activation);
         activation.id = makeId();
-        activation.prefs = { checkForLatestVersion: true };
+        activation.prefs = {
+          checkForLatestVersion: true,
+          envVars: {
+            GRIST_BOOT_KEY: crypto.randomBytes(12).toString("hex"),
+            GRIST_IN_SERVICE: "false",
+          },
+        };
         await activation.save();
       }
       return activation;
     });
   }
 
-  public async setKey(key: string, transaction?: EntityManager): Promise<void> {
+  public async setKey(key: string | null, transaction?: EntityManager): Promise<void> {
     await this._updateActivation((activation) => {
       activation.key = key;
     }, transaction);
@@ -67,15 +79,13 @@ export class ActivationsManager {
             return sub
               .where("o.owner_id = u.id")
               .andWhere("u.id NOT IN (:...excludedUsers)", { excludedUsers });
-          }
-          else if (process.env.GRIST_SINGLE_ORG) {
+          } else if (process.env.GRIST_SINGLE_ORG) {
             // Count users of this single org.
             return sub
               .where("o.owner_id IS NULL")
               .andWhere("o.domain = :domain", { domain: process.env.GRIST_SINGLE_ORG })
               .andWhere("u.id NOT IN (:...excludedUsers)", { excludedUsers });
-          }
-          else {
+          } else {
             // Count users of all teams except personal.
             return sub
               .where("o.owner_id IS NULL")
@@ -88,23 +98,55 @@ export class ActivationsManager {
   }
 
   /**
-   * Updates a key/value pair in the app env file stored in the activation record.
-   * TODO: Notify other servers that the env file has changed and they should refresh their copy of appSettings.
+   * Updates a key/value pair in the env vars stored in the activation record.
+   * TODO: Notify other servers that the env vars have changed and they should refresh their copy of appSettings.
    */
-  public async updateAppEnvFile(delta: Record<string, string | null>, transaction?: EntityManager) {
+  public async updateEnvVars(delta: Record<string, string | null>, transaction?: EntityManager) {
+    return this.updatePrefs({ envVars: delta }, transaction);
+  }
+
+  /**
+   * Returns all prefs with their sources, if applicable.
+   */
+  public async getPrefsWithSources(): Promise<InstallPrefsWithSources> {
+    const activation = await this.current();
+    const telemetryPrefs = await getTelemetryPrefs(this._db, activation);
+    return {
+      checkForLatestVersion: true,
+      ...activation.prefs,
+      telemetry: telemetryPrefs,
+    };
+  }
+
+  /**
+   * Updates the specified `prefs`.
+   */
+  public async updatePrefs(prefs: Partial<InstallPrefs>, transaction?: EntityManager): Promise<void> {
+    await this._updateActivation((activation) => {
+      const props = { prefs };
+      activation.checkProperties(props);
+      activation.updateFromProperties(props);
+    }, transaction);
+  }
+
+  /**
+   * Deletes the specified `prefs`.
+   *
+   * Returns the deleted prefs, excluding any that were not found.
+   */
+  public async deletePrefs(
+    prefs: (keyof InstallPrefs)[],
+    { transaction }: { transaction?: EntityManager } = {},
+  ): Promise<Partial<InstallPrefs>> {
     return await this._db.runInTransaction(transaction, async (manager) => {
       const activation = await this.current(manager);
       activation.prefs ??= {};
-      activation.prefs.envVars ??= {};
-      // For now we just support 1 key here, as this one is tested.
-      Object.assign(activation.prefs.envVars, pick(delta, "GRIST_LOGIN_SYSTEM_TYPE"));
-      // If any values are undefined or null, remove them.
-      for (const key of Object.keys(delta)) {
-        if (delta[key] === null || delta[key] === undefined) {
-          delete activation.prefs.envVars[key];
-        }
+      const deletedPrefs = pick(activation.prefs, prefs);
+      activation.prefs = omit(activation.prefs, prefs);
+      if (Object.keys(deletedPrefs).length > 0) {
+        await manager.save(activation);
       }
-      await manager.save(activation);
+      return deletedPrefs;
     });
   }
 

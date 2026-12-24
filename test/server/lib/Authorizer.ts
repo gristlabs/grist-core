@@ -42,6 +42,8 @@ async function activateServer(home: FlexServer, docManager: DocManager) {
   await home.addTelemetry();
   home.addAssistant();
   await home.addDoc();
+  home.addExtraHomeEndpoints();
+  home.addExtraDocEndpoints();
   home.addApiErrorHandlers();
   home.finalizeEndpoints();
   await home.finalizePlugins(null);
@@ -49,6 +51,15 @@ async function activateServer(home: FlexServer, docManager: DocManager) {
   serverUrl = home.getOwnUrl();
 }
 
+/**
+ * Count the number of sessions in the session store (whenever we use SQLite or Redis).
+ */
+function countSessions(flexServer: FlexServer = server): Promise<number> {
+  const store = flexServer["_sessionStore"];
+  return store.lengthAsync();
+}
+
+const anon = configForUser("Anonymous");
 const chimpy = configForUser("Chimpy");
 const charon = configForUser("Charon");
 
@@ -73,8 +84,7 @@ describe("Authorizer", function() {
       const docId = String(await dbManager.testGetId(docName));
       if (fixtureDoc) {
         await docTools.loadFixtureDocAs(fixtureDoc, docId);
-      }
-      else {
+      } else {
         await docTools.createDoc(docId);
       }
       docs[docName] = { id: docId };
@@ -152,6 +162,35 @@ describe("Authorizer", function() {
     assert.equal(resp.status, 404);
   });
 
+  it("does not generate sessions when using an API key to avoid polluting " +
+    "the store session needlessly", async function() {
+    const nbSessionsBefore = await countSessions();
+    const resp = await axios.get(`${serverUrl}/api/orgs`, chimpy);
+    const nbSessionsAfter = await countSessions();
+    assert.equal(resp.status, 200);
+    assert.equal(nbSessionsAfter, nbSessionsBefore, "No new session should have been created during the API call");
+  });
+
+  it("does not generate sessions when using a permit", async function() {
+    const permitKey = await server.getPermitStore().setPermit({ docId: docs.Bananas.id });
+    const nbSessionsBefore = await countSessions();
+    const resp = await axios.get(`${serverUrl}/api/docs/${docs.Bananas.id}/tables`, { headers: { Permit: permitKey } });
+    const nbSessionsAfter = await countSessions();
+    assert.equal(resp.status, 200);
+    assert.equal(nbSessionsAfter, nbSessionsBefore, "No new session should have been created during the permit call");
+  });
+
+  // This checks we create an altSessionID for Anonymous users. Useful in particular to give them
+  // rights through Access Rules.
+  it("does generate a session when calling the API as anonymous", async function() {
+    const nbSessionsBefore = await countSessions(server);
+    const resp = await axios.get(`${serverUrl}/api/orgs`, anon);
+
+    const nbSessionsAfter = await countSessions(server);
+    assert.equal(resp.status, 200);
+    assert.equal(nbSessionsAfter, nbSessionsBefore + 1, "A new session should have been created during the API call");
+  });
+
   it("websocket allows openDoc for viewer", async function() {
     const cli = await openClient(server, "chimpy@getgrist.com", "pr");
     cli.ignoreTrivialActions();
@@ -177,7 +216,7 @@ describe("Authorizer", function() {
     const cli = await openClient(server, "charon@getgrist.com", "nasa");
     cli.ignoreTrivialActions();
     assert.equal((await cli.readMessage()).type, "clientConnect");
-    const openDoc = await cli.openDocOnConnect("sampledocid_2");
+    const openDoc = await cli.send("openDoc", "sampledocid_2");
     assert.equal(openDoc.error, undefined);
     const nonce = uuidv4();
     const applyUserActions = await cli.send("applyUserActions",
@@ -196,7 +235,7 @@ describe("Authorizer", function() {
     const cli = await openClient(server, "chimpy@getgrist.com", "nasa");
     cli.ignoreTrivialActions();
     assert.equal((await cli.readMessage()).type, "clientConnect");
-    const openDoc = await cli.openDocOnConnect("sampledocid_2");
+    const openDoc = await cli.send("openDoc", "sampledocid_2");
     assert.equal(openDoc.error, undefined);
     const nonce = uuidv4();
     const applyUserActions = await cli.send("applyUserActions",
@@ -317,6 +356,7 @@ describe("Authorizer", function() {
         // But, oh no! Chimpy has been getting too greedy with the bananas,
         // so down comes the banhammer!
         sadChimpy.disabledAt = new Date();
+        sadChimpy.disabledReason = "Too many bananas";
         await sadChimpy.save();
 
         // No more bananas!
@@ -328,10 +368,22 @@ describe("Authorizer", function() {
         // Not even the home page is allowed!
         resp = await axios.get(`${serverUrl}/`, auth);
         assert.equal(resp.status, 403, "home page denied!");
-      }
-      finally {
+
+        // At least chimpy is told what the banhammer came down for.
+        resp = await axios.get(`${serverUrl}/o/pr/api/docs/${docId}`, auth);
+        assert.equal(resp.status, 403, "banana metadata denied!");
+        assert.equal(resp.data.error, "User is disabled (Reason: Too many bananas)");
+
+        // And when nothing was recorded, chimpy is told that much too.
+        sadChimpy.disabledReason = null;
+        await sadChimpy.save();
+        resp = await axios.get(`${serverUrl}/o/pr/api/docs/${docId}`, auth);
+        assert.equal(resp.status, 403, "banana metadata still denied!");
+        assert.equal(resp.data.error, "User is disabled (Reason: No reason provided)");
+      } finally {
         // It's okay, chimpy, you learned your lesson
         sadChimpy.disabledAt = null;
+        sadChimpy.disabledReason = null;
         await sadChimpy.save();
       }
 

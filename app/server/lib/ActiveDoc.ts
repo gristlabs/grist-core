@@ -4,7 +4,7 @@
  * change events.
  */
 
-import { ACLRuleCollection } from "app/common/ACLRuleCollection";
+import { ACLRuleCollection, getAclFacts } from "app/common/ACLRuleCollection";
 import {
   getEnvContent,
   LocalActionBundle,
@@ -34,14 +34,18 @@ import {
   PatchLog,
   PermissionDataWithExtraUsers,
   QueryResult,
-  ServerQuery,
+  ServerQuery, SyncRecord,
   TableFetchResult,
   TransformRule,
   VisibleUserProfile,
 } from "app/common/ActiveDocAPI";
 import { ApiError } from "app/common/ApiError";
 import {
-  AssistanceContextV1, AssistanceRequest, AssistanceResponse, isAssistanceRequestV2,
+  AssistanceContextV1,
+  AssistanceRequest,
+  AssistanceResponse,
+  AssistanceTraceEvent,
+  isAssistanceRequestV2,
 } from "app/common/Assistance";
 import { mapGetOrSet, MapWithTTL } from "app/common/AsyncCreate";
 import { AttachmentColumns, gatherAttachmentIds, getAttachmentColumns } from "app/common/AttachmentColumns";
@@ -59,7 +63,12 @@ import {
   UserAction,
 } from "app/common/DocActions";
 import { DocData } from "app/common/DocData";
-import { getDataLimitInfo, getDataLimitRatio, getSeverity } from "app/common/DocLimits";
+import {
+  DataLimitTransitions,
+  getDataLimitInfo,
+  getDataLimitRatio,
+  getSeverity,
+} from "app/common/DocLimits";
 import { DocSnapshots } from "app/common/DocSnapshot";
 import {
   DocState,
@@ -75,12 +84,14 @@ import {
   RowCounts,
 } from "app/common/DocUsage";
 import { normalizeEmail } from "app/common/emails";
+import { readOnlyError } from "app/common/ErrorWithCode";
 import { Features, Product } from "app/common/Features";
 import { isHiddenCol } from "app/common/gristTypes";
 import { commonUrls, parseUrlId } from "app/common/gristUrls";
 import { byteString, countIf, retryOnce, safeJsonParse, timeoutReached } from "app/common/gutil";
 import { InactivityTimer } from "app/common/InactivityTimer";
 import { Interval } from "app/common/Interval";
+import { KeyedOps } from "app/common/KeyedOps";
 import { APPROACHING_LIMIT_RATIO, getUsageRatio, LimitExceededError } from "app/common/Limits";
 import { normalizedDateTimeString } from "app/common/normalizedDateTimeString";
 import {
@@ -91,7 +102,8 @@ import {
 import * as roles from "app/common/roles";
 import { schema, SCHEMA_VERSION } from "app/common/schema";
 import { MetaRowRecord, SingleCell } from "app/common/TableData";
-import { TelemetryEvent, TelemetryMetadataByLevel } from "app/common/Telemetry";
+import { parseTableOptions } from "app/common/TableOptions";
+import { LimitStatus, TelemetryEvent, TelemetryMetadataByLevel } from "app/common/Telemetry";
 import { FetchUrlOptions, UploadResult } from "app/common/uploads";
 import {
   ANONYMOUS_USER_EMAIL,
@@ -100,15 +112,18 @@ import {
   CreatableArchiveFormats,
   DocReplacementOptions,
   Document as APIDocument,
+  ExpandTableOption,
   NEW_DOCUMENT_CODE,
+  UserAPIImpl,
 } from "app/common/UserAPI";
 import { convertFromColumn } from "app/common/ValueConverter";
 import { guessColInfo } from "app/common/ValueGuesser";
 import { parseUserAction } from "app/common/ValueParser";
 import { Document } from "app/gen-server/entity/Document";
 import { Share } from "app/gen-server/entity/Share";
+import { Sync } from "app/gen-server/entity/Sync";
 import { Scope } from "app/gen-server/lib/homedb/HomeDBManager";
-import { RecordWithStringId } from "app/plugin/DocApiTypes";
+import { ColumnMetadata, TableMetadata } from "app/plugin/DocApiTypes";
 import { ParseFileResult, ParseOptions } from "app/plugin/FileParserAPI";
 import { AccessTokenOptions, AccessTokenResult, GristDocAPI, UIRowId } from "app/plugin/GristAPI";
 import { ActionHistory } from "app/server/lib/ActionHistory";
@@ -121,13 +136,16 @@ import {
   create_tar_archive,
   create_zip_archive, unpackTarArchive,
 } from "app/server/lib/Archive";
+import { AssistanceTracker } from "app/server/lib/AssistanceTracker";
+import { AssistantDisabledError, getAssistantOrgConfig } from "app/server/lib/Assistant";
 import { getAndRemoveAssistantStatePermit } from "app/server/lib/AssistantStatePermit";
 import { AttachmentFileManager, MismatchedFileHashError } from "app/server/lib/AttachmentFileManager";
 import { IAttachmentStoreProvider } from "app/server/lib/AttachmentStoreProvider";
 import { AuditEventAction } from "app/server/lib/AuditEvent";
 import { RequestWithLogin } from "app/server/lib/Authorizer";
 import { Client } from "app/server/lib/Client";
-import { getChanges, getMetaTables } from "app/server/lib/DocApi";
+import { getChanges } from "app/server/lib/DocApi";
+import { getMetaTables } from "app/server/lib/DocApiUtils";
 import { DocClients } from "app/server/lib/DocClients";
 import { DEFAULT_CACHE_TTL, DocManager } from "app/server/lib/DocManager";
 import { DocPluginManager } from "app/server/lib/DocPluginManager";
@@ -136,6 +154,7 @@ import { createAttachmentsIndex, DocStorage, REMOVE_UNUSED_ATTACHMENTS_DELAY } f
 import { expandQuery, getFormulaErrorForExpandQuery } from "app/server/lib/ExpandedQuery";
 import { GranularAccess, GranularAccessForBundle } from "app/server/lib/GranularAccess";
 import { GristServer } from "app/server/lib/GristServer";
+import { getAnonPlaygroundEnabled } from "app/server/lib/gristSettings";
 import {
   AssistanceFormulaEvaluationResult,
   AssistanceSchemaPromptV1Context,
@@ -155,11 +174,14 @@ import { Patch } from "app/server/lib/Patch";
 import { isUntrustedRequestBehaviorSet } from "app/server/lib/ProxyAgent";
 import { DocRequests } from "app/server/lib/Requests";
 import { SandboxError } from "app/server/lib/sandboxUtil";
+import { getDefaultLocale } from "app/server/lib/ServerLocale";
 import {
   getDocSessionAccess,
   getDocSessionAccessOrNull,
+  getDocSessionReadOnlyReason,
   getDocSessionShare,
   getDocSessionUsage,
+  getDocSessionUserId,
   getLogMeta,
   RequestOrSession,
 } from "app/server/lib/sessionUtils";
@@ -169,6 +191,7 @@ import { TableMetadataLoader } from "app/server/lib/TableMetadataLoader";
 import { DocTriggers } from "app/server/lib/Triggers";
 import { fetchURL, FileUploadInfo, globalUploadSet, UploadInfo } from "app/server/lib/uploads";
 import { UserPresence } from "app/server/lib/UserPresence";
+import { ComposedActionQueue, WebhookQueue } from "app/server/lib/WebhookQueue";
 
 import assert from "assert";
 import { EventEmitter } from "events";
@@ -183,6 +206,7 @@ import imageSize from "image-size";
 import { Cancelable } from "lodash";
 import cloneDeep from "lodash/cloneDeep";
 import flatten from "lodash/flatten";
+import isEqual from "lodash/isEqual";
 import merge from "lodash/merge";
 import pick from "lodash/pick";
 import sum from "lodash/sum";
@@ -194,12 +218,15 @@ import fetch from "node-fetch";
 const MAX_RECENT_ACTIONS = 100;
 
 const DEFAULT_TIMEZONE = (process.versions as any).electron ? moment.tz.guess() : "UTC";
-const DEFAULT_LOCALE = process.env.GRIST_DEFAULT_LOCALE || "en-US";
+const DEFAULT_LOCALE = getDefaultLocale();
 
 // Number of seconds an ActiveDoc is retained without any clients.
 // In dev environment, it is convenient to keep this low for quick tests.
 // In production, it is reasonable to stretch it out a bit.
-const ACTIVEDOC_TIMEOUT = (process.env.NODE_ENV === "production") ? 30 : 5;
+const ACTIVEDOC_TIMEOUT = appSettings.section("externalStorage").flag("activeDocTimeout").requireInt({
+  envVar: "GRIST_ACTIVEDOC_TIMEOUT_SECONDS",
+  defaultValue: process.env.NODE_ENV === "production" ? 30 : 5,
+});
 
 // We'll wait this long between re-measuring sandbox memory.
 const MEMORY_MEASUREMENT_THROTTLE_WAIT_MS = 60 * 1000;
@@ -236,6 +263,17 @@ export const Deps = {
   SHUTDOWN_ITEM_TIMEOUT_MS,
   KEEP_DOC_OPEN_TIMEOUT_MS,
   MAX_INTERNAL_ATTACHMENTS_BYTES,
+
+  // The delay between a change happening and syncs being triggered, after initial load or THROTTLE_MS has passed.
+  SYNC_TRIGGER_FIRST_DELAY_MS: appSettings.section("sync").flag("triggerFirstDelayMs")
+    .requireInt({ envVar: "GRIST_SYNC_TRIGGER_FIRST_DELAY_MS", defaultValue: 5_000 }),
+  // Delay between sync requests sent to downstream documents. Lower values increase responsiveness and workload.
+  SYNC_TRIGGER_THROTTLE_MS: appSettings.section("sync").flag("triggerThrottleMs")
+    .requireInt({ envVar: "GRIST_SYNC_TRIGGER_THROTTLE_MS", defaultValue: 30_000 }),
+  // Maximum time to wait for a downstream document to accept a sync trigger. Kept under
+  // SHUTDOWN_ITEM_TIMEOUT_MS so a trigger flushed at shutdown cannot outlast its budget.
+  SYNC_TRIGGER_TIMEOUT_MS: appSettings.section("sync").flag("triggerTimeoutMs")
+    .requireInt({ envVar: "GRIST_SYNC_TRIGGER_TIMEOUT_MS", defaultValue: 3_000 }),
 };
 
 interface ActiveDocOptions {
@@ -252,6 +290,9 @@ interface UpdateUsageOptions {
   broadcastUsageToClients?: boolean;
 }
 
+// Why the doc metrics are being read. The source uses this to decide what to report per trigger.
+export type DocMetricsTrigger = "docOpen" | "interval" | "docClose";
+
 /**
  * Represents an active document with the given name. The document isn't actually open until
  * either .loadDoc() or .createEmptyDoc() is called.
@@ -265,10 +306,7 @@ export class ActiveDoc extends EventEmitter {
   public static keepDocOpen(target: ActiveDoc, propertyKey: string, descriptor: PropertyDescriptor) {
     const origFunc = descriptor.value;
     descriptor.value = function(this: ActiveDoc) {
-      const result = origFunc.apply(this, arguments);
-      this._inactivityTimer.disableUntilFinish(timeoutReached(Deps.KEEP_DOC_OPEN_TIMEOUT_MS, result))
-        .catch(() => {});
-      return result;
+      return this.keepDocOpenWhileRunning(() => origFunc.apply(this, arguments));
     };
   }
 
@@ -293,6 +331,8 @@ export class ActiveDoc extends EventEmitter {
   private readonly _server: GristServer = this._docManager.gristServer;
   private _log = new LogMethods("ActiveDoc ", (s: OptDocSession | null) => this.getLogMeta(s));
   private _triggers: DocTriggers;
+  private _webhookQueue: WebhookQueue;
+  private _notifMgr = this._server.getDocNotificationManager();
   private _requests: DocRequests;
   private _dataEngine: Promise<ISandbox> | null = null;
   private _activeDocImport: ActiveDocImport;
@@ -319,10 +359,16 @@ export class ActiveDoc extends EventEmitter {
   private _fullyLoaded: boolean = false;
   private _memoryUsedMB: number = 0;
   private _fetchCache = new MapWithTTL<string, Promise<TableDataAction>>(DEFAULT_CACHE_TTL);
+  private _assistanceTracker = new AssistanceTracker();
   private _docUsage: DocumentUsage | null = null;
+  private _mcpToolCalls = 0;
+  private _mcpUsers = new Set<number>();
   private _product?: Product;
   private _features?: Features;
   private _gracePeriodStart: Date | null = null;
+  // Logs data-limit transitions. The first check is the "Calculate" action every open applies,
+  // and only sets the baseline.
+  private _dataLimitTransitions = new DataLimitTransitions();
   private _isSnapshot: boolean;
   private _isForkOrSnapshot: boolean;
   private _onlyAllowMetaDataActionsOnDb: boolean = false;
@@ -335,10 +381,13 @@ export class ActiveDoc extends EventEmitter {
 
   // Timer for shutting down the ActiveDoc a bit after all clients are gone.
   private _inactivityTimer = new InactivityTimer(() => {
-    this._log.debug(null, "inactivity timeout");
+    this._log.info(null, "inactivity timeout");
     return this._onInactive();
   }, Deps.ACTIVEDOC_TIMEOUT * 1000);
 
+  // Debounces sync calls: they run after an initial delay, and no more than the throttle rate.
+  // Prevents frequent changes triggering near-continuous syncing on downstream docs.
+  private _syncOps: KeyedOps;
   private _recoveryMode: boolean = false;
   private _shuttingDown: boolean = false;
   private _afterShutdownCallback?: () => Promise<void>;
@@ -401,7 +450,7 @@ export class ActiveDoc extends EventEmitter {
         ),
         // Log document metrics every hour.
         new Interval(
-          async () => { this._logDocMetrics(makeExceptionalDocSession("system"), "interval"); },
+          async () => { await this._logDocMetrics(makeExceptionalDocSession("system"), "interval"); },
           LOG_DOCUMENT_METRICS_DELAY,
           { onError: e => this._log.error(null, "failed to log document metrics", e) },
         ),
@@ -412,7 +461,7 @@ export class ActiveDoc extends EventEmitter {
       const { gracePeriodStart, workspace, usage } = _options.doc;
       const billingAccount = workspace.org.billingAccount;
       this._product = billingAccount?.product;
-      this._features = billingAccount?.getFeatures();
+      this._features = billingAccount?.getEffectiveFeatures();
       this._gracePeriodStart = gracePeriodStart;
 
       if (billingAccount) {
@@ -420,7 +469,7 @@ export class ActiveDoc extends EventEmitter {
           .subscribe(`billingAccount-${billingAccount.id}-product-changed`, async () => {
             // A product change has just happened in Billing.
             // Reload the doc (causing connected clients to reload) to ensure everyone sees the effect of the change.
-            this._log.debug(null, "reload after product change");
+            this._log.info(null, "reload after product change");
             await this.reloadDoc();
           })
           .unsubscribeCB;
@@ -445,7 +494,22 @@ export class ActiveDoc extends EventEmitter {
     this.docStorage = new DocStorage(_docManager.storageManager, _docName);
     this.docClients = new DocClients(this);
     this._userPresence = new UserPresence(this.docClients);
-    this._triggers = new DocTriggers(this);
+    this._webhookQueue = new WebhookQueue(this, this._notifMgr);
+    // We will create a wrapper around the action queue, and reroute actions to different queues/handlers.
+    // Webhooks are delivered through the webhook queue, tightly coupled with particular doc worker, and it will
+    // - stop the processing of further actions if queue is too long
+    // - send any request from within the doc worker server
+    // Emails are delivered through the DocNotificationManager, which is a service running on the home server
+    // and has its own batching-job queue mechanism.
+    // NOTICE: this is just a 'plugin' mechanism for other flavors of Grist to implement. Emails are currently
+    // only supported in Grist Cloud or in Enterprise installations.
+    const actionRoute = new ComposedActionQueue();
+    actionRoute.use("webhook", this._webhookQueue);
+    actionRoute.use("email", async (events) => {
+      await (this._notifMgr?.rowNotification(this._docName, events) ?? Promise.resolve());
+    });
+
+    this._triggers = new DocTriggers(this, actionRoute);
     this._requests = new DocRequests(this);
     this._actionHistory = new ActionHistoryImpl(this.docStorage);
     this.docPluginManager = _docManager.pluginManager ?
@@ -485,6 +549,21 @@ export class ActiveDoc extends EventEmitter {
       .on(AttachmentFileManager.events.TRANSFER_STARTED, notifier)
       .on(AttachmentFileManager.events.TRANSFER_COMPLETED, notifier);
 
+    this._syncOps = new KeyedOps(
+      async () => {
+        try {
+          await this._triggerSyncsFromSource();
+        } catch (err) {
+          this._log.warn(makeExceptionalDocSession("system"), "failed to trigger syncs from source", err);
+        }
+      }, {
+        // Ensures future changes don't keep delaying the initial request.
+        scheduleFromFirstAdd: true,
+        delayBeforeOperationMs: Deps.SYNC_TRIGGER_FIRST_DELAY_MS,
+        minDelayBetweenOperationsMs: Deps.SYNC_TRIGGER_THROTTLE_MS,
+      },
+    );
+
     // Our DataEngine is a separate sandboxed process (one sandbox per open document,
     // corresponding to many processes for gvisor).
     // The data engine runs user-defined python code including formula calculations.
@@ -515,6 +594,10 @@ export class ActiveDoc extends EventEmitter {
 
   public get triggers(): DocTriggers { return this._triggers; }
 
+  public get webhookQueue(): WebhookQueue { return this._webhookQueue; }
+
+  public get notifMgr() { return this._notifMgr; }
+
   public get rowLimitRatio(): number {
     return getUsageRatio(
       this._docUsage?.rowCount?.total,
@@ -539,6 +622,14 @@ export class ActiveDoc extends EventEmitter {
       productFeatures: this._features,
       gracePeriodStart: this._gracePeriodStart,
     });
+  }
+
+  public keepDocOpenWhileRunning<R>(task: () => Promise<R>): Promise<R> {
+    const result = task();
+    this._inactivityTimer.disableUntilFinish(timeoutReached(Deps.KEEP_DOC_OPEN_TIMEOUT_MS, result))
+      .catch(() => {});
+
+    return result;
   }
 
   public getDocUsageSummary(): DocUsageSummary {
@@ -623,8 +714,7 @@ export class ActiveDoc extends EventEmitter {
     for (const group of groups) {
       if (await this._granularAccess.allowActionGroup(docSession, group)) {
         permittedGroups.push(group);
-      }
-      else {
+      } else {
         censored = true;
       }
     }
@@ -657,7 +747,7 @@ export class ActiveDoc extends EventEmitter {
 
     // If we had a shutdown scheduled, unschedule it.
     if (this._inactivityTimer.isEnabled()) {
-      this._log.info(docSession, "will stay open");
+      this._log.debug(docSession, "will stay open");
       this._inactivityTimer.disable();
     }
     return docSession;
@@ -676,32 +766,50 @@ export class ActiveDoc extends EventEmitter {
       userId,
       org: docSession.org,
     };
-    await dbManager.increaseUsage(scope, "assistant", { delta: 1, dryRun: true });
+    // Version 1 of the assistant is only for users who can read everything.
+    if (!isAssistanceRequestV2(params) && !await this._granularAccess.canScanData(docSession)) {
+      throw new ApiError("Assistant requires full read access", 403);
+    }
+    // An unsaved fork's document record names no site that governs it, so fall back to the site
+    // of the request - which for any other document is not guaranteed to be its own.
+    const isUnsavedFork = parseUrlId(this.docName).trunkId === NEW_DOCUMENT_CODE;
+    const docOrgId = isUnsavedFork ? docSession.org : this.doc?.workspace.org.id;
+    const assistantOrgConfig = await getAssistantOrgConfig(
+      dbManager, docOrgId, docSession.userId,
+    );
+    if (assistantOrgConfig?.disabled) {
+      throw new AssistantDisabledError();
+    }
+    const getResponse = async (delta: number): Promise<AssistanceResponse> => {
+      await dbManager.increaseUsage(scope, "assistant", { delta, dryRun: true });
 
-    const assistant = this._server.getAssistant();
-    if (!assistant) {
-      throw new Error("Please set ASSISTANT_CHAT_COMPLETION_ENDPOINT OPENAI_API_KEY");
-    }
+      const assistant = this._server.getAssistant();
+      if (!assistant) {
+        throw new Error("Please set ASSISTANT_CHAT_COMPLETION_ENDPOINT OPENAI_API_KEY");
+      }
 
-    let result: AssistanceResponse;
-    if (isAssistantV2(assistant) && isAssistanceRequestV2(params)) {
-      result = await assistant.getAssistance(docSession, this, params);
-    }
-    else if (!isAssistantV2(assistant) && !isAssistanceRequestV2(params)) {
-      // Same code, different types.
-      result = await assistant.getAssistance(docSession, this, params);
-    }
-    else {
-      throw new ApiError("Wrong type of assistance request", 400);
-    }
-    const limit = await dbManager.increaseUsage(scope, "assistant", { delta: 1 });
-    return {
-      ...result,
-      limit: !limit ? undefined : {
-        usage: limit.usage,
-        limit: limit.limit,
-      },
+      let result: AssistanceResponse;
+      if (isAssistantV2(assistant) && isAssistanceRequestV2(params)) {
+        result = await assistant.getAssistance(docSession, this, params);
+      } else if (!isAssistantV2(assistant) && !isAssistanceRequestV2(params)) {
+        // Same code, different types.
+        result = await assistant.getAssistance(docSession, this, params);
+      } else {
+        throw new ApiError("Wrong type of assistance request", 400);
+      }
+      const limit = await dbManager.increaseUsage(scope, "assistant", { delta });
+      if (limit && delta > 0) { this._logAssistantLimit(docSession, limit); }
+      return {
+        ...result,
+        limit: !limit ? undefined : {
+          usage: limit.usage,
+          limit: limit.limit,
+        },
+      };
     };
+    return isAssistanceRequestV2(params) ?
+      await this._assistanceTracker.track(userId, params, continuesTurn => getResponse(continuesTurn ? 0 : 1)) :
+      await getResponse(1);
   }
 
   /**
@@ -718,6 +826,9 @@ export class ActiveDoc extends EventEmitter {
    *   `beforeShutdown` callback to use
    * (or none if not provided).
    *
+   * @param [options.compact] Whether to consider compacting the document as part of the
+   * shutdown. Like `beforeShutdown`, only the first call to this function has any say.
+   *
    * @param [options.afterShutdown] A function to call after shutdown.
    * NOTE: Unlike `beforeShutdown`, providing an `afterShutdown` callback will set or overwrite
    * the callback to be called after the shutdown, **even if** it is already in progress.
@@ -726,12 +837,16 @@ export class ActiveDoc extends EventEmitter {
    */
   public async shutdown(options: {
     beforeShutdown?: () => Promise<void>,
+    compact?: boolean,
     afterShutdown?: () => Promise<void>
   } = {}): Promise<void> {
     if (options.afterShutdown) {
       this._afterShutdownCallback = options.afterShutdown;
     }
-    this._doShutdown ||= this._doShutdownImpl({ beforeShutdown: options.beforeShutdown });
+    this._doShutdown ||= this._doShutdownImpl({
+      beforeShutdown: options.beforeShutdown,
+      compact: options.compact,
+    });
     await this._doShutdown;
   }
 
@@ -746,7 +861,7 @@ export class ActiveDoc extends EventEmitter {
    */
   @ActiveDoc.keepDocOpen
   public async createEmptyDocWithDataEngine(docSession: OptDocSession): Promise<ActiveDoc> {
-    this._log.debug(docSession, "createEmptyDocWithDataEngine");
+    this._log.info(docSession, "createEmptyDocWithDataEngine");
     await this._docManager.storageManager.prepareToCreateDoc(this.docName);
     await this.docStorage.createFile();
     this._registerSQLiteDB();
@@ -799,7 +914,7 @@ export class ActiveDoc extends EventEmitter {
     // an existing sqlite file.
   }): Promise<ActiveDoc> {
     const startTime = Date.now();
-    this._log.debug(docSession, "loadDoc");
+    this._log.info(docSession, "loadDoc");
     try {
       const isNew: boolean = options?.forceNew || await this._docManager.storageManager.prepareLocalDoc(this.docName);
       if (isNew) {
@@ -807,8 +922,7 @@ export class ActiveDoc extends EventEmitter {
           skipInitialTable: options?.skipInitialTable,
           useExisting: options?.useExisting,
         });
-      }
-      else {
+      } else {
         await this.docStorage.openFile({
           beforeMigration: async (currentVersion, newVersion) => {
             return this._beforeMigration(docSession, "storage", currentVersion, newVersion);
@@ -830,14 +944,14 @@ export class ActiveDoc extends EventEmitter {
       this._initializationPromise = insightLogWrap(
         "ActiveDoc finishInitialization",
         () => this._finishInitialization(docSession, docData, startTime).catch(async (err) => {
+          this._log.error(docSession, "ActiveDoc background initialization failed", err);
           await this.docClients.broadcastDocMessage(null, "docError", {
             when: "initialization",
             message: String(err),
           });
         }),
       );
-    }
-    catch (err) {
+    } catch (err) {
       const level = err.status === 404 ? "warn" : "error";
       this._log.log(level, docSession, "Failed to load document", err);
       await this.shutdown();
@@ -859,7 +973,8 @@ export class ActiveDoc extends EventEmitter {
     if (!await this._granularAccess.isOwner(docSession)) {
       throw new ApiError("Only owners can replace a document.", 403);
     }
-    this._log.debug(docSession, "ActiveDoc.replace starting shutdown");
+    this._assertNotHeldReadOnly(docSession);
+    this._log.info(docSession, "ActiveDoc.replace starting shutdown");
 
     // During replacement, it is important for all hands to be off the document. So we
     // ask the shutdown method to do the replacement when the ActiveDoc is shutdown but
@@ -880,7 +995,7 @@ export class ActiveDoc extends EventEmitter {
     await this._actionHistory.initialize();
     this._granularAccess = new GranularAccess(this.docData, this.docStorage, this.docClients, (query) => {
       return this._fetchQueryFromDB(query, false);
-    }, this.recoveryMode, this.getHomeDbManager(), this.docName);
+    }, this.recoveryMode, this.getHomeDbManager(), this.docName, () => this._updateAclFacts());
     await this._granularAccess.update();
     this._sharing = new Sharing(this, this._actionHistory, this._modificationLock);
     // Make sure there is at least one item in action history. The document will be perfectly
@@ -960,15 +1075,18 @@ export class ActiveDoc extends EventEmitter {
    * we treat added records as an updated record in `hiddenTableId` where all the column
    * values changed from blank to the original column values from `hiddenTableId`.
    */
-  public generateImportDiff(_docSession: DocSession, hiddenTableId: string, transformRule: TransformRule,
+  public generateImportDiff(docSession: DocSession, hiddenTableId: string, transformRule: TransformRule,
     mergeOptions: MergeOptions): Promise<DocStateComparison> {
-    return this._activeDocImport.generateImportDiff(hiddenTableId, transformRule, mergeOptions);
+    return this._activeDocImport.generateImportDiff(docSession, hiddenTableId, transformRule, mergeOptions);
   }
 
   /**
-   * Apply a proposal to the document. The proposal is applied as a set of linked action groups
-   * for ease of undo, meaning each action group has a linkId refering to the previous one, and
-   * a otherId set to the first (or root) action group.
+   * Apply a proposal to the document. The proposal lands as a single action bundle, so it
+   * either applies in full or leaves the document untouched, and undoing it is one step.
+   *
+   * Note that the engine write and the proposal's status change are two separate writes with
+   * no transaction spanning them: a crash in between leaves the document patched and the
+   * proposal still open, and accepting it again would duplicate any rows it added.
    */
   public async applyProposal(docSession: OptDocSession, proposalId: number, options?: {
     dismiss?: boolean,
@@ -993,31 +1111,33 @@ export class ActiveDoc extends EventEmitter {
     // recompute the changes since the branch point and now.
     const states = await this.getRecentStates(docSession);
     const hash = proposal.comparison.comparison?.parent?.h;
-
-    if (hash) {
-      const changes = await getChanges(docSession, this, {
-        states,
-        rightHash: states[0].h,
-        leftHash: hash,
-      });
-      const rightChanges = changes.details?.rightChanges;
-      if (rightChanges) {
-        rebaseSummary(rightChanges, origDetails.leftChanges);
-      }
+    if (!hash) {
+      // Details are only computed when there is a branch point.
+      throw new ApiError("Proposal branch point not found", 500);
     }
+    // Throws if the branch point has dropped out of recent history.
+    // Uncapped, like the proposal's own changes, since Patch reads cells
+    // from these too.
+    const changes = await getChanges(docSession, this, {
+      states,
+      rightHash: states[0].h,
+      leftHash: hash,
+      maxRows: null,
+    });
+    const trunkChanges = changes.details!.rightChanges;
+    rebaseSummary(trunkChanges, origDetails.leftChanges);
 
     let result: PatchLog = { changes: [], applied: false };
     if (options?.dismiss === undefined) {
       const patch = new Patch(this, docSession);
       const { details } = removeMetadataChangesFromDetails(origDetails);
-      result = await patch.applyChanges(details);
+      result = await patch.applyChanges(details, trunkChanges);
       if (result.applied) {
         await this._getHomeDbManagerOrFail().updateProposalStatus(urlId, proposalId, {
           status: "applied",
         });
       }
-    }
-    else {
+    } else {
       await this._getHomeDbManagerOrFail().updateProposalStatus(urlId, proposalId, {
         status: options?.dismiss ? "dismissed" : undefined,
       });
@@ -1083,8 +1203,7 @@ export class ActiveDoc extends EventEmitter {
           const hadChanges = await this.updateUsedAttachmentsIfNeeded();
           if (hadChanges) {
             await this._updateAttachmentsSize({ syncUsageToDatabase: false });
-          }
-          else {
+          } else {
             // No point in retrying if nothing changed.
             throw e;
           }
@@ -1104,8 +1223,7 @@ export class ActiveDoc extends EventEmitter {
       });
       await this._granularAccess.noteUploads(docSession, result.retValues);
       return result.retValues;
-    }
-    finally {
+    } finally {
       await globalUploadSet.cleanup(uploadId);
     }
   }
@@ -1114,7 +1232,7 @@ export class ActiveDoc extends EventEmitter {
    * Returns the record from _grist_Attachments table for the given attachment ID,
    * or throws an error if not found.
    */
-  public getAttachmentMetadata(attId: number): MetaRowRecord<"_grist_Attachments"> {
+  public getAttachmentMetadataWithoutAccessControl(attId: number): MetaRowRecord<"_grist_Attachments"> {
     // docData should always be available after loadDoc() or createDoc().
     if (!this.docData) {
       throw new Error("No doc data");
@@ -1124,6 +1242,14 @@ export class ActiveDoc extends EventEmitter {
       throw new ApiError(`Attachment not found: ${attId}`, 404);
     }
     return attRecord;
+  }
+
+  public async getAttachmentMetadata(docSession: OptDocSession, attId: number, options?: {
+    cell?: SingleCell,
+    maybeNew?: boolean,
+  }): Promise<MetaRowRecord<"_grist_Attachments">> {
+    await this._assertCanGetAttachment(docSession, attId, options);
+    return this.getAttachmentMetadataWithoutAccessControl(attId);
   }
 
   /**
@@ -1140,35 +1266,10 @@ export class ActiveDoc extends EventEmitter {
     }): Promise<Buffer> {
     const attId = attRecord.id;
     const fileIdent = attRecord.fileIdent;
-    const cell = options?.cell;
-    const maybeNew = options?.maybeNew;
-    if (
-      await this._granularAccess.canReadEverything(docSession) ||
-      await this.canDownload(docSession)
-    ) {
-      // Do not need to sweat over access to attachments if user can
-      // read everything or download everything.
-    }
-    else {
-      if (maybeNew && await this._granularAccess.isAttachmentUploadedByUser(docSession, attId)) {
-        // Fine, this is an attachment the user uploaded (recently).
-      }
-      else if (cell) {
-        // Only provide the download if the user has access to the cell
-        // they specified, and that cell is in an attachment column,
-        // and the cell contains the specified attachment.
-        await this._granularAccess.assertAttachmentAccess(docSession, cell, attId);
-      }
-      else {
-        if (!await this._granularAccess.findAttachmentCellForUser(docSession, attId)) {
-          // We found no reason to allow this user to access the attachment.
-          throw new ApiError("Cannot access attachment", 403);
-        }
-      }
-    }
+    await this._assertCanGetAttachment(docSession, attId, options);
     const data = await this._attachmentFileManager.getFileData(fileIdent);
     if (!data) { throw new ApiError("Invalid attachment identifier", 404); }
-    this._log.info(docSession, "getAttachment: %s -> %s bytes", fileIdent, data.length);
+    this._log.debug(docSession, "getAttachment: %s -> %s bytes", fileIdent, data.length);
     return data;
   }
 
@@ -1183,7 +1284,10 @@ export class ActiveDoc extends EventEmitter {
     if (!this.docData) {
       throw new Error("No doc data");
     }
-    const attachments = this.docData.getMetaTable("_grist_Attachments").getRecords();
+    const usageChanges = await this.docStorage.scanAttachmentsForUsageChanges();
+    const usedNow = new Map(usageChanges.map(c => [c.id, c.used]));
+    const attachments = this.docData.getMetaTable("_grist_Attachments").getRecords()
+      .filter(attachment => usedNow.get(attachment.id) ?? !attachment.timeDeleted);
     const attachmentFileManager = this._attachmentFileManager;
     const doc = this;
 
@@ -1224,6 +1328,7 @@ export class ActiveDoc extends EventEmitter {
     if (!await this.isOwner(docSession)) {
       throw new ApiError("Insufficient access to upload an attachment archive", 403);
     }
+    this._assertNotHeldReadOnly(docSession);
 
     const fallbackStoreId = this._getDocumentSettings().attachmentStoreId;
     const results: ArchiveUploadResult = {
@@ -1245,12 +1350,10 @@ export class ActiveDoc extends EventEmitter {
         if (isAdded) {
           sizesToUpdate.set(fileIdent, file.size);
           results.added += 1;
-        }
-        else {
+        } else {
           results.unused += 1;
         }
-      }
-      catch (err) {
+      } catch (err) {
         results.errored += 1;
         if (err instanceof MismatchedFileHashError) {
           this._log.warn(docSession, `Failed to upload attachment: ${err.message}`);
@@ -1325,7 +1428,6 @@ export class ActiveDoc extends EventEmitter {
    * Fetches the meta tables to return to the client when first opening a document.
    */
   public async fetchMetaTables(docSession: OptDocSession) {
-    this._log.info(docSession, "fetchMetaTables");
     if (!this.docData) { throw new Error("No doc data"); }
     // Get metadata from local cache rather than data engine, so that we can
     // still get it even if data engine is busy calculating.
@@ -1353,6 +1455,24 @@ export class ActiveDoc extends EventEmitter {
   // Check if user has rights to read everything in this doc.
   public async canCopyEverything(docSession: OptDocSession) {
     return this._granularAccess.canCopyEverything(docSession);
+  }
+
+  public async hasAccessRulesPermission(docSession: OptDocSession) {
+    return this._granularAccess.hasAccessRulesPermission(docSession);
+  }
+
+  // True if nothing in this doc would be censored for this user.
+  public async canReadEverything(docSession: OptDocSession) {
+    return this._granularAccess.canReadEverything(docSession);
+  }
+
+  // True if nothing in these tables would be censored for this user.
+  public async canReadEverythingInTables(docSession: OptDocSession, tableIds: string[]) {
+    const access = await Promise.all(
+      tableIds.map(tableId => this._granularAccess.getTableAccess(docSession, tableId)),
+    );
+
+    return access.every(value => value.perms.read === "allow");
   }
 
   // Check if it is appropriate for the user to be treated as an owner of
@@ -1425,17 +1545,15 @@ export class ActiveDoc extends EventEmitter {
     const wantFull = waitForFormulas || query.tableId.startsWith("_grist_") ||
       this._granularAccess.getReadPermission(tableAccess) === "mixed";
     const onDemand = this._onDemandActions.isOnDemand(query.tableId);
-    this._log.info(docSession, "fetchQuery %s %s", JSON.stringify(query),
+    this._log.debug(docSession, "fetchQuery %s %s", JSON.stringify(query),
       onDemand ? "(onDemand)" : "(regular)");
     let data: TableDataAction;
     if (onDemand || this._isSnapshot) {
       data = await this._fetchQueryFromDB(query, onDemand);
-    }
-    else if (wantFull) {
+    } else if (wantFull) {
       await this.waitForInitialization();
       data = await this._fetchQueryFromDataEngine(query);
-    }
-    else {
+    } else {
       if (!this._fullyLoaded) {
         data = await this._fetchQueryFromDB(query, false);
       }
@@ -1465,7 +1583,7 @@ export class ActiveDoc extends EventEmitter {
       }
     }
 
-    this._log.info(docSession, "fetchQuery -> %d rows, cols: %s",
+    this._log.debug(docSession, "fetchQuery -> %d rows, cols: %s",
       data![2].length, Object.keys(data![3]).join(", "));
     return { tableData: data!, ...(attachments && { attachments }) };
   }
@@ -1475,7 +1593,6 @@ export class ActiveDoc extends EventEmitter {
    * @returns {Promise} Promise for a string representing the generated Python code.
    */
   public async fetchPythonCode(docSession: OptDocSession): Promise<string> {
-    this._log.info(docSession, "fetchPythonCode(%s)", docSession);
     // Permit code view if user can read everything, or can download/copy (perhaps
     // via an exceptional permission for sample documents)
     if (!(await this._granularAccess.canReadEverything(docSession) ||
@@ -1491,7 +1608,6 @@ export class ActiveDoc extends EventEmitter {
    * docActions that affect this query's results.
    */
   public async useQuerySet(docSession: OptDocSession, query: ServerQuery): Promise<QueryResult> {
-    this._log.info(docSession, "useQuerySet(%s, %s)", docSession, query);
     // TODO implement subscribing to the query.
     // - Convert tableId+colIds to TableData/ColData references
     // - Return a unique identifier for unsubscribing
@@ -1508,7 +1624,6 @@ export class ActiveDoc extends EventEmitter {
    * docActions relevant only to this query.
    */
   public async disposeQuerySet(docSession: DocSession, querySubId: number): Promise<void> {
-    this._log.info(docSession, "disposeQuerySet(%s, %s)", docSession, querySubId);
     // TODO To-be-implemented
   }
 
@@ -1525,48 +1640,74 @@ export class ActiveDoc extends EventEmitter {
     optTableId?: string): Promise<number[]> {
     // This could leak information about private tables, so check for permission.
     if (!await this._granularAccess.canScanData(docSession)) { return []; }
-    this._log.info(docSession, "findColFromValues(%s, %s, %s)", docSession, values, n);
+    this._log.debug(docSession, "findColFromValues(%s, %s)", values, n);
     await this.waitForInitialization();
     return this._pyCall("find_col_from_values", values, n, optTableId);
+  }
+
+  /**
+   * Returns table metadata for all tables in the document.
+   *
+   * @returns {Promise<TableMetadata[]>} Records containing metadata for all tables.
+   */
+  public async getTables(
+    docSession: OptDocSession,
+    expand: ExpandTableOption[] = [],
+    includeHidden = false): Promise<TableMetadata[]> {
+    const metaTables = await this.fetchMetaTables(docSession);
+    const [, , tableRefs, tableData] = metaTables._grist_Tables;
+
+    const includeColumns = expand.includes("column");
+    const rowCounts = expand.includes("rowCount") ? this.getDocUsageSummary().rowCount : undefined;
+
+    // tableId is pulled out of fields and used as the root id
+    const fieldNames = without(Object.keys(tableData), "tableId");
+
+    const tables: TableMetadata[] = [];
+    (tableData.tableId as string[]).forEach((id, index) => {
+      if (!id) {
+        return;
+      }
+      const tableRef = tableRefs[index];
+      const table: TableMetadata = { id, fields: { tableRef } };
+      for (const key of fieldNames) {
+        table.fields[key] = tableData[key][index];
+      }
+      if (includeColumns) {
+        table.columns = this._colMetadataRecords(metaTables, tableRef, includeHidden);
+      }
+      tables.push(table);
+    });
+    if (typeof rowCounts === "object") {
+      // A count covers the whole table, so it would leak rows hidden by access rules.
+      const readsEverything = await this._granularAccess.canReadEverything(docSession);
+      for (const table of tables) {
+        if (readsEverything ||
+          (await this._granularAccess.getTableAccess(docSession, table.id)).perms.read === "allow") {
+          table.rowCount = rowCounts[table.fields.tableRef] ?? 0;
+        }
+      }
+    }
+    return tables;
   }
 
   /**
    * Returns column metadata for all visible columns from `tableId`.
    *
    * @param {string} tableId Table to retrieve column metadata for.
-   * @returns {Promise<TableRecordValue[]>} Records containing metadata about the visible columns
+   * @returns {Promise<ColumnMetadata[]>} Records containing metadata about the visible columns
    * from `tableId`.
    */
   public async getTableCols(
     docSession: OptDocSession,
     tableId: string,
-    includeHidden = false): Promise<RecordWithStringId[]> {
+    includeHidden = false): Promise<ColumnMetadata[]> {
     const metaTables = await this.fetchMetaTables(docSession);
     if (tableId.startsWith("_grist_")) {
       throw new Error("getTableCols not available for meta tables");
     }
     const tableRef = tableIdToRef(metaTables, tableId);
-    const [, , colRefs, columnData] = metaTables._grist_Tables_column;
-
-    // colId is pulled out of fields and used as the root id
-    const fieldNames = without(Object.keys(columnData), "colId");
-
-    const columns: RecordWithStringId[] = [];
-    (columnData.colId as string[]).forEach((id, index) => {
-      const hasNoId = !id;
-      const isHidden = hasNoId || id === "manualSort" || id.startsWith("gristHelper_");
-      const fromDifferentTable = columnData.parentId[index] !== tableRef;
-      const skip = (isHidden && !includeHidden) || hasNoId || fromDifferentTable;
-      if (skip) {
-        return;
-      }
-      const column: RecordWithStringId = { id, fields: { colRef: colRefs[index] } };
-      for (const key of fieldNames) {
-        column.fields[key] = columnData[key][index];
-      }
-      columns.push(column);
-    });
-    return columns;
+    return this._colMetadataRecords(metaTables, tableRef, includeHidden);
   }
 
   /**
@@ -1581,8 +1722,7 @@ export class ActiveDoc extends EventEmitter {
     // Throw an error if the user doesn't have access to read this cell.
     await this._granularAccess.getCellValue(docSession, { tableId, colId, rowId });
 
-    this._log.info(docSession, "getFormulaError(%s, %s, %s, %s)",
-      docSession, tableId, colId, rowId);
+    this._log.debug(docSession, "getFormulaError(%s, %s, %s)", tableId, colId, rowId);
     await this.waitForInitialization();
     const onDemand = this._onDemandActions.isOnDemand(tableId);
     if (onDemand) {
@@ -1607,6 +1747,24 @@ export class ActiveDoc extends EventEmitter {
     unsanitizedOptions?: ApplyUAOptions): Promise<ApplyUAResult> {
     const options = sanitizeApplyUAOptions(unsanitizedOptions);
     return this._applyUserActionsWithExtendedOptions(docSession, actions, options);
+  }
+
+  /**
+   * Apply webhook-management actions (writes to _grist_Triggers). The `webhook` option waives the
+   * schema-edit check for these writes (see GranularAccess), so webhooks can be managed with the
+   * doc:webhooks scope rather than doc.schema:write.
+   *
+   * This does not authorize the request; the caller must do that at the route: owner access, or a
+   * valid unsubscribe key on the deprecated unsubscribe route. OAuth callers also need the
+   * doc:webhooks scope.
+   */
+  public async applyWebhookActions(docSession: OptDocSession, actions: UserAction[]): Promise<ApplyUAResult> {
+    // The `webhook` option only relaxes access for _grist_Triggers, so refuse anything else here
+    // rather than trusting callers to pass only trigger actions.
+    if (!actions.every(action => action[1] === "_grist_Triggers")) {
+      throw new Error("applyWebhookActions only accepts actions on _grist_Triggers");
+    }
+    return this._applyUserActionsWithExtendedOptions(docSession, actions, { webhook: true });
   }
 
   /**
@@ -1651,8 +1809,7 @@ export class ActiveDoc extends EventEmitter {
     let actions: UserAction[];
     if (undo) {
       actions = [["ApplyUndoActions", flatten(actionBundles.map(a => a!.undo))]];
-    }
-    else {
+    } else {
       actions = flatten(actionBundles.map(a => a!.userActions));
     }
     // Granular access control implemented ultimately in _applyUserActions.
@@ -1768,11 +1925,16 @@ export class ActiveDoc extends EventEmitter {
    *
    * Only used by version 1 of the AI assistant.
    */
-  public assistanceEvaluateFormula(
+  public async assistanceEvaluateFormula(
+    docSession: OptDocSession,
     options: AssistanceContextV1,
   ): Promise<AssistanceFormulaEvaluationResult> {
     if (!options.evaluateCurrentFormula) {
       throw new Error("evaluateCurrentFormula must be true");
+    }
+    // The result includes values of the cells the formula reads.
+    if (!await this._granularAccess.canScanData(docSession)) {
+      throw new ApiError("Cannot evaluate formula without full read access", 403);
     }
     return this._pyCall("evaluate_formula", options.tableId, options.colId, options.rowId);
   }
@@ -1817,7 +1979,7 @@ export class ActiveDoc extends EventEmitter {
    * browser clients to reopen it.
    */
   public async reloadDoc(docSession?: DocSession) {
-    this._log.debug(docSession || null, "ActiveDoc.reloadDoc starting shutdown");
+    this._log.info(docSession || null, "ActiveDoc.reloadDoc starting shutdown");
     this._docManager.restoreTimingOn(this.docName, this.isTimingOn);
     return this.shutdown();
   }
@@ -1834,11 +1996,17 @@ export class ActiveDoc extends EventEmitter {
   public async fork(docSession: OptDocSession): Promise<ForkResult> {
     const dbManager = this._getHomeDbManagerOrFail();
     const user = docSession.fullUser;
+    if (user?.anonymous && !getAnonPlaygroundEnabled()) {
+      throw new ApiError("Anonymous document creation is disabled", 401);
+    }
     // For now, fork only if user can read everything (or is owner).
     // TODO: allow forks with partial content.
     if (!user || !await this.canDownload(docSession)) {
       throw new ApiError("Insufficient access to document to copy it entirely", 403);
     }
+    // Forking creates a document, and is refused while this one is held read-only. The check
+    // is here because the internal create-fork request carries a permit, which is not refused.
+    this._assertNotHeldReadOnly(docSession);
     const userId = user.id;
     const isAnonymous = this._docManager.isAnonymous(userId);
 
@@ -1880,8 +2048,7 @@ export class ActiveDoc extends EventEmitter {
 
       await dbManager.forkDoc(userId, doc, forkIds.forkId);
       this._logForkDocumentEvents(docSession, { document: doc, fork: forkIds });
-    }
-    finally {
+    } finally {
       await permitStore.removePermit(permitKey);
     }
 
@@ -1902,6 +2069,7 @@ export class ActiveDoc extends EventEmitter {
     if (!userId) { throw new Error("creating access token requires a user"); }
     const token = await tokens.sign({
       readOnly: options.readOnly,
+      route: options.route,
       userId,  // definitely do not want userId overridable by options.
       docId,   // likewise for docId.
     });
@@ -1918,7 +2086,7 @@ export class ActiveDoc extends EventEmitter {
   /**
    * Check if an ACL formula is valid. If not, will throw an error with an explanation.
    */
-  public async checkAclFormula(docSession: DocSession, text: string): Promise<PredicateFormulaProperties> {
+  public async checkAclFormula(docSession: OptDocSession, text: string): Promise<PredicateFormulaProperties> {
     // Checks can leak names of tables and columns.
     if (await this._granularAccess.hasNuancedAccess(docSession)) { return {}; }
     await this.waitForInitialization();
@@ -1929,8 +2097,7 @@ export class ActiveDoc extends EventEmitter {
       // and userAttribute rules are checked at a different point, in findRuleProblems() called
       // from getAclResources().
       return getPredicateFormulaProperties(parsedAclFormula);
-    }
-    catch (e) {
+    } catch (e) {
       e.message = e.message?.replace("[Sandbox] ", "");
       throw e;
     }
@@ -2006,7 +2173,7 @@ export class ActiveDoc extends EventEmitter {
     };
     const isShared = new Set<string>();
 
-    const userId = docSession.userId;
+    const userId = getDocSessionUserId(docSession);
     if (!userId) { throw new Error("Cannot determine user"); }
 
     const parsed = parseUrlId(this.docName);
@@ -2088,8 +2255,7 @@ export class ActiveDoc extends EventEmitter {
         this._requests.handleRequestsBatchFromUserActions(requests).catch(e => console.error(e));
       }
       await this._reportDataEngineMemoryThrottled?.();
-    }
-    else {
+    } else {
       // Create default SandboxActionBundle to use if the data engine is not called.
       sandboxActionBundle = createEmptySandboxActionBundle();
     }
@@ -2107,6 +2273,9 @@ export class ActiveDoc extends EventEmitter {
           sandboxActionBundle.retValues.push(retValues);
         }
       });
+      // The engine's undoOwner covers only the entries it produced, not the on-demand ones
+      // appended above. Drop it, so the summarizer falls back to inferring the grouping.
+      delete sandboxActionBundle.undoOwner;
     }
 
     return sandboxActionBundle;
@@ -2157,8 +2326,7 @@ export class ActiveDoc extends EventEmitter {
     }
     try {
       await this.docStorage.removeUnusedAttachments();
-    }
-    catch (e) {
+    } catch (e) {
       // If document doesn't have _gristsys_Files, don't worry about it;
       // if this is an error it will have already been reported, and the
       // document can be in this state when updating initial SQL code after
@@ -2190,6 +2358,7 @@ export class ActiveDoc extends EventEmitter {
     if (!await this.isOwner(docSession)) {
       throw new Error("cannot remove snapshots, access denied");
     }
+    this._assertNotHeldReadOnly(docSession);
     return this._docManager.storageManager.removeSnapshots(this.docName, snapshotIds);
   }
 
@@ -2197,6 +2366,7 @@ export class ActiveDoc extends EventEmitter {
     if (!await this.isOwner(docSession)) {
       throw new Error("cannot delete actions, access denied");
     }
+    this._assertNotHeldReadOnly(docSession);
     await this._actionHistory.deleteActions(keepN);
   }
 
@@ -2250,7 +2420,7 @@ export class ActiveDoc extends EventEmitter {
   public async updateRowCount(rowCount: RowCounts, docSession: OptDocSession | null) {
     // Up-to-date row counts are included in every DocUserAction, so we can skip broadcasting here.
     await this._updateDocUsage({ rowCount }, { broadcastUsageToClients: false });
-    await this._checkDataLimitRatio();
+    await this._checkDataLimitRatio(docSession);
 
     // Calculating data size is potentially expensive, so skip calculating it unless the
     // user is currently being warned specifically about approaching or exceeding the data
@@ -2268,18 +2438,18 @@ export class ActiveDoc extends EventEmitter {
    * Clears all outgoing webhook requests queued for this document.
    */
   public async clearWebhookQueue() {
-    await this._triggers.clearWebhookQueue();
+    await this._webhookQueue.clearWebhookQueue();
   }
 
   public async clearSingleWebhookQueue(webhookId: string) {
-    await this._triggers.clearSingleWebhookQueue(webhookId);
+    await this._webhookQueue.clearSingleWebhookQueue(webhookId);
   }
 
   /**
    * Returns the list of outgoing webhook for a table in this document.
    */
   public async webhooksSummary() {
-    return this._triggers.summary();
+    return this._webhookQueue.summary();
   }
 
   /**
@@ -2314,6 +2484,23 @@ export class ActiveDoc extends EventEmitter {
     });
   }
 
+  /**
+   * Sends a step of an in-progress assistance request to the client that made the request. Does
+   * nothing if the request didn't come from a client (e.g. if it was made via the REST API).
+   */
+  public async sendAssistanceTraceNotification(docSession: OptDocSession, event: AssistanceTraceEvent) {
+    if (!(docSession instanceof DocSession)) { return; }
+
+    // Deltas could overflow a disconnected client's queue of missed messages.
+    if (event.type === "text-delta" && !docSession.client.isConnected()) { return; }
+
+    await docSession.client.sendMessageOrInterrupt({
+      type: "docChatter",
+      docFD: docSession.fd,
+      data: { assistant: event },
+    });
+  }
+
   public logAuditEvent<Action extends AuditEventAction>(
     requestOrSession: RequestOrSession,
     properties: AuditEventProperties<Action>,
@@ -2335,6 +2522,34 @@ export class ActiveDoc extends EventEmitter {
       this._getTelemetryMeta(docSession),
       metadata,
     ));
+  }
+
+  public getSyncs(): (SyncRecord & { id: number })[] {
+    const docData = this.docData;
+    if (!docData) {
+      throw new Error("Cannot read syncs: document is not loaded");
+    }
+    const syncsTable = docData.getMetaTable("_grist_Syncs");
+    // Defensive against this code running duration weird situations (earlier docs, migrations)
+    if (!syncsTable) {
+      this._log.warn(null, "Unable to fetch syncs from the document: table _grist_Syncs is not loaded");
+      return [];
+    }
+    return docData.getMetaTable("_grist_Syncs").getRecords().map(row => ({
+      id: row.id,
+      syncId: row.syncId,
+      // A user can edit these columns, so treat unparseable JSON as an empty object rather
+      // than letting it throw out of a read.
+      options: {
+        sourceTableIds: [],
+        ...safeJsonParse(row.options, {}),
+      },
+      status: {
+        lastSyncSourceHash: null,
+        lastSyncedAtMs: null,
+        ...safeJsonParse(row.status, {}),
+      },
+    }));
   }
 
   /**
@@ -2363,6 +2578,24 @@ export class ActiveDoc extends EventEmitter {
     return goodShares;
   }
 
+  /**
+   * Sends the document's sync statuses to the home database for updates and pruning.
+   * Does not throw on failure to update the home db: runs on a best-effort basis so
+   * a failure to update the home db doesn't break a whole sync run.
+   */
+  public async syncSyncs(docSession: OptDocSession) {
+    const syncs = this.getSyncs();
+    const dbManager = this.getHomeDbManager();
+    if (dbManager) {
+      try {
+        await dbManager.syncSyncs(this.docName, syncs);
+      } catch (e) {
+        this._log.warn(docSession, `syncSyncs failed: ${e}`);
+      }
+    }
+    return syncs;
+  }
+
   public async getShare(_docSession: OptDocSession, linkId: string): Promise<Share | null> {
     return await this._getHomeDbManagerOrFail().getShareByLinkId(this.docName, linkId);
   }
@@ -2376,8 +2609,7 @@ export class ActiveDoc extends EventEmitter {
     try {
       // Call the data engine to start timing.
       await this._doStartTiming();
-    }
-    catch (e) {
+    } catch (e) {
       this.isTimingOn = false;
       throw e;
     }
@@ -2418,7 +2650,7 @@ export class ActiveDoc extends EventEmitter {
       return null;
     }
 
-    return pick(permit, "prompt");
+    return pick(permit, "prompt", "developerPromptVersion");
   }
 
   public getMemoryUsedMB(): number {
@@ -2427,6 +2659,21 @@ export class ActiveDoc extends EventEmitter {
 
   public async notifySubscribers(docSession: OptDocSession, accessControl: GranularAccessForBundle): Promise<void> {
     return this._server.getDocNotificationManager()?.notifySubscribers(docSession, this._docName, accessControl);
+  }
+
+  /**
+   * After a delay, triggers all downstream documents to sync.
+   * Subsequent calls when a sync is already scheduled are coalesced, making this only fire once.
+   */
+  public scheduleSyncsFromSource(): void {
+    // Avoid trying to trigger a sync from docs that don't support it, or on closed docs.
+    if (this.isFork || this._isSnapshot || this.muted) { return; }
+    this._syncOps.addOperation("sync");
+  }
+
+  public recordMcpToolCall(userId?: number) {
+    this._mcpToolCalls++;
+    if (userId !== undefined) { this._mcpUsers.add(userId); }
   }
 
   /**
@@ -2450,13 +2697,11 @@ export class ActiveDoc extends EventEmitter {
           shutdownAfter: this._isSnapshot,
         });
         success = true;
-      }
-      finally {
+      } finally {
         await this._afterMigration(docSession, "schema", schemaVersion, success);
         await this._tableMetadataLoader.clean();  // _grist_DocInfo may have changed.
       }
-    }
-    else if (docSchemaVersion > schemaVersion) {
+    } else if (docSchemaVersion > schemaVersion) {
       // We do NOT attempt to down-migrate in this case. Migration code cannot down-migrate
       // directly (since it doesn't know anything about newer documents). We could revert the
       // migration action, but that requires merging and still may not be safe. For now, doing
@@ -2549,17 +2794,96 @@ export class ActiveDoc extends EventEmitter {
     return result;
   }
 
-  private async _doShutdownImpl(options: { beforeShutdown?: () => Promise<void> }): Promise<void> {
+  /**
+   * Refuse a whole-document operation while the document is held read-only. checkUserActions
+   * covers edits to a document's contents; replacing, discarding snapshots or history, and
+   * writing attachment files all reach past it.
+   */
+  private _assertNotHeldReadOnly(docSession: OptDocSession) {
+    if (getDocSessionReadOnlyReason(docSession)) {
+      throw readOnlyError();
+    }
+  }
+
+  /**
+   * Triggers a sync on every downstream document that uses this one as a sync source.
+   * Logs and suppresses failed requests, as the next change will trigger another.
+   */
+  private async _triggerSyncsFromSource(): Promise<void> {
+    if (this.docData && !this._hasSyncableTables(this.docData)) {
+      return;
+    }
     const docSession = makeExceptionalDocSession("system");
-    this._log.debug(docSession, "shutdown starting");
+    // No manager is an installation without a home db, where no sync can be recorded at all.
+    const allSyncs = await this.getHomeDbManager()
+      ?.getSyncsBySourceDoc(this.docName);
+    // Remove syncs with no owner or no authorized tables - they're broken, and not worth waking the doc for.
+    const validSyncs = allSyncs?.filter(sync => sync.ownerId && sync.options?.authorizedTableIds?.length);
+    if (!validSyncs?.length) {
+      this._log.debug(docSession, "no syncs to trigger");
+      return;
+    }
+    this._log.info(docSession, `triggering syncs for ${validSyncs.length} downstream documents due to changes`);
+    await Promise.all(validSyncs.map(async (sync) => {
+      try {
+        await this._triggerSync(docSession, sync);
+      } catch (err) {
+        const { syncId, destDocId } = sync;
+        // The destination queues the run independently of this request, so giving up on the wait
+        // does not give up on the run.
+        if (err.name === "TimeoutError") {
+          this._log.debug(docSession, `timeout waiting to queue run of sync ${syncId} of doc ${destDocId}`);
+          return;
+        }
+        if (err instanceof ApiError) {
+          this._log.warn(docSession,
+            `run of sync ${syncId} of doc ${destDocId} refused with ${err.status}: %s`, err.message);
+          return;
+        }
+        this._log.warn(docSession, `failed to trigger sync ${sync.syncId} of doc ${sync.destDocId}`, err);
+      }
+    }));
+    // Destinations will likely read from this doc after being notified,
+    // keep it open to reduce risk of this document closing and needing to be reopened.
+    this._inactivityTimer.ping();
+  }
+
+  private async _triggerSync(docSession: OptDocSession, sync: Sync): Promise<void> {
+    const { destDocId, syncId } = sync;
+
+    const permitStore = this._server.getPermitStore();
+    const permitKey = await permitStore.setPermit({ docId: destDocId });
+    try {
+      // Use the HomeURL so the request is routed automatically to the correct worker.
+      const api = new UserAPIImpl(this._server.getHomeInternalUrl(), {
+        headers: { Permit: permitKey },
+        // Avoid waiting long for downstream docs - this should be a fairly quick fire-and-forget request.
+        fetch: (input, init) => globalThis.fetch(
+          input, { ...init, signal: AbortSignal.timeout(Deps.SYNC_TRIGGER_TIMEOUT_MS) }),
+      });
+      await api.getDocAPI(destDocId).runSync(syncId);
+    } finally {
+      await permitStore.removePermit(permitKey);
+    }
+  }
+
+  private _hasSyncableTables(docData: DocData): boolean {
+    const tableRecords = docData.getMetaTable("_grist_Tables").getRecords();
+    return tableRecords.some(table => parseTableOptions(table.options)?.allowSyncing === true);
+  }
+
+  private async _doShutdownImpl(
+    options: { beforeShutdown?: () => Promise<void>, compact?: boolean },
+  ): Promise<void> {
+    const docSession = makeExceptionalDocSession("system");
+    this._log.info(docSession, "shutdown starting");
 
     const safeCallAndWait = async (funcDesc: string, func: () => Promise<unknown>) => {
       try {
         if (await timeoutReached(Deps.SHUTDOWN_ITEM_TIMEOUT_MS, func())) {
           this._log.error(docSession, `${funcDesc} timed out`);
         }
-      }
-      catch (err) {
+      } catch (err) {
         this._log.error(docSession, `${funcDesc} failed`, err);
       }
     };
@@ -2573,12 +2897,22 @@ export class ActiveDoc extends EventEmitter {
 
       if (this.docClients.clientCount() > 0) {
         this._log.warn(docSession, `Doc being closed with ${this.docClients.clientCount()} clients left`);
-        await this.docClients.broadcastDocMessage(null, "docShutdown", null);
+        await safeCallAndWait("broadcast docShutdown",
+          () => this.docClients.broadcastDocMessage(null, "docShutdown", null));
         this.docClients.interruptAllClients();
         this.docClients.removeAllClients();
       }
 
-      this._triggers.shutdown();
+      this._webhookQueue.shutdown();
+
+      // Trigger any downstream documents waiting to be notified that they need to sync
+      // Theoretically could enter a close -> flush -> reopen -> update formulas -> close -> flush loop.
+      // Partly mitigated in normal operation by extending the idle timeout of this doc when we notify downstream
+      // documents, but still possible in specific cases where a downstream doc always takes a long time to respond.
+      await safeCallAndWait("flushing pending syncs", () => this._syncOps.wait(
+        () => this._log.info(docSession, "waiting for pending syncs"),
+        { expedite: true },
+      ));
 
       // attachmentFileManager needs to shut down before DocStorage, to allow transfers to finish.
       await safeCallAndWait("attachmentFileManager",
@@ -2589,6 +2923,7 @@ export class ActiveDoc extends EventEmitter {
 
       // Clear the MapWithTTL to remove all timers from the event loop.
       this._fetchCache.clear();
+      this._assistanceTracker.clear();
 
       await Promise.all(this._intervals.map(interval =>
         safeCallAndWait("interval.disableAndFinish", () => interval.disableAndFinish())));
@@ -2617,10 +2952,17 @@ export class ActiveDoc extends EventEmitter {
 
         // Update data size; we'll be syncing both it and attachments size to the database soon.
         await safeCallAndWait("_updateDataSize", () => this._updateDataSize(usageOptions));
+
+        // Runs after the cleanup above, which is what leaves reclaimable pages, and before
+        // closeDocument flushes to external storage, so that the compacted file is what
+        // gets pushed.
+        if (options.compact) {
+          await this._compactOnShutdown();
+        }
       }
 
       this._syncDocUsageToDatabase(true);
-      this._logDocMetrics(docSession, "docClose");
+      await safeCallAndWait("_logDocMetrics", () => this._logDocMetrics(docSession, "docClose"));
 
       await safeCallAndWait("storageManager.closeDocument",
         () => this._docManager.storageManager.closeDocument(this.docName));
@@ -2644,18 +2986,16 @@ export class ActiveDoc extends EventEmitter {
         // The this.waitForInitialization promise may not yet have resolved, but
         // should do so quickly now we've killed everything it depends on.
         await safeCallAndWait("waitForInitialization", () => this.waitForInitialization());
-      }
-      catch (err) {
+      } catch (err) {
         this._log.error(docSession, "failed to shutdown some resources", err);
       }
       // No timeout on this callback: if it hangs, it will make the document unusable.
       await this._afterShutdownCallback?.();
-    }
-    finally {
+    } finally {
       this._docManager.removeActiveDoc(this);
     }
     await safeCallAndWait("_granularAccess.close", () => this._granularAccess.close());
-    this._log.debug(docSession, "shutdown complete");
+    this._log.info(docSession, "shutdown complete");
   }
 
   @ActiveDoc.keepDocOpen
@@ -2690,7 +3030,7 @@ export class ActiveDoc extends EventEmitter {
     useExisting?: boolean,       // If set, an existing sqlite db is permitted.
     // Useful for "gristifying" an existing db.
   }): Promise<void> {
-    this._log.debug(docSession, "createDoc");
+    this._log.info(docSession, "createDoc");
     await this._docManager.storageManager.prepareToCreateDoc(this.docName);
     await this.docStorage.createFile(options);
     const sql = options?.skipInitialTable ? GRIST_DOC_SQL : GRIST_DOC_WITH_TABLE1_SQL;
@@ -2756,8 +3096,54 @@ export class ActiveDoc extends EventEmitter {
     }
   }
 
+  /**
+   * Caches in usage some facts about this document's access rules, so that the sharing dialog
+   * can tell if Editors can bypass them without opening the document. Called whenever the rules
+   * are reloaded.
+   */
+  private async _updateAclFacts() {
+    if (this.isFork || this._isSnapshot) { return; }
+    const rules = new ACLRuleCollection();
+    await rules.update(this.docData!, { log, pullOutSchemaEdit: true });
+    const acl = getAclFacts(rules);
+    if (isEqual(this._docUsage?.acl, acl)) { return; }
+    this._docUsage = { ...this._docUsage, acl };
+    // Sync soon: a stale value could hide the warning from an Owner choosing roles.
+    this._syncDocUsageToDatabase(true);
+  }
+
   private _syncDocUsageToDatabase(minimizeDelay = false) {
     this._docManager.storageManager.scheduleUsageUpdate(this._docName, this._docUsage, minimizeDelay);
+  }
+
+  private async _assertCanGetAttachment(docSession: OptDocSession, attId: number,
+    options?: {
+      cell?: SingleCell,
+      maybeNew?: boolean,
+    }): Promise<void> {
+    const cell = options?.cell;
+    const maybeNew = options?.maybeNew;
+    if (
+      await this._granularAccess.canReadEverything(docSession) ||
+      await this.canDownload(docSession)
+    ) {
+      // Do not need to sweat over access to attachments if user can
+      // read everything or download everything.
+    } else {
+      if (maybeNew && await this._granularAccess.isAttachmentUploadedByUser(docSession, attId)) {
+        // Fine, this is an attachment the user uploaded (recently).
+      } else if (cell) {
+        // Only provide the download if the user has access to the cell
+        // they specified, and that cell is in an attachment column,
+        // and the cell contains the specified attachment.
+        await this._granularAccess.assertAttachmentAccess(docSession, cell, attId);
+      } else {
+        if (!await this._granularAccess.findAttachmentCellForUser(docSession, attId)) {
+          // We found no reason to allow this user to access the attachment.
+          throw new ApiError("Cannot access attachment", 403);
+        }
+      }
+    }
   }
 
   private async _broadcastDocUsageToClients() {
@@ -2780,14 +3166,44 @@ export class ActiveDoc extends EventEmitter {
     }
   }
 
-  private async _checkDataLimitRatio() {
+  private async _checkDataLimitRatio(docSession: OptDocSession | null) {
     const exceedingDataLimit = this.dataLimitRatio > 1;
     if (exceedingDataLimit && !this._gracePeriodStart) {
       await this._updateGracePeriodStart(new Date());
-    }
-    else if (!exceedingDataLimit && this._gracePeriodStart) {
+    } else if (!exceedingDataLimit && this._gracePeriodStart) {
       await this._updateGracePeriodStart(null);
     }
+    this._logDataLimitTransition(docSession);
+  }
+
+  private _logDataLimitTransition(docSession: OptDocSession | null) {
+    const transition = this._dataLimitTransitions.update({
+      docUsage: this._docUsage, productFeatures: this._features, gracePeriodStart: this._gracePeriodStart,
+    });
+    if (!transition) { return; }
+    this.logTelemetryEvent(docSession, "limitStatusChanged", {
+      full: { ...transition, planName: this._product?.name },
+    });
+  }
+
+  /**
+   * Log the credit threshold this call crossed, if any. Stateless, assuming usage grows by one
+   * per call: the call that consumes the last credit reports "exceeded" (the next call will be
+   * refused), and the first call past APPROACHING_LIMIT_RATIO reports "approaching".
+   */
+  private _logAssistantLimit(docSession: OptDocSession, { usage, limit }: { usage: number, limit: number }) {
+    if (limit < 0) { return; }
+    let status: LimitStatus;
+    if (usage >= limit) {
+      status = "exceeded";
+    } else if (usage / limit > APPROACHING_LIMIT_RATIO && (usage - 1) / limit <= APPROACHING_LIMIT_RATIO) {
+      status = "approaching";
+    } else {
+      return;
+    }
+    this.logTelemetryEvent(docSession, "limitStatusChanged", {
+      full: { feature: "assistant", status, planName: this._product?.name },
+    });
   }
 
   private async _checkDataSizeLimitRatio(docSession: OptDocSession | null) {
@@ -2797,12 +3213,12 @@ export class ActiveDoc extends EventEmitter {
     }
     const dataSizeBytes = await this._updateDataSize();
     const timeToMeasure = Date.now() - start;
-    log.rawInfo("Data size from dbstat...", {
+    log.rawDebug("Data size from dbstat...", {
       ...this.getLogMeta(docSession),
       dataSizeBytes,
       timeToMeasure,
     });
-    await this._checkDataLimitRatio();
+    await this._checkDataLimitRatio(docSession);
   }
 
   /**
@@ -2827,20 +3243,20 @@ export class ActiveDoc extends EventEmitter {
       throw new ApiError(`Attachments must not exceed ${byteString(limit)}`, 413);
     }
 
+    const fileContents = await readFile(fileData.absPath);
     let dimensions: { width?: number, height?: number } = {};
     // imageSize returns an object with a width, height and type property if the file is an image.
     // The width and height properties are integers representing width and height in pixels.
     try {
-      dimensions = await bluebird.fromCallback((cb: any) => imageSize(fileData.absPath, cb));
-    }
-    catch (err) {
+      dimensions = imageSize(fileContents);
+    } catch (err) {
       // Non-images will fail in some way, and that's OK.
       dimensions.height = 0;
       dimensions.width = 0;
     }
     const attachmentStoreId = this._getDocumentSettings().attachmentStoreId;
     const addFileResult = await this._attachmentFileManager
-      .addFile(attachmentStoreId, fileData.ext, await readFile(fileData.absPath));
+      .addFile(attachmentStoreId, fileData.ext, fileContents);
     this._log.info(
       docSession, "addAttachment: store: '%s', file: '%s' (image %sx%s) %s",
       attachmentStoreId ?? "local document", addFileResult.fileIdent, dimensions.width, dimensions.height,
@@ -2886,8 +3302,7 @@ export class ActiveDoc extends EventEmitter {
         [action],
         { attachment: true },
       );
-    }
-    catch (e) {
+    } catch (e) {
       if (e instanceof SandboxError) {
         this._log.error(null, "Attachment sizes could not be updated due to a sandbox error: ", e);
         throw new Error("Attachment sizes could not be updated due to a sandbox error", { cause: e });
@@ -2921,8 +3336,7 @@ export class ActiveDoc extends EventEmitter {
     try {
       // The last argument tells create_migrations() that only metadata is included.
       docActions = await this._rawPyCall("create_migrations", tableData, true);
-    }
-    catch (e) {
+    } catch (e) {
       if (!/need all tables/.test(e.message)) {
         throw e;
       }
@@ -2946,7 +3360,7 @@ export class ActiveDoc extends EventEmitter {
     this._log.info(docSession, "_migrate: applying %d migration actions (processed %s schema, %s user tables)",
       docActions.length, numSchema, numUser);
 
-    docActions.forEach((action, i) => this._log.info(docSession, "_migrate: docAction %s: %s", i, shortDesc(action)));
+    docActions.forEach((action, i) => this._log.debug(docSession, "_migrate: docAction %s: %s", i, shortDesc(action)));
     await this.docStorage.execTransaction(() => this.docStorage.applyStoredActions(docActions));
   }
 
@@ -2970,8 +3384,7 @@ export class ActiveDoc extends EventEmitter {
   private async _fetchTableIfPresent(tableName: string): Promise<Buffer | null> {
     try {
       return await this.docStorage.fetchTable(tableName);
-    }
-    catch (err) {
+    } catch (err) {
       if (/no such table/.test(err.message)) { return null; }
       throw err;
     }
@@ -3000,8 +3413,7 @@ export class ActiveDoc extends EventEmitter {
           ...this.getLogMeta(docSession),
           num_on_demand_tables: onDemandCount,
         });
-      }
-      else {
+      } else {
         if (!skipLoadingUserTables) {
           const pendingTableNames = tables.filterRecords({ onDemand: false }).map(r => r.tableId);
           pendingTableNames.sort();   // Sort for a consistent order (affects DocRegressionTest)
@@ -3045,9 +3457,11 @@ export class ActiveDoc extends EventEmitter {
         // This looks be the first time this installation of Grist is touching
         // the document. If it has any shares, the home db needs to know.
         // TODO: could offer a UI to control whether shares are activated.
+        // Syncs first: a shares failure reaches the caller and must not skip the syncs half.
+        await this.syncSyncs(docSession);
         await this.syncShares(docSession, { skipIfNoShares: true });
       }
-      void this._initializeDocUsage(docSession);
+      await this._initializeDocUsage(docSession);
 
       // Start the periodic work, unless this doc has already started shutting down.
       if (!this.muted) {
@@ -3055,8 +3469,7 @@ export class ActiveDoc extends EventEmitter {
           interval.enable();
         }
       }
-    }
-    catch (err) {
+    } catch (err) {
       this._fullyLoaded = true;
       if (!this._shuttingDown) {
         this._log.warn(docSession, "_finishInitialization stopped with %s", err);
@@ -3073,7 +3486,7 @@ export class ActiveDoc extends EventEmitter {
       snapshotProgress.lastWindowDoneAt : Date.now();
     const delay = snapshotProgress.lastWindowStartedAt ?
       lastWindowTime - snapshotProgress.lastWindowStartedAt : null;
-    log.rawInfo("snapshot status", {
+    log.rawDebug("snapshot status", {
       ...this.getLogMeta(docSession),
       ...snapshotProgress,
       lastChangeAt: normalizedDateTimeString(snapshotProgress.lastChangeAt),
@@ -3083,7 +3496,16 @@ export class ActiveDoc extends EventEmitter {
     });
   }
 
-  private _logDocMetrics(docSession: OptDocSession, triggeredBy: "docOpen" | "interval" | "docClose") {
+  private async _logDocMetrics(docSession: OptDocSession, triggeredBy: DocMetricsTrigger) {
+    const extraMetrics = this._drainMcpMetrics(triggeredBy);
+    let numDocShares: number | undefined;
+    if (!this._isForkOrSnapshot) {
+      try {
+        numDocShares = await this.getHomeDbManager()?.getDocShareCount(this.docName);
+      } catch (e) {
+        this._log.warn(docSession, "failed to get doc share count", e);
+      }
+    }
     this.logTelemetryEvent(docSession, "documentUsage", {
       limited: {
         triggeredBy,
@@ -3098,11 +3520,26 @@ export class ActiveDoc extends EventEmitter {
         ...this._getColumnMetrics(),
         ...this._getTableMetrics(),
         ...this._getCustomWidgetMetrics(),
+        ...extraMetrics,
+      },
+      full: {
+        dataLimitStatus: this.dataLimitInfo.status,
+        numDocShares,
       },
     });
     // Log progress on making snapshots periodically, to catch anything
     // excessively slow.
     this._logSnapshotProgress(docSession);
+  }
+
+  private _drainMcpMetrics(triggeredBy: DocMetricsTrigger): Record<string, number> {
+    if (triggeredBy === "docOpen") { return {}; }
+    const metrics: Record<string, number> = {};
+    metrics.mcpToolCallsDelta = this._mcpToolCalls;
+    metrics.mcpUsersDelta = this._mcpUsers.size;
+    this._mcpToolCalls = 0;
+    this._mcpUsers.clear();
+    return metrics;
   }
 
   private _getAccessRuleMetrics() {
@@ -3212,14 +3649,14 @@ export class ActiveDoc extends EventEmitter {
     const viewSectionRecords = viewSections?.getRecords() ?? [];
     const customWidgetIds: string[] = [];
     for (const r of viewSectionRecords) {
-      const { customView } = safeJsonParse(r.options, {});
+      const { customView } = safeJsonParse(r.options, {}) ?? {};
       if (!customView) { continue; }
 
-      const { pluginId, url } = safeJsonParse(customView, {});
-      if (!url) { continue; }
+      const { pluginId, url } = safeJsonParse(customView, {}) ?? {};
+      if (typeof url !== "string" || !url) { continue; }
 
       const isGristLabsWidget = url.startsWith(commonUrls.gristLabsCustomWidgets);
-      customWidgetIds.push(isGristLabsWidget ? pluginId : "externalId");
+      customWidgetIds.push(isGristLabsWidget ? (typeof pluginId === "string" ? pluginId : "") : "externalId");
     }
     const numCustomWidgets = customWidgetIds.length;
 
@@ -3270,21 +3707,20 @@ export class ActiveDoc extends EventEmitter {
     if (this._docUsage?.attachmentsSizeBytes === undefined) {
       promises.push(this._updateAttachmentsSize(options));
     }
-    if (promises.length === 0) {
-      this._logDocMetrics(docSession, "docOpen");
-      return;
+    if (promises.length) {
+      try {
+        await Promise.all(promises);
+        this._syncDocUsageToDatabase();
+        await this._broadcastDocUsageToClients();
+      } catch (e) {
+        this._log.warn(docSession, "failed to initialize doc usage", e);
+      }
     }
-
     try {
-      await Promise.all(promises);
-      this._syncDocUsageToDatabase();
-      await this._broadcastDocUsageToClients();
+      await this._logDocMetrics(docSession, "docOpen");
+    } catch (e) {
+      this._log.warn(docSession, "failed to log doc metrics", e);
     }
-    catch (e) {
-      this._log.warn(docSession, "failed to initialize doc usage", e);
-    }
-
-    this._logDocMetrics(docSession, "docOpen");
   }
 
   private _getAuditEventProperties<Action extends AuditEventAction>(): Partial<AuditEventProperties<Action>> {
@@ -3344,8 +3780,7 @@ export class ActiveDoc extends EventEmitter {
       const data = await dataEngine.pyCall(funcName, ...varArgs);
       this._lastPyCallResponseSize = dataEngine.getLastResponseNumBytes?.();
       return data;
-    }
-    catch (e) {
+    } catch (e) {
       if (e instanceof UnavailableSandboxMethodError && this._isSnapshot) {
         throw new UnavailableSandboxMethodError("pyCall is not available in snapshots");
       }
@@ -3501,8 +3936,7 @@ export class ActiveDoc extends EventEmitter {
 
     try {
       await cb();
-    }
-    finally {
+    } finally {
       if (shutdownAfter) {
         await (await this._dataEngine)?.shutdown();
         this._dataEngine = null;
@@ -3510,35 +3944,27 @@ export class ActiveDoc extends EventEmitter {
     }
   }
 
+  /**
+   * Compact the document, if DocStorage judges it worth doing. A VACUUM copies the
+   * document before replacing the original, so it needs up to twice the document's size
+   * in free disk space. Errors are logged and swallowed, so that a document that could
+   * not be compacted still shuts down cleanly.
+   */
+  private async _compactOnShutdown() {
+    try {
+      await this.docStorage.vacuum();
+    } catch (err) {
+      if (err.code === "ENOENT") {
+        this._log.warn(null, `Vacuum on inactive: Doc ${this.docName} is no longer available`);
+      } else {
+        this._log.warn(null, `Vacuum on inactive: Doc ${this.docName}\n ${err}`);
+      }
+    }
+  }
+
   private async _onInactive() {
     if (Deps.ACTIVEDOC_TIMEOUT_ACTION === "shutdown") {
-      await this.shutdown({
-        beforeShutdown: async () => {
-          // from sqlite official doc :
-          // The VACUUM command works by copying the contents of the
-          // database into a temporary database file and then overwriting
-          // the original with the contents of the temporary file.
-          // When overwriting the original, a rollback journal or write-ahead
-          // log WAL file is used just as it would be for any other database
-          // transaction. This means that when VACUUMing a database,
-          // as much as twice the size of the original database file is
-          // required in free disk space.
-          // ---
-          // The temporary copy and rollback machanisms must avoid any document
-          // corruption.
-          try {
-            await this.docStorage.vacuum();
-          }
-          catch (err) {
-            if (err.code === "ENOENT") {
-              this._log.warn(null, `Vacuum on inactive: Doc ${this.docName} is no longer available`);
-            }
-            else {
-              this._log.warn(null, `Vacuum on inactive: Doc ${this.docName}\n ${err}`);
-            }
-          }
-        },
-      });
+      await this.shutdown({ compact: true });
     }
   }
 
@@ -3574,7 +4000,7 @@ export class ActiveDoc extends EventEmitter {
       limited: {
         forkIdDigest: fork.forkId,
         forkDocIdDigest: fork.docId,
-        trunkIdDigest: document.trunkId,
+        trunkIdDigest: document.id,
         isTemplate: document.type === "template",
         lastActivity: document.updatedAt,
       },
@@ -3588,6 +4014,39 @@ export class ActiveDoc extends EventEmitter {
    */
   private _registerSQLiteDB() {
     this._docManager.registerSQLiteDB(this.docName, this.docStorage.getDB());
+  }
+
+  private _colMetadataRecords(
+    metaTables: { [p: string]: TableDataAction },
+    tableRef: number,
+    includeHidden = false): ColumnMetadata[] {
+    const [, , colRefs, columnData] = metaTables._grist_Tables_column;
+
+    // colId is pulled out of fields and used as the root id
+    const fieldNames = without(Object.keys(columnData), "colId");
+
+    const columns: ColumnMetadata[] = [];
+    (columnData.colId as string[]).forEach((id, index) => {
+      const hasNoId = !id;
+      const isHidden = hasNoId || isHiddenCol(id);
+      const fromDifferentTable = columnData.parentId[index] !== tableRef;
+      const skip = (isHidden && !includeHidden) || hasNoId || fromDifferentTable;
+      if (skip) {
+        return;
+      }
+      const column: ColumnMetadata = { id, fields: {
+        colRef: colRefs[index],
+        label: String(columnData.label?.[index] ?? ""),
+        isFormula: Boolean(columnData.isFormula?.[index]),
+        type: String(columnData.type?.[index] ?? ""),
+      } };
+      const otherFieldNames = without(fieldNames, "label", "isFormula", "type");
+      for (const key of otherFieldNames) {
+        column.fields[key] = columnData[key][index];
+      }
+      columns.push(column);
+    });
+    return columns;
   }
 }
 

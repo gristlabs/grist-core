@@ -21,6 +21,20 @@ const widgetEndpoint = "/widget";
 // Custom URL label in selectbox.
 const CUSTOM_URL = "Custom URL";
 
+const STATIC_EXT_CUSTOM_CSS_PATH = path.join(getAppRoot(), "static_ext", "custom.css");
+const CUSTOM_CSS_WIDGET_TEST_FIXTURE = path.join(getAppRoot(), "test/fixtures/nbrowser/custom.css");
+
+async function useCustomCss(): Promise<void> {
+  await fse.mkdirp(path.dirname(STATIC_EXT_CUSTOM_CSS_PATH));
+  await fse.copy(CUSTOM_CSS_WIDGET_TEST_FIXTURE, STATIC_EXT_CUSTOM_CSS_PATH);
+  process.env.APP_STATIC_INCLUDE_CUSTOM_CSS = "true";
+}
+
+async function removeCustomCss(): Promise<void> {
+  delete process.env.APP_STATIC_INCLUDE_CUSTOM_CSS;
+  await fse.remove(STATIC_EXT_CUSTOM_CSS_PATH);
+}
+
 // Create some widgets:
 const widget1: ICustomWidget = {
   widgetId: "1",
@@ -86,7 +100,7 @@ describe("CustomWidgets", function() {
 
   // Switches widget manifest url
   async function useManifest(url: string) {
-    await server.testingHooks.setWidgetRepositoryUrl(url ? `${widgetServerUrl}${url}` : "");
+    await (await server.getTestingHooks()).setWidgetRepositoryUrl(url ? `${widgetServerUrl}${url}` : "");
   }
 
   async function reloadWidgets() {
@@ -155,7 +169,7 @@ describe("CustomWidgets", function() {
   });
 
   after(async function() {
-    await server.testingHooks.setWidgetRepositoryUrl("");
+    await (await server.getTestingHooks()).setWidgetRepositoryUrl("");
     oldEnv.restore();
     await server.restart();
   });
@@ -188,8 +202,7 @@ describe("CustomWidgets", function() {
             result = "__undefined__";
           }
           done(result);
-        }
-        catch (e) {
+        } catch (e) {
           done(String(e.message || e));
         }
       };
@@ -222,8 +235,7 @@ describe("CustomWidgets", function() {
     if (!level) {
       const currentAccess = await driver.find(".test-config-widget-access .test-select-open").getText();
       return Object.entries(text).find(e => e[1] === currentAccess)![0];
-    }
-    else {
+    } else {
       await driver.find(".test-config-widget-access .test-select-open").click();
       await gu.findOpenMenuItem("li", text[level]).click();
       await gu.waitForServer();
@@ -321,7 +333,7 @@ describe("CustomWidgets", function() {
 
       // Switch the theme to GristDark.
       await gu.setGristTheme({ themeName: "GristDark", syncWithOS: false });
-      await driver.navigate().back();
+      await gu.goBack();
       await gu.waitForDocToLoad();
 
       // Check that the span is using the text color from the GristDark theme.
@@ -329,11 +341,41 @@ describe("CustomWidgets", function() {
 
       // Switch back to GristLight.
       await gu.setGristTheme({ themeName: "GristLight", syncWithOS: false });
-      await driver.navigate().back();
+      await gu.goBack();
       await gu.waitForDocToLoad();
 
       // Check that the widget is back to using the GristLight text color.
       assert.equal(await getWidgetColor(), "rgba(38, 38, 51, 1)");
+    });
+
+    it("should support custom CSS", async function() {
+      await useCustomCss();
+      await server.restart();
+      await gu.reloadDoc();
+
+      await driver.switchTo().frame(await getCustomWidgetFrame());
+
+      const [primary, dim, muted, emphasis] = await driver.executeScript<
+        [string, string, string, string]
+      >(function() {
+        const getVar = (name: string) =>
+          window.getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return [
+          getVar("--grist-theme-primary"),
+          getVar("--grist-theme-primary-dim"),
+          getVar("--grist-theme-primary-muted"),
+          getVar("--grist-theme-primary-emphasis"),
+        ];
+      });
+      assert.equal(primary, "#ff0000");
+      assert.equal(dim, "#ff0000");
+      assert.equal(muted, "#000000");
+      assert.equal(emphasis, "#b1ffe2");
+
+      await driver.switchTo().defaultContent();
+      await removeCustomCss();
+      await server.restart();
+      await gu.reloadDoc();
     });
 
     it("should support widgets that don't use the plugin api", async () => {
@@ -359,7 +401,9 @@ describe("CustomWidgets", function() {
         await useManifest(url);
         await reloadWidgets();
         await recreatePanel();
-        assert.include(await getErrorMessage(), error);
+        await gu.waitToPass(async () => {
+          assert.include(await getErrorMessage(), error);
+        }, 1000);
         await gu.wipeToasts();
         // Gallery should only contain the Custom URL widget.
         await gu.openCustomWidgetGallery();
@@ -494,7 +538,9 @@ describe("CustomWidgets", function() {
 
       // Switch section, and test if prompt is hidden
       await recreatePanel();
-      assert.isTrue(await hasPrompt());
+      await gu.waitToPass(async () => {
+        assert.isTrue(await hasPrompt());
+      }, 1000);
       assert.equal(await access(), AccessLevel.none);
       assert.equal(await content(), AccessLevel.none);
     });
@@ -807,7 +853,7 @@ describe("CustomWidgets", function() {
         await languageMenu().click();
         await gu.findOpenMenuItem("li",  lang, 100).click();
         await gu.waitForServer();
-        await driver.navigate().back();
+        await gu.goBack();
         await gu.waitForServer();
       }
 
@@ -930,6 +976,25 @@ describe("CustomWidgets", function() {
         assert.sameMembers(Object.keys(tokenResult), ["ttlMsecs", "token", "baseUrl"]);
         const result = await fetch(tokenResult.baseUrl + `/tables/Table1/records?auth=${tokenResult.token}`);
         assert.sameMembers(Object.keys(await result.json()), ["records"]);
+
+        // A token can be pinned to an API endpoint path; it then works there and nowhere else.
+        const docId: string = await driver.executeAsyncScript(
+          (done: any) => (window as any).grist.docApi.getDocName().then(done),
+        );
+        const recordsPath = `/api/docs/${docId}/tables/Table1/records`;
+        const pinnedResult: AccessTokenResult = await driver.executeAsyncScript(
+          (routePath: string, done: any) => (window as any).grist.getAccessToken({
+            route: { path: routePath, queryParams: [], method: "GET" },
+          }).then(done),
+          recordsPath,
+        );
+        const origin = new URL(tokenResult.baseUrl).origin;
+        const pinnedFetch = await fetch(`${origin}${recordsPath}?auth=${pinnedResult.token}`);
+        assert.equal(pinnedFetch.status, 200);
+        assert.sameMembers(Object.keys(await pinnedFetch.json()), ["records"]);
+        const otherFetch = await fetch(`${origin}/api/docs/${docId}/tables/Table1/columns?auth=${pinnedResult.token}`);
+        assert.equal(otherFetch.status, 403);
+        assert.match((await otherFetch.json()).error, /path does not match/);
       });
     });
   });

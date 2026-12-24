@@ -41,7 +41,8 @@ export function setupAceEditorCompletions(editor: Ace.Editor, options: ICompleti
     return (
       prefix.endsWith(".") ||  // to get fresh attributes of references
       prefix.endsWith(".lookupone(") ||  // to get initial argument suggestions
-      prefix.endsWith(".lookuprecords(")
+      prefix.endsWith(".lookuprecords(") ||
+      /,\s*$/.test(prefix)  // to get suggestions for the next lookup argument
     );
   }.bind(completer);
 
@@ -57,7 +58,8 @@ export function setupAceEditorCompletions(editor: Ace.Editor, options: ICompleti
         this.completions = null;
       }
     }
-    return originalUpdate(keepPopupPosition);
+    // Ace opens a closed popup only when keepPopupPosition is false.
+    return originalUpdate(keepPopupPosition && this.popup?.isOpen);
   }.bind(completer);
 
   // Similar patch to the above.
@@ -95,8 +97,18 @@ function initCustomCompleter() {
 
   // The default regex just matches identifiers. We expand it to include periods (to capture
   // attributes) and "$", for Grist column names. In addition, we autocomplete lookup formulas
-  // with the function name, to give suggestions for lookup keyword arguments.
-  const prefixMatchRegex = /\w+\.(?:lookupRecords|lookupOne)\([\w.$\u00A2-\uFFFF]*$|[\w.$\u00A2-\uFFFF]+$/;
+  // with the function name, to give suggestions for lookup keyword arguments. A completed
+  // `lookupOne(...)` or `lookupRecords(...)` call is matched together with the attribute after
+  // it, so that the server can suggest columns of the looked-up table. One level of parens is
+  // allowed inside the arguments (e.g. a function call). Inside a still-open call, everything
+  // before a partially typed argument is matched too, so the server can suggest a further
+  // argument after a comma.
+  // Keep in sync with the similar regex in engine.py.
+  const prefixMatchRegex = new RegExp([
+    /\w+\.(?:lookupOne|lookupRecords)\((?:[^()]|\([^()]*\))*\)\.[\w\u00A2-\uFFFF]*$/,
+    /\w+\.(?:lookupRecords|lookupOne)\((?:(?:[^()]|\([^()]*\))*,)?\s*[\w.$\u00A2-\uFFFF]*$/,
+    /[\w.$\u00A2-\uFFFF]+$/,
+  ].map(r => r.source).join("|"));
 
   // Monkey-patch getCompletionPrefix. This is based on the source code in
   // node_modules/ace-builds/src-noconflict/ext-language_tools.js, simplified to do the one thing
@@ -137,6 +149,10 @@ function initCustomCompleter() {
         nextToken?.type === "paren.lparen";
 
       const suggestions = await options.getSuggestions(prefix);
+      // If none of these match what is now typed, Ace closes the autocomplete and ignores
+      // answers still on the way. With no list yet, each key asks again, so a newer answer is
+      // coming.
+      if (util.getCompletionPrefix(editor) !== prefix) { return; }
       // ACE autocompletions are very poorly documented. This is somewhat helpful:
       // https://prog.world/implementing-code-completion-in-ace-editor/
       const completions: AceSuggestion[] = suggestions.map((suggestionWithValue) => {
@@ -150,8 +166,7 @@ function initCustomCompleter() {
             example,
             funcname,
           };
-        }
-        else {
+        } else {
           return {
             value: suggestion,
             caption: suggestion,
@@ -283,8 +298,7 @@ function retokenizeAceCompleterRow(rowData: AceSuggestion, tokens: Ace.Token[]):
     if (!rowData.caption.endsWith(rowData.example)) {
       // Just being cautious, this shouldn't happen.
       console.warn(`Example "${rowData.example}" does not match caption "${rowData.caption}"`);
-    }
-    else {
+    } else {
       exampleStart = rowData.caption.length - rowData.example.length;
     }
   }
@@ -300,12 +314,10 @@ function retokenizeAceCompleterRow(rowData: AceSuggestion, tokens: Ace.Token[]):
       if (end > 0) {
         newTokens.push({ value: t.value.slice(0, end), type: t.type });
         newTokens.push({ value: t.value.slice(end), type: "grist_example" });
-      }
-      else {
+      } else {
         newTokens.push({ value: t.value, type: "grist_example" });
       }
-    }
-    else {
+    } else {
       // Handle links to documentation.
       // lStart/lEnd are indices of the link within the token, possibly negative.
       const lStart = linkStart - position, lEnd = linkEnd - position;
@@ -321,8 +333,7 @@ function retokenizeAceCompleterRow(rowData: AceSuggestion, tokens: Ace.Token[]):
           const afterLink = t.value.slice(lEnd);
           newTokens.push({ value: afterLink, type: t.type });
         }
-      }
-      else {
+      } else {
         newTokens.push(t);
       }
     }
@@ -338,7 +349,7 @@ function maybeAceCompleterLinkClick(domEvent: Event) {
   if (tgt?.matches(".ace_grist_link")) {
     const dest = tgt.parentElement?.querySelector(".ace_grist_link_hidden");
     if (dest) {
-      window.open(dest.textContent!, "_blank");
+      window.open(dest.textContent, "_blank");
       return true;
     }
   }

@@ -1,4 +1,5 @@
-import { stopEvent } from "app/client/lib/domUtils";
+import { kbJumperAnchor } from "app/client/components/RegionFocusSwitcher";
+import { ariaDisabled, stopEvent } from "app/client/lib/domUtils";
 import { loadUserManager } from "app/client/lib/imports";
 import { makeT } from "app/client/lib/localization";
 import { getTimeFromNow } from "app/client/lib/timeUtils";
@@ -60,8 +61,7 @@ export class DocList extends Disposable {
     (_use, page) => {
       if (page === "all") {
         return ["recent", "pinned", "all"];
-      }
-      else {
+      } else {
         return ["all", "pinned"];
       }
     },
@@ -164,7 +164,7 @@ export class DocList extends Disposable {
               cssOptionsColumn(),
             ),
             unstyledUl(
-              dom.forEach(docs, (doc) => {
+              dom.forEach(docs, (doc, index) => {
                 return cssDocRow(
                   cssDoc(
                     cssDoc.cls("-no-access", doc.disabledAt !== undefined || !roles.canView(doc.access)),
@@ -183,6 +183,7 @@ export class DocList extends Disposable {
                           urlState().setLinkUrl(docUrl(doc)),
                           stripIconFromName(doc.name, Boolean(doc.options?.appearance?.icon?.emoji)),
                           testId("doc-name"),
+                          index % 10 === 0 || index === docs.length - 1 ? kbJumperAnchor : null,
                         ),
                         cssDocBadges(
                           doc.isPinned ?
@@ -282,7 +283,7 @@ export function makeDocOptionsMenu(home: HomeModel, doc: Document) {
     menuItem(
       () => showRenameDocModal({ home, doc }),
       t("Rename and set icon"),
-      dom.cls("disabled", doc.disabledAt !== undefined || !roles.isOwner(doc)),
+      ariaDisabled(doc.disabledAt !== undefined || !roles.isOwner(doc)),
       testId("rename-doc"),
     ),
     menuItem(
@@ -295,19 +296,19 @@ export function makeDocOptionsMenu(home: HomeModel, doc: Document) {
       // Having ACL edit access on the doc means the user is also powerful enough to remove
       // the doc, so this is the only access check required to move the doc out of this workspace.
       // The user must also have edit access on the destination, however, for the move to work.
-      dom.cls("disabled", doc.disabledAt !== undefined || !roles.canEditAccess(doc.access)),
+      ariaDisabled(doc.disabledAt !== undefined || !roles.canEditAccess(doc.access)),
       testId("move-doc"),
     ),
     menuItem(
       deleteDoc,
       t("Delete"),
-      dom.cls("disabled", !roles.isOwner(doc)),
+      ariaDisabled(!roles.isOwner(doc)),
       testId("delete-doc"),
     ),
     menuItem(
       () => home.pinUnpinDoc(doc.id, !doc.isPinned).catch(reportError),
       doc.isPinned ? t("Unpin") : t("Pin"),
-      dom.cls("disabled", !roles.canEdit(orgAccess)),
+      ariaDisabled(!roles.canEdit(orgAccess)),
       testId("pin-doc"),
     ),
     menuItem(
@@ -323,7 +324,7 @@ export function makeDocOptionsMenu(home: HomeModel, doc: Document) {
       menuItem(
         () => downloadDocModal(doc, home.app),
         menuIcon("Download"), t("Download document..."),
-        dom.cls("disabled", doc.disabledAt !== undefined),
+        ariaDisabled(doc.disabledAt !== undefined),
         testId("tb-share-option"))
     ),
   ];
@@ -406,8 +407,7 @@ function sortAndFilterDocs(
   }
   if (sort === "date" || tab === "recent") {
     docs = sortBy(docs, doc => doc.removedAt || doc.updatedAt).reverse();
-  }
-  else {
+  } else {
     docs = sortBy(docs, doc => doc.name.toLowerCase());
   }
   return docs;
@@ -417,8 +417,7 @@ export async function renameDoc(home: HomeModel, doc: Document, val: string) {
   if (val !== doc.name) {
     try {
       await home.renameDoc(doc.id, val);
-    }
-    catch (err) {
+    } catch (err) {
       reportError(err as Error);
     }
   }

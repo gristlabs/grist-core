@@ -5,8 +5,10 @@
  *
  */
 
+import "app/server/lib/lockdown";
 import { FlexServer, FlexServerOptions } from "app/server/lib/FlexServer";
-import { getGlobalConfig } from "app/server/lib/globalConfig";
+import { getHomeUrl } from "app/server/lib/gristSettings";
+import { initializeAppSettings } from "app/server/lib/initializeAppSettings";
 import log from "app/server/lib/log";
 
 // Allowed server types. We'll start one or a combination based on the value of GRIST_SERVERS
@@ -37,8 +39,9 @@ function checkUserContentPort(): number | null {
     return parseInt(process.env.GRIST_UNTRUSTED_PORT, 10);
   }
   // Checks whether to serve user content on same domain but on different port
-  if (process.env.APP_UNTRUSTED_URL && process.env.APP_HOME_URL) {
-    const homeUrl = new URL(process.env.APP_HOME_URL);
+  const maybeHomeUrl = getHomeUrl();
+  if (process.env.APP_UNTRUSTED_URL && maybeHomeUrl) {
+    const homeUrl = new URL(maybeHomeUrl);
     const pluginUrl = new URL(process.env.APP_UNTRUSTED_URL);
     // If the hostname of both home and plugin url are the same,
     // but the ports are different
@@ -67,14 +70,12 @@ interface ServerOptions extends FlexServerOptions {
 
 export class MergedServer {
   public static async create(port: number, serverTypes: ServerType[], options: ServerOptions = {}) {
-    options.settings ??= getGlobalConfig();
     const ms = new MergedServer(port, serverTypes, options);
     // We need to know early on whether we will be serving plugins or not.
     if (ms.hasComponent("home")) {
       const userPort = checkUserContentPort();
       ms.flexServer.setServesPlugins(userPort !== undefined);
-    }
-    else {
+    } else {
       ms.flexServer.setServesPlugins(false);
     }
 
@@ -91,17 +92,13 @@ export class MergedServer {
     await ms.flexServer.initHomeDBManager();
     await ms.flexServer.addLoginMiddleware();
 
-    if (ms.hasComponent("docs")) {
-      // It is important that /dw and /v prefixes are accepted (if present) by health check
-      // in ms case, since they are included in the url registered for the doc worker.
-      ms.flexServer.stripDocWorkerIdPathPrefixIfPresent();
-      ms.flexServer.addTagChecker();
-    }
+    // It is important that /dw and /v prefixes are accepted (if present) by health check
+    // in ms case, since they are included in the url registered for the doc worker.
+    // Home servers need to strip these so requests can be proxied correctly, otherwise the routes won't match.
+    ms.flexServer.stripDocWorkerIdPathPrefixIfPresent();
+    ms.flexServer.addTagChecker();
 
     ms.flexServer.addHealthCheck();
-    if (ms.hasComponent("home") || ms.hasComponent("app")) {
-      ms.flexServer.addBootPage();
-    }
     ms.flexServer.denyRequestsIfNotReady();
 
     if (ms.hasComponent("home") || ms.hasComponent("static") || ms.hasComponent("app")) {
@@ -120,15 +117,21 @@ export class MergedServer {
       await ms.flexServer.addAssetsForPlugins();
     }
 
-    if (ms.hasComponent("home")) {
-      ms.flexServer.addEarlyWebhooks();
-    }
-
+    // Must be available before setup gate so boot key logins can create sessions.
     if (ms.hasComponent("home") || ms.hasComponent("docs") || ms.hasComponent("app")) {
       ms.flexServer.addSessions();
     }
 
+    if (ms.hasComponent("home")) {
+      ms.flexServer.addEarlyWebhooks();
+    }
+
     ms.flexServer.addAccessMiddleware();
+
+    if (ms.hasComponent("home") || ms.hasComponent("app")) {
+      await ms.flexServer.addSetupGate();
+    }
+
     ms.flexServer.addApiMiddleware();
     ms.flexServer.addBillingMiddleware();
 
@@ -157,11 +160,11 @@ export class MergedServer {
     try {
       await this.flexServer.start();
 
+      this.flexServer.addProxy();
+
       if (this.hasComponent("home")) {
+        await this._maybeClearSessions();
         this.flexServer.addUsage();
-        if (!this.hasComponent("docs")) {
-          this.flexServer.addDocApiForwarder();
-        }
         await this.flexServer.addLandingPages();
         // Early endpoints use their own json handlers, so they come before
         // `addJsonSupport`.
@@ -185,6 +188,7 @@ export class MergedServer {
         this.flexServer.addLogEndpoint();
         this.flexServer.addGoogleAuthEndpoint();
         this.flexServer.addConfigEndpoints();
+        this.flexServer.addExtraHomeEndpoints();
       }
 
       if (this.hasComponent("docs")) {
@@ -194,6 +198,7 @@ export class MergedServer {
         await this.flexServer.addTelemetry();
         this.flexServer.addAssistant();
         await this.flexServer.addDoc();
+        this.flexServer.addExtraDocEndpoints();
       }
 
       if (this.hasComponent("home")) {
@@ -219,8 +224,7 @@ export class MergedServer {
           this._extraWorkers.push(server);
         }
       }
-    }
-    catch (e) {
+    } catch (e) {
       await this.close();
       throw e;
     }
@@ -247,6 +251,26 @@ export class MergedServer {
     }
     throw new Error("Worker not found");
   }
+
+  private async _maybeClearSessions() {
+    try {
+      const activations = this.flexServer.getActivations();
+      // deletePrefs creates a transaction to remove and return onRestartClearSessions.
+      // This is important when there are multiple home servers, as we only want
+      // one server to get back a truthy value and proceed with clearing sessions.
+      const { onRestartClearSessions, onRestartKeepSessionId } = await activations.deletePrefs(
+        ["onRestartClearSessions", "onRestartKeepSessionId"],
+      );
+      if (!onRestartClearSessions) { return; }
+
+      log.info("Clearing sessions...");
+      await this.flexServer.getSessions().clearAllSessions(onRestartKeepSessionId || undefined);
+      log.info("Successfully cleared sessions");
+    } catch (err) {
+      // Don't re-throw so we don't disrupt the rest of the startup process.
+      log.error("Failed to clear sessions:", err);
+    }
+  }
 }
 
 export async function startMain() {
@@ -268,6 +292,8 @@ export async function startMain() {
       if (serverTypes.includes("docs")) { extraWorkers--; }
     }
 
+    await initializeAppSettings();
+
     const server = await MergedServer.create(port, serverTypes, {
       extraWorkers,
     });
@@ -279,8 +305,7 @@ export async function startMain() {
     }
 
     return server.flexServer;
-  }
-  catch (e) {
+  } catch (e) {
     log.error("mergedServer failed to start", e);
     process.exit(1);
   }

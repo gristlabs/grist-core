@@ -1,5 +1,6 @@
 import { allCommands } from "app/client/components/commands";
 import { GristDoc } from "app/client/components/GristDoc";
+import { ariaDisabled } from "app/client/lib/domUtils";
 import { loadSearch } from "app/client/lib/imports";
 import { makeT } from "app/client/lib/localization";
 import { AppModel, reportError } from "app/client/models/AppModel";
@@ -18,7 +19,7 @@ import { hoverTooltip } from "app/client/ui/tooltips";
 import { cssHoverCircle, cssTopBarBtn } from "app/client/ui/TopBarCss";
 import { docBreadcrumbs } from "app/client/ui2018/breadcrumbs";
 import { basicButton } from "app/client/ui2018/buttons";
-import { cssHideForNarrowScreen, isNarrowScreenObs, testId, theme } from "app/client/ui2018/cssVars";
+import { isNarrowScreenObs, testId, theme } from "app/client/ui2018/cssVars";
 import { IconName } from "app/client/ui2018/IconList";
 import * as roles from "app/common/roles";
 
@@ -132,15 +133,19 @@ export function createTopBarDoc(owner: MultiHolder, appModel: AppModel, pageMode
       topBarUndoBtn("Undo",
         dom.on("click", () => state.isUndoDisabled.get() || allCommands.undo.run()),
         dom.hide(use => use(isSearchOpen)),
-        hoverTooltip("Undo", { key: "topBarBtnTooltip" }),
+        hoverTooltip(t("Undo"), { key: "topBarBtnTooltip" }),
         cssHoverCircle.cls("-disabled", use => use(state.isUndoDisabled) || !use(isUndoRedoAvailable)),
+        ariaDisabled(state.isUndoDisabled),
+        dom.attr("aria-label", t("Undo")),
         testId("undo"),
       ),
       topBarUndoBtn("Redo",
         dom.on("click", () => state.isRedoDisabled.get() || allCommands.redo.run()),
         dom.hide(use => use(isSearchOpen)),
-        hoverTooltip("Redo", { key: "topBarBtnTooltip" }),
+        hoverTooltip(t("Redo"), { key: "topBarBtnTooltip" }),
         cssHoverCircle.cls("-disabled", use => use(state.isRedoDisabled) || !use(isUndoRedoAvailable)),
+        ariaDisabled(state.isRedoDisabled),
+        dom.attr("aria-label", t("Redo")),
         testId("redo"),
       ),
       cssSpacer(),
@@ -156,10 +161,7 @@ export function createTopBarDoc(owner: MultiHolder, appModel: AppModel, pageMode
       buildShareMenuButton(pageModel),
       dom.maybe(pageModel.gristDoc,
         gristDoc => buildShowDiscussionButton(gristDoc)),
-      dom.update(
-        buildNotifyMenuButton(appModel.notifier, appModel),
-        cssHideForNarrowScreen.cls(""),
-      ),
+      buildNotifyMenuButton(appModel.notifier, appModel),
     ]),
     dom("div", dom.create(AccountWidget, appModel, pageModel)),
   ];

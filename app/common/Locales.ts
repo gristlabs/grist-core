@@ -23,21 +23,19 @@ try {
       const regionName = regionDisplay.of(locale.region!);
       const languageName = languageDisplay.of(locale.language);
       return `${regionName} (${languageName})`;
-    }
-    catch (ex) {
+    } catch (ex) {
       return code;
     }
   };
   // Leave only those that are supported by current system (can be translated to human readable form).
   // Though, this file is in common, it is safe to filter by current system
   // as the list should be already filtered by codes that are supported by the backend.
-  locales = Intl.DisplayNames.supportedLocalesOf(localeCodes).map((code) => {
+  locales = Intl.DisplayNames.supportedLocalesOf([...localeCodes]).map((code) => {
     return { name: display(code), code };
   });
-}
-catch {
+} catch {
   // Fall back to using the locale code as the display name.
-  locales = localeCodes.map(code => ({ name: code, code }));
+  locales = [...localeCodes].map(code => ({ name: code, code }));
 }
 
 export interface Currency {
@@ -63,8 +61,7 @@ try {
   currencies = [...new Set(currenciesCodes)].map((code) => {
     return { name: currencyDisplay.of(code)!, code };
   });
-}
-catch {
+} catch {
   // Fall back to using the currency code as the display name.
   currencies = [...new Set(currenciesCodes)].map((code) => {
     return { name: code, code };
@@ -85,8 +82,10 @@ export function getCountryCode(locale: string) {
   }[locale] ?? locale.toUpperCase();
 
   // Test if we can use language as a country code.
-  if (localeCodes.map(code => code.split(/[-_]/)[1]).includes(countryCode)) {
-    return countryCode;
+  for (const code of localeCodes) {
+    if (code.split(/[-_]/)[1] === countryCode) {
+      return countryCode;
+    }
   }
   return null;
 }

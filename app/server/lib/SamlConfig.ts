@@ -56,14 +56,17 @@
  *
  */
 
+import { ApiError } from "app/common/ApiError";
 import { SAML_PROVIDER_KEY } from "app/common/loginProviders";
 import { AppSettings } from "app/server/lib/AppSettings";
+import { RequestWithLogin } from "app/server/lib/Authorizer";
+import { forceSessionChange, SessionUserObj } from "app/server/lib/BrowserSession";
 import { expressWrap } from "app/server/lib/expressWrap";
 import { GristLoginSystem, GristServer } from "app/server/lib/GristServer";
 import log from "app/server/lib/log";
 import { createLoginProviderFactory, NotConfiguredError } from "app/server/lib/loginSystemHelpers";
 import { Permit } from "app/server/lib/Permit";
-import { getOriginUrl } from "app/server/lib/requestUtils";
+import { getOriginUrl, stringParam } from "app/server/lib/requestUtils";
 import { fromCallback } from "app/server/lib/serverUtils";
 import { Sessions } from "app/server/lib/Sessions";
 
@@ -106,8 +109,7 @@ export function readSamlConfigFromSettings(settings: AppSettings): SamlConfig {
     spHost = section.flag("spHost").requireString({
       envVar: "GRIST_SAML_SP_HOST",
     });
-  }
-  catch (e) {
+  } catch (e) {
     throw new NotConfiguredError((e as Error).message);
   }
 
@@ -156,6 +158,15 @@ export function readSamlConfigFromSettings(settings: AppSettings): SamlConfig {
     idpCerts,
     allowUnencrypted,
   };
+}
+
+/**
+ * A login that /saml/assert has verified, waiting for /saml/complete to put it in a session.
+ */
+interface VerifiedLogin {
+  sessionId?: string;   // The session that started the login, when Grist started it.
+  redirectUrl: string;  // Where to go once logged in.
+  user: Pick<SessionUserObj, "profile" | "samlSessionIndex" | "samlNameId">;
 }
 
 export class SamlBuilder {
@@ -234,6 +245,9 @@ export class SamlBuilder {
     // a "400 Bad Request" error message from Okta.
     // 2021: This doesn't fail with Auth0 (now owned by Okta), but also doesn't seem to do anything.
 
+    // Override redirectUrl to something we control: if the resulting link is sent to someone
+    // else, we don't want them redirected to something untrusted.
+    redirectUrl = new URL(`${this._config.spHost}/signed-out`);
     const { permit: relay_state, samlNameId, samlSessionIndex } = await this._prepareAppState(req, redirectUrl, {
       action: "logout",
       waitMinutes: 1,
@@ -244,6 +258,7 @@ export class SamlBuilder {
       session_index: samlSessionIndex,
       relay_state,
     };
+    // This will direct the browser through the IdP on to /saml/assert.
     return fromCallback<string>(cb => sp.create_logout_request_url(idp, options, cb));
   }
 
@@ -251,6 +266,7 @@ export class SamlBuilder {
   public addSamlEndpoints(app: express.Express, sessions: Sessions): void {
     const sp = this._serviceProvider;
     const idp = this._identityProvider;
+    const permitStore = this._gristServer.getExternalPermitStore();
 
     // A purely informational endpoint, which simply dumps the SAML metadata.
     app.get("/saml/metadata.xml", (req, res) => {
@@ -260,6 +276,8 @@ export class SamlBuilder {
 
     // Starting point for login. It redirects to the IdP, and then to /saml/assert.
     app.get("/saml/login", expressWrap(async (req, res, next) => {
+      // Make sure the browser gets our cookie: the login has to finish in the session it starts in.
+      forceSessionChange((req as RequestWithLogin).session);
       res.redirect(await this.getLoginRedirectUrl(req, new URL(getOriginUrl(req))));
     }));
 
@@ -292,25 +310,45 @@ export class SamlBuilder {
         log.info(`SamlConfig: got SAML response${unsolicited ? " (unsolicited)" : ""} for ` +
           `${profile.email} (${profile.name}) redirecting to ${redirectUrl}`);
 
-        const scopedSession = sessions.getOrCreateSessionFromRequest(req, { sessionId });
-        await scopedSession.operateOnScopedSession(req, async user => Object.assign(user, {
-          profile,
-          samlSessionIndex,
-          samlNameId,
-        }));
+        // This POST comes from the IdP's site, and the browser sends no session cookie with it,
+        // so we can't tell whose browser this is. Set the login aside for the browser to pick up
+        // with a GET, which does carry the cookie.
+        const login: VerifiedLogin = { sessionId, redirectUrl, user: { profile, samlSessionIndex, samlNameId } };
+        const key = await permitStore.setPermit(login, 60 * 1000);
+        return res.redirect(`${this._config.spHost}/saml/complete?state=${key}`);
       }
       res.redirect(redirectUrl);
+    }));
+
+    // Puts a login verified by /saml/assert into the session of the browser that brings it here.
+    app.get("/saml/complete", expressWrap(async (req, res) => {
+      const key = stringParam(req.query.state, "state");
+      const login = await permitStore.getPermit(key) as VerifiedLogin | null;
+      await permitStore.removePermit(key);
+      if (!login) { throw new ApiError("This sign-in has expired", 400); }
+      // A login that Grist started must end in the session that started it. Otherwise the link to
+      // this endpoint could be handed to someone else, and get an attacker's session logged in,
+      // or get a victim signed in to the attacker's account.
+      // Note that sessionId would be missing for IdP-initiated logins.
+      if (login.sessionId && login.sessionId !== sessions.getSessionIdFromRequest(req)) {
+        throw new ApiError("This sign-in was not started in this browser", 403);
+      }
+      const scopedSession = sessions.getOrCreateSessionFromRequest(req);
+      await scopedSession.operateOnScopedSession(req, async user => Object.assign(user, login.user));
+      res.redirect(login.redirectUrl);
     }));
   }
 
   private async _processInitialRequest(req: express.Request) {
     const relayState: string = req.body.RelayState;
-    const sessionId = this._gristServer.getSessions().getSessionIdFromRequest(req) || undefined;
+
+    // Note that req will not normally have a meaningful sessionId because it comes from a
+    // cross-site POST. SessionId may only come from the permit, and in that case we
+    // only use it to verify that it matches the request's session in /saml/complete.
 
     if (!relayState) {
       // Presumably an IdP-inititated signin.
       return {
-        sessionId,
         redirectUrl: getOriginUrl(req),
         unsolicited: true,
         action: "login",
@@ -323,7 +361,6 @@ export class SamlBuilder {
       // Presumably an IdP-inititated signin without a permit, but
       // let's check to see if it has a redirect URL.
       return {
-        sessionId,
         redirectUrl: checkRedirectUrl(relayState, req).href,
         unsolicited: true,
         action: "login",
@@ -351,6 +388,7 @@ export class SamlBuilder {
    * in the permit store temporarily and pass the permit key through the request chain
    * so it is available when needed.
    *
+   * The state records which session started the login, to check that the same one finishes it.
    */
   private async _prepareAppState(req: express.Request, redirectUrl: URL, options: {
     action: "login" | "logout",   // We'll need to remember whether we are logging in or out.
@@ -382,8 +420,7 @@ function checkRedirectUrl(untrustedUrl: string, req: express.Request): URL {
       throw new Error("unexpected origin");
     }
     return url;
-  }
-  catch (e) {
+  } catch (e) {
     log.warn(`SamlConfig: ignoring invalid redirect URL: ${e.message}`);
   }
   return originUrl;

@@ -1,9 +1,9 @@
 import * as gu from "test/nbrowser/gristUtils";
 
-import { addToRepl, driver, WebElementPromise } from "mocha-webdriver";
+import { addToRepl, assert, driver, WebElementPromise } from "mocha-webdriver";
 
 export async function openRelativeOptionsMenu(minMax: "min" | "max") {
-  if (!await driver.find(".grist-floatin-menu").isPresent()) {
+  if (!await driver.find(".grist-floating-menu").isPresent()) {
     await driver.find(`.test-filter-menu-${minMax}`).click();
   }
 }
@@ -16,8 +16,24 @@ export async function findCalendarDates(selector: string): Promise<string[]> {
   return res;
 }
 
-export function isOptionsVisible() {
-  return driver.find(".test-filter-menu-wrapper .grist-floating-menu").isPresent();
+export async function assertOptionsVisible() {
+  await driver.findWait(".test-filter-menu-wrapper .grist-floating-menu", 1000);
+}
+
+export async function assertOptionsNotRendered() {
+  assert.isFalse(await driver.find(".test-filter-menu-wrapper .grist-floating-menu").isPresent());
+}
+
+/**
+ * Waits for a bound's relative date options to open. They open on a timer after the bound is
+ * selected, and only then handle keys: until then, Enter opens them rather than moving to the
+ * next bound. The bound's aria-owns names the options list, which is in the page while open.
+ */
+export async function waitForBoundOptions(minMax: "min" | "max") {
+  await driver.wait(() => driver.executeScript((selector: string) => {
+    const listId = document.querySelector(selector)?.getAttribute("aria-owns");
+    return Boolean(listId && document.getElementById(listId));
+  }, `.test-filter-menu-${minMax}`), 1000, `${minMax} bound's options did not open`);
 }
 
 export async function isBoundSelected(minMax: "min" | "max") {
@@ -67,7 +83,8 @@ export function addFilterUtilsToRepl() {
   addToRepl("findCalendarDates", findCalendarDates);
   addToRepl("setBound", setBound);
   addToRepl("getSelected", getSelected);
-  addToRepl("isOptionsVisible", isOptionsVisible);
+  addToRepl("assertOptionsVisible", assertOptionsVisible);
+  addToRepl("assertOptionsNotRendered", assertOptionsNotRendered);
   addToRepl("pickDateInCurrentMonth", pickDateInCurrentMonth);
   addToRepl("getViewType", getViewType);
   addToRepl("getSelectedOption", getSelectedOption);

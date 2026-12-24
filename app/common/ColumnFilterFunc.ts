@@ -26,12 +26,11 @@ export function makeFilterFunc(state: FilterState,
       return (val) => {
         if (typeof val !== "number") { return false; }
         return (
-          (max === undefined ? true : val <= max) &&
-          (min === undefined ? true : min <= val)
+          (typeof max !== "number" ? true : val <= max) &&
+          (typeof min !== "number" ? true : min <= val)
         );
       };
-    }
-    else {
+    } else {
       // Although it is not possible to set a range filter for non numeric columns, this still can
       // happen as a result of a column type conversion. In this case, let's include all values.
       return () => true;

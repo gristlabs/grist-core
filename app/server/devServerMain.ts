@@ -18,15 +18,15 @@
  *
  */
 
+import "app/server/lib/lockdown";
 import { updateDb } from "app/server/lib/dbUtils";
 import { FlexServer } from "app/server/lib/FlexServer";
+import { getHomeUrl } from "app/server/lib/gristSettings";
+import { initializeAppSettings } from "app/server/lib/initializeAppSettings";
 import log from "app/server/lib/log";
 import { MergedServer } from "app/server/MergedServer";
 
-import * as path from "path";
-
 import { promisifyAll } from "bluebird";
-import * as fse from "fs-extra";
 import { createClient, RedisClient } from "redis";
 
 promisifyAll(RedisClient.prototype);
@@ -66,24 +66,11 @@ export async function main() {
     if (process.env.REDIS_URL) {
       await createClient(process.env.REDIS_URL).flushdbAsync();
     }
-  }
-  else {
+  } else {
     await updateDb();
   }
 
-  // In V1, we no longer create a config.json file automatically if it is missing.
-  // It is convenient to do that in the dev and test environment.
-  const appRoot = path.dirname(path.dirname(__dirname));
-  const instDir = process.env.GRIST_INST_DIR || appRoot;
-  if (process.env.GRIST_INST_DIR) {
-    const fileName = path.join(instDir, "config.json");
-    if (!(await fse.pathExists(fileName))) {
-      const config = {
-        untrustedContentOrigin: "notset",
-      };
-      await fse.writeFile(fileName, JSON.stringify(config, null, 2));
-    }
-  }
+  await initializeAppSettings();
 
   if (!process.env.GOOGLE_CLIENT_ID) {
     log.warn("GOOGLE_CLIENT_ID is not defined, Google Drive Plugin will not work.");
@@ -97,8 +84,9 @@ export async function main() {
     log.info("==========================================================================");
     log.info("== mergedServer");
     const port = getPort("HOME_PORT", 8080);
-    if (!process.env.APP_HOME_URL) {
+    if (!getHomeUrl() && process.env.APP_HOME_URL !== "") {
       process.env.APP_HOME_URL = `http://localhost:${port}`;
+      getHomeUrl.cache.clear();
     }
     const mergedServer = await MergedServer.create(port, ["home", "docs", "static"]);
     await mergedServer.run();
@@ -110,12 +98,14 @@ export async function main() {
   // now, but remain distinct in some test setups.
   const homeServerPort = getPort("HOME_PORT", 9000);
   const webServerPort = getPort("PORT", 8080);
-  if (!process.env.APP_HOME_URL) {
+  // An explicit empty string opts out of the auto-set below.
+  if (!getHomeUrl() && process.env.APP_HOME_URL !== "") {
     // All servers need to know a "main" URL for Grist.  This is generally
     // that of the web server.  In some test setups, the web server port is left
     // at 0 to be auto-allocated, but for those tests it suffices to use the home
     // server port.
     process.env.APP_HOME_URL = `http://localhost:${webServerPort || homeServerPort}`;
+    getHomeUrl.cache.clear();
   }
 
   // Bring up the static resource server

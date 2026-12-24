@@ -1,8 +1,12 @@
+import { PermissionSet } from "app/common/ACLPermissions";
 import { getEnvContent } from "app/common/ActionBundle";
 import { ServerQuery } from "app/common/ActiveDocAPI";
+import { AssistanceMessage, AssistanceRequestV2, AssistanceTraceEvent } from "app/common/Assistance";
+import { CommDocChatter } from "app/common/CommTypes";
 import { delay } from "app/common/delay";
-import { BulkColValues, CellValue, fromTableDataAction } from "app/common/DocActions";
+import { BulkColValues, CellValue, fromTableDataAction, UserAction } from "app/common/DocActions";
 import * as gristTypes from "app/common/gristTypes";
+import { FullUser } from "app/common/LoginSessionAPI";
 import { TableData } from "app/common/TableData";
 import { CreatableArchiveFormats } from "app/common/UserAPI";
 import { GristObjCode } from "app/plugin/GristData";
@@ -12,10 +16,17 @@ import {
   AttachmentStoreProvider,
   IAttachmentStoreProvider,
 } from "app/server/lib/AttachmentStoreProvider";
+import { AuthCredential } from "app/server/lib/AuthCredential";
 import { AuthSession } from "app/server/lib/AuthSession";
 import { Client } from "app/server/lib/Client";
 import { DummyAuthorizer } from "app/server/lib/DocAuthorizer";
-import { makeExceptionalDocSession, makeOptDocSession, OptDocSession } from "app/server/lib/DocSession";
+import {
+  DocSessionPrecursor,
+  makeExceptionalDocSession,
+  makeOptDocSession,
+  OptDocSession,
+} from "app/server/lib/DocSession";
+import { getSandboxFlavor } from "app/server/lib/gristSettings";
 import { guessExt } from "app/server/lib/guessExt";
 import log from "app/server/lib/log";
 import { timeoutReached } from "app/server/lib/serverUtils";
@@ -46,7 +57,7 @@ const UNSUPPORTED_FORMULA: CellValue = [GristObjCode.Exception, "Formula not sup
 tmp.setGracefulCleanup();
 
 describe("ActiveDoc", async function() {
-  this.timeout(10000);
+  this.timeout(testUtils.sandboxTimeout(10000));
 
   // Turn off logging for this test, and restore afterwards.
   testUtils.setTmpLogLevel("warn");
@@ -59,6 +70,20 @@ describe("ActiveDoc", async function() {
   const docTools = createDocTools({ createAttachmentStoreProvider });
 
   const fakeSession = makeExceptionalDocSession("system");
+
+  // A connected Client for the given user.
+  function makeClient(authSession: AuthSession): Client {
+    const client = new Client(null as any, null as any, null!);
+    client.setConnection({ websocket: {} as any, req: null as any, counter: null, browserSettings: {}, authSession });
+    return client;
+  }
+
+  // A doc session for the given user with owner-level authorization.
+  function makeOwnerSession(authSession: AuthSession, docName: string): OptDocSession {
+    const session = makeOptDocSession(makeClient(authSession));
+    session.authorizer = new DummyAuthorizer("owners", docName);
+    return session;
+  }
 
   const sandbox = sinon.createSandbox();
 
@@ -833,10 +858,7 @@ describe("ActiveDoc", async function() {
 
     // Make a fake client with a particular fake user.
     const authSession = AuthSession.fromUser({ id: 17, name: "Test McTester", email: "test@test" }, "docs");
-    const client = new Client(null as any, null as any, null!);
-    client.setConnection({ websocket: {} as any, req: null as any, counter: null, browserSettings: {}, authSession });
-    const userSession = makeOptDocSession(client);
-    userSession.authorizer = new DummyAuthorizer("owners", docName);
+    const userSession = makeOwnerSession(authSession, docName);
 
     // Make a document with a cell that is set to "=NOW()"
     const activeDoc1 = await docTools.createDoc(docName);
@@ -879,9 +901,7 @@ describe("ActiveDoc", async function() {
         "",
         "u567",
       );
-      const client = new Client(null as any, null as any, null!);
-      client.setConnection({ websocket: {} as any, req: null as any, counter: null, browserSettings: {}, authSession });
-      const userSession = makeExceptionalDocSession("system", { client });
+      const userSession = makeExceptionalDocSession("system", { client: makeClient(authSession) });
 
       // Spy on calls to the sandbox.
       const rawPyCall = sandbox.spy(ActiveDoc.prototype, "_rawPyCall" as any);
@@ -906,6 +926,7 @@ describe("ActiveDoc", async function() {
           Access: "owners",
           Email: "test@test",
           IsLoggedIn: true,
+          SystemOnly: { CanEditLockedTables: true },
           LinkKey: {},
           Origin: null,
           Name: "testUser",
@@ -964,6 +985,7 @@ describe("ActiveDoc", async function() {
           Access: "owners",
           Email: "test@test",
           IsLoggedIn: true,
+          SystemOnly: { CanEditLockedTables: true },
           LinkKey: {},
           Origin: null,
           Name: "testUser",
@@ -991,10 +1013,12 @@ describe("ActiveDoc", async function() {
       // Set environment variable that currently determines whether a sandbox choice is allowed.
       process.env.GRIST_EXPERIMENTAL_PLUGINS = "1";
       delete process.env.GRIST_SANDBOX_FLAVOR;
+      getSandboxFlavor.cache.clear();
     });
 
     after(async function() {
       oldEnv?.restore();
+      getSandboxFlavor.cache.clear();
     });
 
     // Adds an Info table containing `sys.version`, and checks python
@@ -1182,8 +1206,7 @@ describe("ActiveDoc", async function() {
       const data = (await activeDoc.fetchTable(fakeSession, "Info", true)).tableData[3];
       assert.deepEqual(data.Flag, [true, "moop"], "Expected 'meep' to be truthy");
       await activeDoc.shutdown();
-    }
-    finally {
+    } finally {
       env.restore();
     }
   });
@@ -1203,8 +1226,7 @@ describe("ActiveDoc", async function() {
       const data = (await activeDoc.fetchTable(fakeSession, "Info", true)).tableData[3];
       assert.deepEqual(data.Flag, ["meep", false], "Expected 'moop' to be falsy");
       await activeDoc.shutdown();
-    }
-    finally {
+    } finally {
       env.restore();
     }
   });
@@ -1242,7 +1264,12 @@ describe("ActiveDoc", async function() {
 
       const uploadedFiles = await Promise.all(uploadPromises);
       const uploadId = globalUploadSet.registerUpload(uploadedFiles, tmpDir, cleanupCallback, null);
-      await doc.addAttachments(fakeTransferSession, uploadId);
+      const attIds = await doc.addAttachments(fakeTransferSession, uploadId);
+      const systemSession = makeExceptionalDocSession("system");
+      if (!doc.docData!.getTable("Files")) {
+        await doc.applyUserActions(systemSession, [["AddTable", "Files", [{ id: "Attached", type: "Attachments" }]]]);
+      }
+      await doc.applyUserActions(systemSession, [["AddRecord", "Files", null, { Attached: ["L", ...attIds] }]]);
     }
 
     async function assertArchiveContents(
@@ -1309,8 +1336,7 @@ describe("ActiveDoc", async function() {
         transfer = await activeDoc.attachmentTransferStatus();
         assert.equal(transfer.status.failures, 2);
         assert.equal(transfer.status.successes, 0);
-      }
-      finally {
+      } finally {
         stub.restore();
         await activeDoc.shutdown();
       }
@@ -1386,7 +1412,8 @@ describe("ActiveDoc", async function() {
           (await getAttachmentTableData())[3].fileSize;
 
         const originalFileSizes = await getFileSizes();
-        assert(originalFileSizes.every(size => size && size > 0), "uploaded files should have non-zero sizes");
+        assert(originalFileSizes.every(size => typeof size === "number" && size > 0),
+          "uploaded files should have non-zero sizes");
 
         // Sets all file sizes in _grist_Attachments to zero.
         await activeDoc.applyUserActions(
@@ -1400,6 +1427,39 @@ describe("ActiveDoc", async function() {
         await activeDoc.addMissingFilesFromArchive(fakeSession, stream.Readable.from(attachmentsTar));
         const restoredFileSizes = await getFileSizes();
         assert.deepEqual(restoredFileSizes, originalFileSizes, "restored file sizes should match originals");
+      });
+
+      async function deleteAttachmentFileFromStorage(fileName: string) {
+        const attachments = activeDoc.docData!.getMetaTable("_grist_Attachments").getRecords();
+        const attachment = attachments.find(a => a.fileName === fileName)!;
+        const store = (await provider.getStore(externalStoreId))!;
+        await store.delete(
+          getDocPoolIdFromDocInfo({ id: activeDoc.docName, trunkId: undefined }),
+          attachment.fileIdent,
+        );
+      }
+
+      async function assertArchiveHasOnly(expectedFile: { name: string, contents: string }) {
+        for (const archiveType of CreatableArchiveFormats.values) {
+          const archive = await activeDoc.getAttachmentsArchive(fakeSession, archiveType);
+          const archiveMemoryStream = new MemoryWritableStream();
+          await archive.packInto(archiveMemoryStream);
+          const buffer = archiveMemoryStream.getBuffer();
+          const files = await decompress(buffer);
+          assert.lengthOf(files, 1, `${archiveType} archive should contain exactly one file`);
+          await assertArchiveContents(buffer, archiveType, [expectedFile]);
+        }
+      }
+
+      it("excludes unused attachments from the archive", async function() {
+        await deleteAttachmentFileFromStorage("Test.doc");
+        const test2 = activeDoc.docData!.getMetaTable("_grist_Attachments").getRecords()
+          .find(a => a.fileName === "Test2.txt")!;
+        await activeDoc.applyUserActions(
+          makeExceptionalDocSession("system"),
+          [["UpdateRecord", "Files", 1, { Attached: ["L", test2.id] }]],
+        );
+        await assertArchiveHasOnly(testAttachments[1]);
       });
     });
 
@@ -1448,6 +1508,190 @@ describe("ActiveDoc", async function() {
       assert(finalAttachmentsLocation, "INTERNAL");
     });
     */
+  });
+
+  describe("applyWebhookActions", function() {
+    // A _grist_Triggers write normally needs schema access, which a doc:webhooks (not
+    // doc.schema:write) OAuth token lacks. applyWebhookActions waives that. These tests pin it:
+    // the same write is denied via the ordinary path but allowed via applyWebhookActions.
+
+    // An OAuth token with doc:webhooks but NOT doc.schema:write: its mask denies schemaEdit.
+    const webhookScopedCredential: AuthCredential = {
+      identifiedUser: { id: 42, name: "Hook User", email: "hook@test" } as FullUser,
+      scope: () => undefined,
+      docAuth: async () => { throw new Error("docAuth not used in this test"); },
+      permissionMask: (): PermissionSet => ({
+        read: "allow", create: "allow", update: "allow", delete: "allow", schemaEdit: "deny",
+      }),
+      canReadDocUsers: () => false,
+    };
+
+    async function setup(docName: string) {
+      const activeDoc = await docTools.createDoc(docName);
+      // A user table for the trigger to watch.
+      await activeDoc.applyUserActions(fakeSession, [
+        ["AddTable", "People", [{ id: "Name", type: "Text" }]],
+      ]);
+      const tables = activeDoc.docData!.getTable("_grist_Tables")!;
+      const tableRef = tables.getRowIds().find(id => tables.getValue(id, "tableId") === "People")!;
+
+      // A real (non-system) owner session, so the mask's schemaEdit:deny applies.
+      const authSession = AuthSession.fromUser(
+        webhookScopedCredential.identifiedUser, "docs", "hook-session", webhookScopedCredential);
+      const session = makeOwnerSession(authSession, docName);
+
+      const addTrigger: UserAction = ["AddRecord", "_grist_Triggers", null, {
+        tableRef, eventTypes: ["add"], enabled: true,
+        actions: JSON.stringify([{ type: "webhook", id: "test-webhook" }]),
+      }];
+      const triggers = () => activeDoc.docData!.getTable("_grist_Triggers")!.getRowIds().length;
+      return { activeDoc, session, addTrigger, triggers };
+    }
+
+    it("denies a _grist_Triggers write through the ordinary action path without schema access",
+      async function() {
+        const { activeDoc, session, addTrigger, triggers } = await setup("webhook-denied");
+        await assert.isRejected(activeDoc.applyUserActions(session, [addTrigger]), /structure/);
+        assert.equal(triggers(), 0);
+      });
+
+    it("allows the same write via applyWebhookActions (doc:webhooks scope is sufficient)",
+      async function() {
+        const { activeDoc, session, addTrigger, triggers } = await setup("webhook-allowed");
+        await activeDoc.applyWebhookActions(session, [addTrigger]);
+        assert.equal(triggers(), 1);
+      });
+
+    it("refuses actions on tables other than _grist_Triggers", async function() {
+      const { activeDoc, session } = await setup("webhook-wrong-table");
+      const addPerson: UserAction = ["AddRecord", "People", null, { Name: "x" }];
+      await assert.isRejected(activeDoc.applyWebhookActions(session, [addPerson]), /_grist_Triggers/);
+    });
+  });
+
+  describe("sendAssistanceTraceNotification", function() {
+    const event: AssistanceTraceEvent = {
+      conversationId: "conversation-1",
+      runId: "run-1",
+      type: "tool-call",
+      toolCallId: "call-1",
+      toolName: "get_tables",
+      argsText: "{}",
+    };
+
+    async function setup(docName: string) {
+      const activeDoc = await docTools.createDoc(docName);
+      const client = new Client(null as any, null as any, null!);
+      const session = client.addDocSession(
+        activeDoc, new DocSessionPrecursor(client, new DummyAuthorizer("owners", docName), {}));
+      const isConnected = sandbox.stub(client, "isConnected").returns(true);
+      const sendMessageOrInterrupt = sandbox.stub(client, "sendMessageOrInterrupt").resolves();
+      return { activeDoc, session, isConnected, sendMessageOrInterrupt };
+    }
+
+    it("sends the event to the requesting client only", async function() {
+      const { activeDoc, session, sendMessageOrInterrupt } = await setup("trace-send");
+
+      await activeDoc.sendAssistanceTraceNotification(session, event);
+
+      assert.equal(sendMessageOrInterrupt.callCount, 1);
+      const expected: CommDocChatter = {
+        type: "docChatter",
+        docFD: session.fd,
+        data: { assistant: event },
+      };
+      assert.deepEqual(sendMessageOrInterrupt.firstCall.args[0], expected);
+    });
+
+    it("skips text deltas for a disconnected client", async function() {
+      const { activeDoc, session, isConnected, sendMessageOrInterrupt } = await setup("trace-disconnected");
+      isConnected.returns(false);
+      const delta: AssistanceTraceEvent = { ...event, type: "text-delta", textId: "text-1", delta: "Hi" };
+
+      await activeDoc.sendAssistanceTraceNotification(session, delta);
+      assert.equal(sendMessageOrInterrupt.callCount, 0);
+
+      await activeDoc.sendAssistanceTraceNotification(session, event);
+      assert.equal(sendMessageOrInterrupt.callCount, 1);
+    });
+
+    it("does nothing for a session without a client", async function() {
+      const activeDoc = await docTools.createDoc("trace-no-client");
+      await activeDoc.sendAssistanceTraceNotification(makeOptDocSession(null), event);
+    });
+  });
+
+  describe("getAssistance", function() {
+    it("charges one credit for a turn, and none for a failed request", async function() {
+      const activeDoc = await docTools.createDoc("assistance-credits");
+      const increaseUsage = sandbox.stub().resolves({ usage: 1, limit: 10 });
+      sandbox.stub(activeDoc, "getHomeDbManager").returns({ getAnonymousUserId: () => 0, increaseUsage } as any);
+      const getAssistance = sandbox.stub();
+      sandbox.stub((activeDoc as any)._server, "getAssistant").returns({ version: 2, getAssistance });
+      const history: AssistanceMessage[] = [
+        { role: "system", content: "" },
+        { role: "user", content: "Make a widget" },
+        { role: "assistant", content: null, tool_calls: [{ id: "call-1", function: { name: "f", arguments: "{}" } }] },
+      ];
+      getAssistance.onCall(0).resolves({ state: { messages: history } });
+      getAssistance.onCall(1).rejects(new Error("Failed"));
+      getAssistance.resolves({ reply: "Done" });
+
+      const ask = (request: AssistanceRequestV2) => activeDoc.getAssistance(makeOptDocSession(null), request);
+      const continuation: AssistanceRequestV2 = {
+        conversationId: "c1",
+        context: {},
+        state: { messages: [...history, { role: "tool", tool_call_id: "call-1", content: "{}" }] },
+      };
+      await ask({ conversationId: "c1", context: {}, text: "Make a widget" });
+      await assert.isRejected(ask(continuation), /Failed/);
+      await ask(continuation);
+      await ask(continuation);
+
+      const deltas = increaseUsage.getCalls().filter(call => !call.args[2].dryRun).map(call => call.args[2].delta);
+      assert.deepEqual(deltas, [1, 0, 1]);
+    });
+  });
+
+  describe("syncSyncs", function() {
+    it("returns the doc's syncs and swallows a home db failure", async function() {
+      const activeDoc = await docTools.createDoc("sync-shared-config");
+      await activeDoc.applyUserActions(fakeSession, [
+        ["AddRecord", "_grist_Syncs", null, {
+          syncId: "s1",
+          options: JSON.stringify({ sourceTableIds: ["Table1", "Table2"] }),
+          status: JSON.stringify({ lastSyncSourceHash: "hash1", lastSyncedAtMs: 1700000000000 }),
+        }],
+        // A user can hand-edit these JSON columns, so unparseable values must read as defaults.
+        ["AddRecord", "_grist_Syncs", null, { syncId: "s2", options: "{not json", status: "{not json" }],
+      ]);
+      const expected = [
+        {
+          id: 1,
+          syncId: "s1",
+          options: { sourceTableIds: ["Table1", "Table2"] },
+          status: { lastSyncSourceHash: "hash1", lastSyncedAtMs: 1700000000000 },
+        },
+        {
+          id: 2,
+          syncId: "s2",
+          options: { sourceTableIds: [] },
+          status: { lastSyncSourceHash: null, lastSyncedAtMs: null },
+        },
+      ];
+      const syncSyncs = sandbox.stub().rejects(new Error("syncs are down"));
+      const getHomeDbManager = sandbox.stub(activeDoc, "getHomeDbManager")
+        .returns({ syncSyncs } as any);
+
+      // A sync run's own bundle triggers the syncs half, so it may not reject the caller.
+      assert.deepEqual(await activeDoc.syncSyncs(fakeSession), expected);
+      assert.deepEqual(syncSyncs.firstCall.args, [activeDoc.docName, expected]);
+
+      // With no home db there is nothing to reconcile into.
+      getHomeDbManager.returns(null);
+      assert.deepEqual(await activeDoc.syncSyncs(fakeSession), expected);
+      assert.equal(syncSyncs.callCount, 1);
+    });
   });
 });
 

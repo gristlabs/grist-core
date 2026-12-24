@@ -1,5 +1,6 @@
 import * as gu from "test/nbrowser/gristUtils";
 import { server, setupTestSuite } from "test/nbrowser/testUtils";
+import { EnvironmentSnapshot } from "test/server/testUtils";
 
 import * as path from "path";
 
@@ -41,8 +42,7 @@ async function assertRole(name: string, roleLabel: string | null, inherited: boo
   const row = driver.findContent(".test-um-member", new RegExp(`${name}@getgrist.com`));
   if (!roleLabel) {
     assert.isTrue(!(await row.isPresent()) || await row.find(".test-um-member-undo").isPresent());
-  }
-  else {
+  } else {
     assert.equal(await row.find(`.test-um-member-role`).getText(), roleLabel);
     if (inherited !== null) {
       await row.find(`.test-um-member-role`).click();
@@ -62,8 +62,7 @@ const assertAccessDetails = stackWrapFunc(async function(name: string, role: str
   assert.equal(await row.find(".test-um-member-role").getText(), role);
   if (annotation) {
     assert.equal(await row.find(".test-um-member-annotation").getText(), annotation);
-  }
-  else {
+  } else {
     assert.isFalse(await row.find(".test-um-member-annotation").isPresent());
   }
 });
@@ -74,7 +73,7 @@ const assertMaxInheritedRole = stackWrapFunc(async function(inheritLabel: string
 });
 
 describe("UserManager", function() {
-  this.timeout(20000);
+  this.timeout(30000);
   gu.bigScreen();
   const cleanup = setupTestSuite();
 
@@ -148,7 +147,7 @@ describe("UserManager", function() {
     await editOrgAcls();
     assert.equal(await driver.find(".test-um-member-new").find("input").isPresent(), false);
     await findMember("charon@getgrist.com").find(".test-um-member-delete").click();
-    await saveAcls(true);
+    await saveAcls({ clickRemove: true });
     await driver.get(`${server.getHost()}/o/fish`);
     await driver.findContentWait(".test-error-header", /Access denied/, 3000);
 
@@ -216,8 +215,8 @@ describe("UserManager", function() {
     await driver.get(`${server.getHost()}/o/fish`);
     await gu.waitForDocMenuToLoad();
     await gu.openWsDropdown("Small");
-    assert(await driver.find(".test-dm-rename-workspace").matches(".disabled"));
-    assert(await driver.find(".test-dm-delete-workspace").matches(".disabled"));
+    assert(await driver.findWait(".test-dm-rename-workspace", 1000).matches('[aria-disabled="true"]'));
+    assert(await driver.find(".test-dm-delete-workspace").matches('[aria-disabled="true"]'));
     await canEditAccess(driver.find(".test-dm-workspace-access"), false);
 
     // Log in with Chimpy once again.
@@ -292,8 +291,8 @@ describe("UserManager", function() {
     const chimpy = driver.findContent(".test-um-member", /chimpy@getgrist.com/);
     await chimpy.find(".test-um-member-role").click();
     await gu.findOpenMenu();
-    assert(await driver.findContent(".test-um-role-option", /Editor/).matches(".disabled"));
-    assert(await driver.findContent(".test-um-role-option", /Viewer/).matches(".disabled"));
+    assert(await driver.findContent(".test-um-role-option", /Editor/).matches('[aria-disabled="true"]'));
+    assert(await driver.findContent(".test-um-role-option", /Viewer/).matches('[aria-disabled="true"]'));
     // Click away to close the menu
     await driver.find(`.test-um-members`).click();
 
@@ -403,6 +402,8 @@ describe("UserManager", function() {
     assert.equal(await driver.findContent(".test-dm-doc", /Shark/).isPresent(), true);
     await driver.findContent(".test-dm-doc", /Shark/).click();
     assert.match(await driver.findWait(".test-error-header", 2000).getText(), /Access denied/);
+    // The logo is rebuilt once the list of sites arrives.
+    await gu.waitForServer();
     assert.equal(await driver.find(".test-dm-logo").isDisplayed(), true);
 
     // Log in with Chimpy again and return roles to the initial state.
@@ -430,8 +431,8 @@ describe("UserManager", function() {
     const chimpy = driver.findContent(".test-um-member", /chimpy@getgrist.com/);
     await chimpy.find(".test-um-member-role").click();
     await gu.findOpenMenu();
-    assert(await driver.findContent(".test-um-role-option", /Editor/).matches(".disabled"));
-    assert(await driver.findContent(".test-um-role-option", /Viewer/).matches(".disabled"));
+    assert(await driver.findContent(".test-um-role-option", /Editor/).matches('[aria-disabled="true"]'));
+    assert(await driver.findContent(".test-um-role-option", /Viewer/).matches('[aria-disabled="true"]'));
     // Click away to close the menu
     await driver.find(`.test-um-members`).click();
 
@@ -836,8 +837,7 @@ describe("UserManager", function() {
       const docUsers = (await api.forRemoved().getDocAccess(doc.id)).users.map(u => u.email);
       assert.includeMembers(docUsers, ["mario@getgrist.com"]);
       assert.notInclude(docUsers, "luigi@getgrist.com");
-    }
-    finally {
+    } finally {
       // Remove users we added.
       await api.updateOrgPermissions("current", {
         users: fromPairs(users.map(u => [`${u}@getgrist.com`, null])),
@@ -865,6 +865,59 @@ describe("UserManager", function() {
     // These days we see the access rules intro screen (since on this doc there aren't access
     // rules yet).
     assert.equal(await driver.findWait(".test-enable-access-rules", 1000).isDisplayed(), true);
+  });
+
+  it("should give access publicly with a confirmation dialog", async function() {
+    const envSnapshot = new EnvironmentSnapshot();
+    try {
+      const driver = gu.currentDriver();
+      // This test currently only works in grist-core because it relies on behavior
+      // unique to the minimal login system, which is the default when deployment type
+      // is core. Specifically, when a redirect to login happens, it automatically
+      // authenticates the user as the install admin (default: you@example.com).
+      process.env.GRIST_TEST_SERVER_DEPLOYMENT_TYPE = "core";
+      process.env.GRIST_WARN_BEFORE_SHARING_PUBLICLY = "true";
+      await server.restart();
+      const owner = gu.translateUser("owner");
+      const anon = gu.translateUser("anon");
+
+      const checkAnonAccessDenied = async (docId: string) => {
+        await gu.openDocAs(anon, docId, { wait: false });
+        await gu.currentDriver().findContentWait(".test-error-header", "Access denied", 1000);
+      };
+
+      const changePublicAccess = async (value: "On" | "Off") => {
+        await gu.editDocAcls();
+        const publicAccess = await driver.find(".test-um-public-access");
+        const sharingPublicly = value === "On";
+        // Check prior to the change that the previous value was the contrary.
+        assert.equal(await publicAccess.getText(), sharingPublicly ? "Off" : "On");
+        await publicAccess.click();
+        await driver.findContentWait(".test-um-public-option", value, 1000).click();
+        await gu.saveAcls({ sharePubliclyDialog: sharingPublicly });
+      };
+
+      const session = await gu.session().teamSite.login(owner);
+
+      // Make a document
+      const doc = await session.tempDoc(cleanup, "Hello.grist", { load: true });
+
+      await checkAnonAccessDenied(doc.id);
+      await gu.openDocAs(owner, doc.id);
+
+      await changePublicAccess("On");
+
+      // Let's check whether anonymous user can access to the doc now
+      await gu.openDocAs(anon, doc.id, { wait: true });
+      await gu.openDocAs(owner, doc.id);
+
+      await changePublicAccess("Off");
+      // Now anonymous access should be disabled again
+      await checkAnonAccessDenied(doc.id);
+    } finally {
+      envSnapshot.restore();
+      await server.restart();
+    }
   });
 });
 

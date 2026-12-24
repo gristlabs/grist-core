@@ -111,9 +111,14 @@ describe("PubSubCache", function() {
       }, 200, 50);
 
       // Trigger a condition where immediately after a fetch another server invalidates. We should
-      // not miss that invalidation.
-      const [val] = await Promise.all([cache.getValue("race"), cache2.invalidateKeys(["race"])]);
-      assert.equal(val, "RACE@3");
+      // not miss that invalidation. Invalidate from inside the fetch: only then is this server
+      // sure to be subscribed, and an earlier invalidation would be reflected in the fetch anyway.
+      fetch.callsFake(async (key: string) => {
+        await cache2.invalidateKeys([key]);
+        return key.toUpperCase() + "@" + suffix;
+      });
+      assert.equal(await cache.getValue("race"), "RACE@3");
+      fetch.callsFake(async (key: string) => key.toUpperCase() + "@" + suffix);
       suffix = 4;
       await waitForIt(async () => {
         assert.equal(await cache.getValue("race"), "RACE@4");
@@ -174,9 +179,10 @@ describe("PubSubCache", function() {
       assert.equal(await cache.getValue("foo"), "FOO@5");
       assert.equal(fetch.callCount, 4);
       assertSubscriptions({ sub: 3, unsub: 2 });
-      await waitForIt(async () => {
-        assertSubscriptions({ sub: 3, unsub: 3 });
-      }, 200, 50);
+      // The expiry timer was set before this one, with the same 100ms, so it fires first even if
+      // the process stalls.
+      await delay(100);
+      assertSubscriptions({ sub: 3, unsub: 3 });
     });
 
     it("should re-attempt subscriptions on failure to subscribe", async function() {

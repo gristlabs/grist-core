@@ -2,12 +2,12 @@ import { GristClientSocket } from "app/client/components/GristClientSocket";
 import { get as getBrowserGlobals } from "app/client/lib/browserGlobals";
 import { guessTimezone } from "app/client/lib/guessTimezone";
 import { getSessionStorage } from "app/client/lib/storage";
-import { newUserAPIImpl } from "app/client/models/AppModel";
-import { getWorker } from "app/client/models/gristConfigCache";
+import { getWorkerFull } from "app/client/models/gristConfigCache";
+import { getHomeUrl, newUserAPIImpl } from "app/client/models/homeUrl";
 import { CommResponseBase } from "app/common/CommTypes";
 import * as gutil from "app/common/gutil";
 import { addOrgToPath, docUrl, getGristConfig } from "app/common/urlUtils";
-import { UserAPI } from "app/common/UserAPI";
+import { getPublicDocWorkerUrl, UserAPI } from "app/common/UserAPI";
 
 import { Events as BackboneEvents } from "backbone";
 import { Disposable } from "grainjs";
@@ -29,7 +29,8 @@ async function getDocWorkerUrl(assignmentId: string | null): Promise<string | nu
   if (assignmentId === null) { return docUrl(null); }
 
   const api: UserAPI = newUserAPIImpl();
-  return getWorker(api, assignmentId);
+  const workerUrlInfo = await getWorkerFull(api, assignmentId);
+  return getPublicDocWorkerUrl(getHomeUrl(), workerUrlInfo);
 }
 
 /**
@@ -151,18 +152,17 @@ export class GristWSConnection extends Disposable {
     // clientId is associated with a session. We try to persist it within a tab across navigation
     // and reloads, but the server may reset it if it doesn't recognize it.
     this._clientId = this._settings.getClientId(assignmentId);
-    // For the DocMenu, identified as a page served with a homeUrl but no getWorker cache, we will
+    // For the DocMenu, identified as a page served with a homeUrl but no getWorkerFull cache, we will
     // simply not hook up the websocket.  The client is not ready to use it, and the server is not
     // ready to serve it.  And the errors in the logs of both are distracting.  However, it
     // doesn't really make sense to rip out the websocket code entirely, since the plan is
     // to eventually bring it back for smoother serving.  Hence this compromise of simply
     // not trying to make the connection.
     // TODO: serve and use websockets for the DocMenu.
-    if (getGristConfig().getWorker) {
+    if (getGristConfig().getWorkerFull) {
       this.trigger("connectState", false);
       this._initialConnection = this.connect();
-    }
-    else {
+    } else {
       this._log("GristWSConnection not activating for hosted grist page with no document present");
     }
   }
@@ -262,10 +262,16 @@ export class GristWSConnection extends Disposable {
     let needReload = false;
     if ("type" in message && message.type === "clientConnect" && processClientConnect) {
       if (this._established) {
+        // Comm relies on this: a second pass would re-judge requests against a stale
+        // lastReceivedReqId and reject ones it had just re-sent.
         this._log("GristWSConnection skipping duplicate 'clientConnect' message");
         return;
       }
       this._established = true;
+
+      // Reset backoff once established, not merely opened. A server that accepts a socket and
+      // drops it without sending clientConnect would otherwise never see us back off.
+      this._reconnectAttempts = 0;
 
       // Update flag to indicate if the active session changed, and warrants a reload. (The server
       // should be setting needReload too, so this shouldn't be strictly needed.)
@@ -340,8 +346,7 @@ export class GristWSConnection extends Disposable {
     let url: string;
     try {
       url = this._buildWebsocketUrl(isReconnecting, timezone);
-    }
-    catch (e) {
+    } catch (e) {
       this._warn("Failed to get the URL for the worker serving the document");
       this._scheduleReconnect(isReconnecting);
       return;
@@ -362,7 +367,6 @@ export class GristWSConnection extends Disposable {
       this._log("GristWSConnection: onopen: " + connectMessage);
 
       this.trigger("connectionStatus", connectMessage, "OK");
-      this._reconnectAttempts = 0; // reset reconnection information
       this._scheduleHeartbeat();
     };
 
@@ -410,6 +414,9 @@ export class GristWSConnection extends Disposable {
     }
     url.searchParams.append("browserSettings", JSON.stringify({ timezone }));
     url.searchParams.append("user", this._settings.getUserSelector());
+    if (this._assignmentId) {
+      url.searchParams.append("doc", this._assignmentId);
+    }
     return url.href;
   }
 
@@ -421,8 +428,7 @@ export class GristWSConnection extends Disposable {
       // that for us, although it could.  TODO: update home server to produce
       // standalone doc worker urls.
       this._docWorkerUrl = url ? addOrgToPath(url, this._settings.getPageUrl()) : url;
-    }
-    catch (e) {
+    } catch (e) {
       this._warn("Failed to connect to server for document");
     }
   }

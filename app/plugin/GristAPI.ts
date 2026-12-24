@@ -140,6 +140,24 @@ export interface GristDocAPI {
 }
 
 /**
+ * CellFormatType determines how each cell value is represented.
+ *
+ * - `"normal"` -- the compact format usual for Grist, whose interpretation depends on the column
+ *   type, e.g. a Date is a number (seconds since epoch), and a Ref is a number (rowId).
+ * - `"typed"` -- a self-describing typed form, the same as the "normal" format for `Any` columns,
+ *   e.g. a Date is `["d", secondsSinceEpoch]` and a RefList is `["r", tableId, [rowIds, ...]]`.
+ *   Formula errors are also returned inline, as `["E", ...]` values.
+ *
+ * When omitted, the REST API uses the "normal" format, while the Custom Widget API uses an
+ * in-between format for backward compatibility: it represents most values as "typed", but
+ * RefList and Attachments as "normal".
+ *
+ * See [Grist data format](https://github.com/gristlabs/grist-core/blob/main/documentation/grist-data-format.md)
+ * for details.
+ */
+export type CellFormatType = "normal" | "typed";
+
+/**
  * Options for functions which fetch data from the selected table or record:
  *
  * - {@link onRecords}
@@ -173,11 +191,17 @@ export interface FetchSelectedOptions {
   includeColumns?: "shown" | "normal" | "all";
 
   /**
-   *
    * - `true` (default): the returned data will show the contents of references, not their rowIds
    * - `false`: the returned data will only display rowIds for references
+   *
+   * Setting `cellFormat: "typed"` changes the default to false.
    */
   expandRefs?: boolean
+
+  /**
+   * How each cell's value is represented. See CellFormatType.
+   */
+  cellFormat?: CellFormatType;
 }
 
 /**
@@ -221,6 +245,19 @@ export interface GristView {
 export interface AccessTokenOptions {
   /** Restrict use of token to reading only */
   readOnly?: boolean;
+  /** Restrict use of token to a specific route and specific query parameters.
+   *     E.g. /api/docs/5ajsBRv6XckXrNRJReLKhA/download/csv?tableId=Table1
+   *  For a request to match, the following must be true:
+   *   - The request's path (after middleware (e.g. /dw/ and /v/ tags stripped)) must match the token's route.
+   *   - If the token has a method, the request's method must match the token's method (e.g. GET)
+   *   - The request's query parameters match the token's query parameters exactly in order (except the auth param)
+   *     No extra parameters are permitted (except `auth`)
+  */
+  route?: {
+    path: string;
+    queryParams: [string, string][];
+    method: "GET";
+  };
 }
 
 /**

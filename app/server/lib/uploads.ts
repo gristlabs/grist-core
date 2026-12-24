@@ -11,13 +11,14 @@ import { downloadFromGDrive, isDriveUrl } from "app/server/lib/GoogleImport";
 import { GristServer, RequestWithGrist } from "app/server/lib/GristServer";
 import { guessExt } from "app/server/lib/guessExt";
 import log from "app/server/lib/log";
-import { fetchUntrustedWithAgent } from "app/server/lib/ProxyAgent";
+import { fetchUntrustedWithAgent, UntrustedUrlBlockedError } from "app/server/lib/ProxyAgent";
 import { optStringParam } from "app/server/lib/requestUtils";
-import { isPathWithin } from "app/server/lib/serverUtils";
+import { canonicalPath, isPathWithin } from "app/server/lib/serverUtils";
 import * as shutdown from "app/server/lib/shutdown";
 import { drainWhenSettled } from "app/server/utils/streams";
 
 import stream from "node:stream";
+import * as os from "os";
 import * as path from "path";
 
 import { fromCallback } from "bluebird";
@@ -26,6 +27,7 @@ import { Application, Request, RequestHandler, Response } from "express";
 import * as fse from "fs-extra";
 import pick from "lodash/pick";
 import * as multiparty from "multiparty";
+import fetch from "node-fetch";
 import { Response as FetchResponse } from "node-fetch";
 import * as tmp from "tmp";
 
@@ -35,7 +37,12 @@ import * as tmp from "tmp";
 const INACTIVITY_CLEANUP_MS = 60 * 60 * 1000;     // an hour, very generously.
 
 // A hook for dependency injection.
-export const Deps = { fetch: fetchUntrustedWithAgent, INACTIVITY_CLEANUP_MS };
+export const Deps = {
+  fetch: fetchUntrustedWithAgent,
+  fetchInternal: fetch,
+  getDocWorkerInfoOrSelfPrefix,
+  INACTIVITY_CLEANUP_MS,
+};
 
 // An optional UploadResult, with parameters.
 export interface FormResult {
@@ -63,13 +70,11 @@ export function addUploadRoute(
     try {
       const uploadResult: UploadResult = await handleUpload(req, res);
       res.status(200).send(JSON.stringify(uploadResult));
-    }
-    catch (err) {
+    } catch (err) {
       req.resume();
       if (err.message && /Request aborted/.test(err.message)) {
         log.warn("File upload request aborted", err);
-      }
-      else {
+      } else {
         log.error("Error uploading file", err);
       }
       // Respond with a JSON error like jsonErrorHandler does for API calls,
@@ -91,8 +96,7 @@ export function addUploadRoute(
         globalUploadSet.changeUploadName(uploadResult.uploadId, accessId, name);
       }
       res.status(200).send(JSON.stringify(uploadResult));
-    }
-    catch (err) {
+    } catch (err) {
       if ((err as ApiError).status === 403) {
         res.status(403).json({ error: "Insufficient access to document to copy it entirely" });
         return;
@@ -190,8 +194,7 @@ export async function parseMultipartFormRequest(
   form.parse(req);
   try {
     await finished;
-  }
-  finally {
+  } finally {
     // Waiting for all part handlers to settle makes using this function more intuitive.
     // Need to wait for the parsing to be finished first, to ensure all part exist.
     await Promise.allSettled(partPromises);
@@ -328,8 +331,7 @@ export class UploadSet {
       try {
         info.cleanupTimer.disable();
         await info.cleanupCallback();
-      }
-      catch (err) {
+      } catch (err) {
         log.warn(`Error cleaning upload ${info.uploadId}: ${err}`);
       }
     }
@@ -391,8 +393,7 @@ export async function moveUpload(uploadInfo: UploadInfo, newDir: string): Promis
   }
   try {
     await uploadInfo.cleanupCallback();
-  }
-  catch (err) {
+  } catch (err) {
     // This is unexpected, but if the move succeeded, let's warn but not fail on cleanup error.
     log.warn(`Error cleaning upload ${uploadInfo.uploadId} after move: ${err}`);
   }
@@ -409,14 +410,19 @@ interface TmpDirResult {
  * cleanup callback with an asynchronous version.
  */
 export async function createTmpDir(options: tmp.DirOptions): Promise<TmpDirResult> {
-  const fullOptions = { prefix: "grist-upload-", unsafeCleanup: true, ...options };
+  const fullOptions = {
+    prefix: "grist-upload-",
+    unsafeCleanup: true,
+    tmpdir: await canonicalPath(os.tmpdir()),
+    ...options,
+  };
 
   const [tmpDir, tmpCleanup]: [string, CleanupCB] = await fromCallback(
     (cb: any) => tmp.dir(fullOptions, cb), { multiArgs: true });
 
   // The `tmp` library sometimes forcibly resolves the path,
   // doing it here makes it predictable behaviour and resistant to library behaviour changes.
-  const realTmpDir = await fse.realpath(tmpDir);
+  const realTmpDir = await canonicalPath(tmpDir);
 
   async function cleanupCallback() {
     // Using fs-extra is better because it's asynchronous.
@@ -425,8 +431,7 @@ export async function createTmpDir(options: tmp.DirOptions): Promise<TmpDirResul
       // Still call the original callback, so that `tmp` module doesn't keep remembering about
       // this directory and doesn't try to delete it again on exit.
       await tmpCleanup();
-    }
-    catch (err) {
+    } catch (err) {
       // OK if it fails because the dir is already removed.
     }
   }
@@ -443,8 +448,15 @@ export async function fetchURL(url: string, accessId: string | null, options?: F
 /**
  * Register a new upload with resource fetched from a url, optionally including credentials in
  * request. Returns corresponding UploadInfo.
+ *
+ * @param isInternal Internal parameter: only used by fetchDoc() for internal doc worker URLs.
  */
-async function _fetchURL(url: string, accessId: string | null, options?: FetchUrlOptions): Promise<UploadResult> {
+async function _fetchURL(
+  url: string,
+  accessId: string | null,
+  options?: FetchUrlOptions,
+  isInternal?: boolean,
+): Promise<UploadResult> {
   try {
     const code = options?.googleAuthorizationCode;
     let fileName = options?.fileName ?? "";
@@ -453,9 +465,9 @@ async function _fetchURL(url: string, accessId: string | null, options?: FetchUr
     if (isDriveUrl(url)) {
       response = await downloadFromGDrive(url, code);
       fileName = ""; // Read the file name from headers.
-    }
-    else {
-      response = await Deps.fetch(url, {
+    } else {
+      const fetchFunc = isInternal ? Deps.fetchInternal : Deps.fetch;
+      response = await fetchFunc(url, {
         redirect: "follow",
         follow: 10,
         headers,
@@ -486,8 +498,10 @@ async function _fetchURL(url: string, accessId: string | null, options?: FetchUr
     log.debug(`done fetching url: ${url} to ${destPath}`);
     const uploadId = globalUploadSet.registerUpload([uploadedFile], tmpDir, cleanupCallback, accessId);
     return { uploadId, files: [pick(uploadedFile, ["origName", "size", "ext"])] };
-  }
-  catch (err) {
+  } catch (err) {
+    if (err instanceof UntrustedUrlBlockedError) {
+      throw new ApiError(err.message, 400);
+    }
     if (err?.code === "EPROTO" || // https vs http error
       err?.code === "ECONNREFUSED" || // server does not listen
       err?.code === "ENOTFOUND") { // could not resolve domain
@@ -516,13 +530,15 @@ export async function fetchDoc(
   const docId = (await server.getHomeDBManager().getRawDocById(urlId)).id;
   // Find the doc worker responsible for the document we wish to copy.
   // The backend needs to be well configured for this to work.
-  const { selfPrefix, docWorker } = await getDocWorkerInfoOrSelfPrefix(docId, docWorkerMap, server.getTag());
+  const { selfPrefix, docWorker } = await Deps.getDocWorkerInfoOrSelfPrefix(
+    docId, docWorkerMap, server.getTag(), { selfWorkerId: server.getWorkerId() });
   const docWorkerUrl = docWorker ? docWorker.internalUrl : getUrlFromPrefix(server.getHomeInternalUrl(), selfPrefix);
   const apiBaseUrl = docWorkerUrl.replace(/\/*$/, "/");
 
   // Download the document, in full or as a template.
   const url = new URL(`api/docs/${docId}/download?template=${Number(template)}`, apiBaseUrl);
-  return _fetchURL(url.href, accessId, { headers });
+  // The doc worker URL is trusted and internal. Bypass GRIST_PROXY_FOR_UNTRUSTED_URLS to prevent connection failures.
+  return _fetchURL(url.href, accessId, { headers }, /* isInternal */ true);
 }
 
 // Re-issue failures as exceptions.
@@ -537,8 +553,7 @@ async function _checkForError(response: FetchResponse) {
       if (response.url.startsWith("https://accounts.google.com")) {
         throw new ApiError("Importing directly from a Google Drive URL is not supported yet. " +
           'Use the "Import from Google Drive" menu option instead.', 403);
-      }
-      else {
+      } else {
         throw new ApiError("Could not import the requested file, check if you have all required permissions.", 403);
       }
     }
@@ -547,12 +562,10 @@ async function _checkForError(response: FetchResponse) {
   const body = await response.json().catch(() => ({}));
   if (response.status === 404) {
     throw new ApiError("File can't be found at the requested URL.", 404);
-  }
-  else if (response.status >= 500 && response.status < 600) {
+  } else if (response.status >= 500 && response.status < 600) {
     throw new ApiError(`Remote server returned an error (${body.error || response.statusText})`,
       response.status, body.details);
-  }
-  else {
+  } else {
     throw new ApiError(body.error || response.statusText, response.status, body.details);
   }
 }
@@ -569,11 +582,9 @@ export function makeAccessId(worker: string | Request | GristServer, userId: num
   let host: string;
   if (typeof worker === "string") {
     host = worker;
-  }
-  else if ("getHost" in worker) {
+  } else if ("getHost" in worker) {
     host = worker.getHost();
-  }
-  else {
+  } else {
     const gristServer = (worker as RequestWithGrist).gristServer;
     if (!gristServer) { throw new Error("Problem accessing server with upload"); }
     host = gristServer.getHost();

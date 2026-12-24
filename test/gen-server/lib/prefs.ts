@@ -130,4 +130,15 @@ describe("prefs", function() {
     assert.equal((await guest3.getSessionActive()).user.prefs?.placeholder, "userPrefs for guest");
     assert.equal((await stranger3.getSessionActive()).user.prefs?.placeholder, undefined);
   });
+
+  it("cannot be set by the anonymous user", async function() {
+    await owner.updateOrgPermissions("current", { users: { "anon@getgrist.com": "viewers" } });
+    const anon = await home.createHomeApi("anonymous", "testy");
+    await assert.isRejected(anon.updateOrg("current", {
+      userOrgPrefs: { placeholder: "for anon" },
+    }), /anonymous user cannot save preferences/);
+    await assert.isRejected(anon.updateOrg("current", {
+      userPrefs: { placeholder: "for anon" },
+    }), /anonymous user cannot save preferences/);
+  });
 });

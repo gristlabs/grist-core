@@ -112,6 +112,7 @@ export interface SendGridConfig {
     singleUserOnboarding?: string;
     appSumoSignUps?: string;
     trial?: string;
+    selfHosted?: string;
   },
   unsubscribeGroup: {
     invites?: number;
@@ -136,6 +137,8 @@ export type TwoFactorEvent = typeof TwoFactorEvents.type;
 export const DocNotificationEvents = StringUnion(
   "docChanges",
   "comments",
+  "suggestions",
+  "rowChanges",
 );
 export type DocNotificationEvent = typeof DocNotificationEvents.type;
 

@@ -1,22 +1,30 @@
 import BaseView from "app/client/components/BaseView";
 import * as commands from "app/client/components/commands";
 import { GristDoc } from "app/client/components/GristDoc";
-import { kbFocusHighlighterClass } from "app/client/components/KeyboardFocusHighlighter";
+import {
+  highlightKeyboardFocus,
+  isKeyboardUser,
+} from "app/client/components/KeyboardFocusHighlighter";
 import { FocusLayer } from "app/client/lib/FocusLayer";
-import { isFocusable } from "app/client/lib/isFocusable";
+import {
+  enableTabTrap,
+  focusAdjacentFocusable,
+  isMousetrapIgnoredElement,
+  isProgrammaticallyFocusable,
+  isUserFocusable,
+  kbFocusHighlighterClass,
+} from "app/client/lib/focusUtils";
 import { makeT } from "app/client/lib/localization";
-import { trapTabKey } from "app/client/lib/trapTabKey";
 import { App } from "app/client/ui/App";
 import { SpecialDocPage } from "app/common/gristUrls";
 import { mod } from "app/common/gutil";
-import { components } from "app/common/ThemePrefs";
 
-import { Disposable, dom, Holder, Observable, styled, UseCBOwner } from "grainjs";
+import { Disposable, dom, DomElementArg, Holder, Observable, styled, UseCBOwner } from "grainjs";
 import isEqual from "lodash/isEqual";
 
 const t = makeT("RegionFocusSwitcher");
 
-export type Panel = "left" | "top" | "right" | "main";
+export type Panel = "left" | "top" | "right" | "main" | `section-header-${string}`;
 interface PanelRegion {
   type: "panel",
   id: Panel // this matches a dom element id
@@ -26,7 +34,7 @@ interface SectionRegion {
   id?: number // this matches a grist document view section id. If none is provided, it means "view layout" is focused.
 }
 type Region = PanelRegion | SectionRegion;
-type StateUpdateInitiator = { type: "cycle" } | { type: "mouse", event?: MouseEvent };
+type StateUpdateInitiator = { type: "cycle" } | { type: "jump" } | { type: "mouse", event?: MouseEvent };
 interface State {
   region?: Region;
   initiator?: StateUpdateInitiator;
@@ -44,8 +52,10 @@ export class RegionFocusSwitcher extends Disposable {
     initiator: undefined,
   });
 
+  private _tabTrap = Holder.create(this);
+
   private get _gristDocObs() { return this._app?.pageModel?.gristDoc; }
-  // Previously focused elements for each panel (not used for view section ids)
+  // Previously focused elements for each panel or section header (not used for view section ids)
   private _prevFocusedElements: Record<Panel, Element | null> = {
     left: null,
     top: null,
@@ -67,26 +77,32 @@ export class RegionFocusSwitcher extends Disposable {
       nextRegion: () => {
         this._logCommand("nextRegion");
         this._maybeNotifyAboutCreatorPanel();
+        // "Highlighting" keyboard focus sets the `isKeyboardUser` flag that is later used to decide where to move focus
+        // between panels and the active section, when pressing the Escape key or when the clipboard regains focus.
+        highlightKeyboardFocus();
         return this._cycle("next");
       },
       prevRegion: () => {
         this._logCommand("prevRegion");
         this._maybeNotifyAboutCreatorPanel();
+        highlightKeyboardFocus();
         return this._cycle("prev");
       },
       creatorPanel: () => {
         this._logCommand("creatorPanel");
+        highlightKeyboardFocus();
         return this._toggleCreatorPanel();
       },
+      nextJumpTarget: () => this._jump("next"),
       cancel: this._onEscapeKeypress.bind(this),
     }, this, true));
 
     this.autoDispose(this._state.addListener(this._onStateChange.bind(this)));
 
-    const focusActiveSection = () => this.focusActiveSection();
-    this._app?.on("clipboard_focus", focusActiveSection);
+    const onClipboardFocus = this._onClipboardFocus.bind(this);
+    this._app?.on("clipboard_focus", onClipboardFocus);
     this.onDispose(() => {
-      this._app?.off("clipboard_focus", focusActiveSection);
+      this._app?.off("clipboard_focus", onClipboardFocus);
       this.reset();
     });
   }
@@ -114,6 +130,7 @@ export class RegionFocusSwitcher extends Disposable {
           "region"),
       dom.attr("aria-label", ariaLabel),
       dom.attr(ATTRS.regionId, id),
+      dom.cls(cssPanel.className),
       dom.cls(kbFocusHighlighterClass, (use) => {
         // highlight focused elements everywhere except in the grist doc views
         return id !== "main" ?
@@ -137,10 +154,26 @@ export class RegionFocusSwitcher extends Disposable {
         }
         return false;
       }),
-      cssFocusedPanel.cls("-focused", (use) => {
-        const current = use(this._state);
-        return current.initiator?.type === "cycle" && current.region?.type === "panel" && current.region.id === id;
+      dom.on("focusin", () => {
+        if (isKeyboardUser()) {
+          this._savePrevElementState(this._state.get().region);
+        }
       }),
+      // When pressing Escape inside inputs, we "reset" the focused element state early to prevent
+      // a loop between the focusin listener above, and the _onClipboardFocus code. The loop would
+      // cause pressing Escape resulting in removing focus, then instantly re-focusing the input.
+      dom.on("keydown", (event) => {
+        if (
+          event.key === "Escape" &&
+          !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey &&
+          isMousetrapIgnoredElement(event.target)
+        ) {
+          const current = this._state.get().region;
+          if (current?.type === "panel") {
+            this._prevFocusedElements[current.id] = null;
+          }
+        }
+      }, { useCapture: true }),
     ];
   }
 
@@ -202,6 +235,19 @@ export class RegionFocusSwitcher extends Disposable {
     this._focusRegion(undefined);
   }
 
+  /**
+   * Called when the clipboard regains focus, for example after a dropdown menu or modal closes.
+   *
+   * If the user was in a panel before the overlay opened, re-focus that panel instead of the active section.
+   */
+  private _onClipboardFocus() {
+    const current = this._state.get().region;
+    if (current?.type === "panel" && isKeyboardUser()) {
+      return this._focusPanel(current);
+    }
+    return this.focusActiveSection();
+  }
+
   private _focusRegion(
     region: Region | undefined,
     options: { initiator?: StateUpdateInitiator } = {},
@@ -221,6 +267,38 @@ export class RegionFocusSwitcher extends Disposable {
     }
 
     this._state.set({ region, initiator: options.initiator });
+  }
+
+  /**
+   * Keyboard-focus the given panel itself or the previously focused child element inside it.
+   *
+   * Works in 3 steps:
+   *   - trap the Tab key inside the panel to prevent focusing back the view layout by mistake
+   *   - focus the panel or the previous child
+   *   - make the Tab key available for normal browser navigation, instead of being captured by widget commands
+   */
+  private _focusPanel(panel: PanelRegion) {
+    const panelElement = getPanelElement(panel.id);
+    if (!panelElement) {
+      return;
+    }
+
+    this._tabTrap.autoDispose(enableTabTrap(panelElement));
+
+    const child = this._prevFocusedElements[panel.id] as HTMLElement | null;
+    // Child element found: focus it if we actually can
+    if (child && child !== panelElement && child.isConnected && isUserFocusable(child)) {
+      child.focus?.();
+    } else {
+      // No child to focus found: just focus the panel
+      focusPanelElement(panelElement);
+    }
+
+    const gristDoc = this._getGristDoc();
+    if (gristDoc) {
+      // Creator panel is a special case "related to the view"
+      escapeViewLayout(gristDoc, panel.id === "right");
+    }
   }
 
   private _cycle(direction: "next" | "prev") {
@@ -253,27 +331,18 @@ export class RegionFocusSwitcher extends Disposable {
     const targetsMain = targetRegionId === "main";
 
     // When not targeting the main panel, we don't always want to focus the given region _on click_.
-    //
-    // We only do it if clicking an empty area in the panel, or a focusable element like an input.
-    // Because we kind of expect these behaviors usually on the web: I click on
-    // an empty space, and I can start using Tab to navigate around the area I clicked ;
-    // I click inside an input, and I can use Tab to navigate to the following ones.
-    //
-    // Otherwise, we assume[*] clicks are on elements like buttons or links,
-    // and we don't want to lose focus of current section in this case.
-    // For example I don't want to focus out current table if just click the "undo" button in the header.
-    //
-    // [*]: for now, we "assume" because lots of interactive elements in Grist are divs with click handlers.
-    // So we can't reliably consider that clicking on a div is clicking on a "empty area".
-    // Ideally (WIP) we'd have a more reliable way to detect "buttons" and this code could be simplified.
-    const isFocusableElement = isMouseFocusableElement(event.target) || closestRegion === event.target;
-
+    // We only do it if clicking a focusable element like an input.
+    // Because we kind of expect this behavior usually on the web: I click inside an input,
+    // and I can use Tab to navigate around it.
+    // To better mimic browser behavior, we could also make it so that clicking empty areas in panels enables
+    // using Tab to navigate around the clicked area. But this is not implemented, as it might be weird for users
+    // to lose the current section's focus so easily.
+    const isFocusableElement = isMouseFocusableElement(event.target);
     if (targetsMain || !isFocusableElement) {
       // don't specify a section id here: we just want to focus back the view layout,
       // we don't specifically know which section, the view layout will take care of that.
       this._focusRegion({ type: "section" }, { initiator: { type: "mouse", event } });
-    }
-    else {
+    } else {
       this._focusRegion({ type: "panel", id: targetRegionId as Panel }, { initiator: { type: "mouse", event } });
     }
   }
@@ -281,17 +350,18 @@ export class RegionFocusSwitcher extends Disposable {
   /**
    * This is registered as a `cancel` command when the RegionFocusSwitcher is created.
    *
-   * That means this is called when pressing Escape in no particular setting.
+   * On escape keypress, we either focus back the panel itself,
+   * or reset the focus to the active section if already focused on the panel.
+   *
    * Any `cancel` command registered by other code after loading the page will take precedence over this one.
    * So, this doesn't get called when in a modal, a popup menu, etc., as those have their own cancel callback.
    */
   private _onEscapeKeypress() {
-    const { region: current, initiator } = this._state.get();
+    const { region: current } = this._state.get();
     // Do nothing if we are not focused on a panel
     if (current?.type !== "panel") {
       return;
     }
-    const comesFromKeyboard = initiator?.type === "cycle";
     const panelElement = getPanelElement(current.id);
     if (!panelElement) {
       return;
@@ -313,13 +383,12 @@ export class RegionFocusSwitcher extends Disposable {
       // If user presses escape again, we also want to focus the panel.
       (activeElement === document.body)
     ) {
-      if (comesFromKeyboard) {
+      if (isKeyboardUser()) {
         focusPanelElement(panelElement);
         if (activeElementIsInPanel) {
           this._prevFocusedElements[current.id] = null;
         }
-      }
-      else {
+      } else {
         this.reset();
       }
       return;
@@ -352,8 +421,7 @@ export class RegionFocusSwitcher extends Disposable {
       current.initiator.event :
       undefined;
 
-    clearCurrentFocusLock();
-    removeFocusRings();
+    this._tabTrap.clear();
     removeTabIndexes();
     if (!mouseEvent) {
       this._savePrevElementState(prev.region);
@@ -366,26 +434,20 @@ export class RegionFocusSwitcher extends Disposable {
     const panelElement = isPanel && current.region?.id && getPanelElement((current.region as PanelRegion).id);
 
     // If kb-focusing a panel:
+    //   - trap the Tab key inside it (see `enableTabTrap`).
     //   - actually focus the panel dom element, or its previously focused child,
-    //   - trap the Tab key inside it (see `enableFocusLock`).
     //   - make the Tab key available for normal browser navigation in the panel (see `escapeViewLayout`)
     if (!mouseEvent && isPanel && panelElement && current.region) {
-      focusPanel(
-        current.region as PanelRegion,
-        this._prevFocusedElements[current.region.id as Panel] as HTMLElement | null,
-        gristDoc,
-      );
+      this._focusPanel(current.region as PanelRegion);
 
     // If clicking on a panel: only make sure view layout commands are disabled,
     // making the Tab key available for normal browser navigation (see `escapeViewLayout`)
-    }
-    else if (mouseEvent && isPanel && panelElement && gristDoc) {
+    } else if (mouseEvent && isPanel && panelElement && gristDoc) {
       escapeViewLayout(gristDoc, !!(mouseEvent.target as Element)?.closest(`[${ATTRS.regionId}="right"]`));
 
     // If clicking or kb-focusing a section: focus the section,
     // enabling back the view layout commands (see `focusSection`).
-    }
-    else if (current.region?.type === "section" && gristDoc) {
+    } else if (current.region?.type === "section" && gristDoc) {
       focusSection(current.region, gristDoc);
     }
 
@@ -404,6 +466,9 @@ export class RegionFocusSwitcher extends Disposable {
   }
 
   private _toggleCreatorPanel() {
+    if (!getPanelElement("right")) {
+      return;
+    }
     const current = this._state.get().region;
     const gristDoc = this._getGristDoc();
     if (current?.type === "panel" && current.id === "right") {
@@ -414,6 +479,40 @@ export class RegionFocusSwitcher extends Disposable {
     }
     commands.allCommands.rightPanelOpen.run();
     return this._focusRegion({ type: "panel", id: "right" }, { initiator: { type: "cycle" } });
+  }
+
+  private _jump(direction: "next" | "prev") {
+    const current = this._state.get().region;
+    if (isPagePanel(current?.id)) {
+      const panelElement = getPanelElement(current.id);
+      if (!panelElement) {
+        return;
+      }
+      highlightKeyboardFocus();
+      focusAdjacentFocusable(panelElement, direction === "next" ? 1 : -1, {
+        matching: `.${kbJumperClass}`,
+        onlyUserFocusable: false,
+        loop: true,
+      });
+      return;
+    }
+    const gristDoc = this._getGristDoc();
+    if (!gristDoc) {
+      return;
+    }
+    highlightKeyboardFocus();
+    if (isSectionHeaderPanel(current?.id)) {
+      this._focusRegion(
+        { type: "section", id: gristDoc.viewModel.activeSectionId() },
+        { initiator: { type: "jump" } },
+      );
+    }
+    if (current?.type === "section" || current === undefined) {
+      this._focusRegion(
+        { type: "panel", id: `section-header-${gristDoc.viewModel.activeSectionId()}` },
+        { initiator: { type: "jump" } },
+      );
+    }
   }
 
   private _canTabThroughMainRegion(use: UseCBOwner) {
@@ -512,40 +611,6 @@ export const viewCommands = (commandsObject: Record<string, Function>, context: 
 
 const ATTRS = {
   regionId: "data-grist-region-id",
-  focusedElement: "data-grist-region-focused-el",
-};
-
-/**
- * Focus the given panel dom element (or the given element inside it, if any), and let the grist doc view know about it.
- *
- * When focusing a panel, the tab key is trapped inside it (see `enableFocusLock`).
- */
-const focusPanel = (panel: PanelRegion, child: HTMLElement | null, gristDoc: GristDoc | null) => {
-  const panelElement = getPanelElement(panel.id);
-  if (!panelElement) {
-    return;
-  }
-  enableFocusLock(panelElement);
-
-  // Child element found: focus it if we actually can
-  if (child && child !== panelElement && child.isConnected && isFocusable(child)) {
-    // Visually highlight the element with similar styles than panel focus,
-    // only for this time. This is here just to help the user better see the visual change when he switches panels.
-    child.setAttribute(ATTRS.focusedElement, "true");
-    child.addEventListener("blur", () => {
-      child.removeAttribute(ATTRS.focusedElement);
-    }, { once: true });
-    child.focus?.();
-  }
-  else {
-    // No child to focus found: just focus the panel
-    focusPanelElement(panelElement);
-  }
-
-  if (gristDoc) {
-    // Creator panel is a special case "related to the view"
-    escapeViewLayout(gristDoc, panel.id === "right");
-  }
 };
 
 const focusPanelElement = (panelElement: HTMLElement) => {
@@ -665,24 +730,6 @@ const blurPanelChild = (panel: PanelRegion) => {
   }
 };
 
-const _focusLockHolder = Holder.create(null);
-
-const clearCurrentFocusLock = () => _focusLockHolder.clear();
-
-/**
- * Trap the tab key inside the given panel element.
- *
- * That makes pressing tab and shift+tab loop exclusively through focusable elements that are *in* the panel.
- */
-const enableFocusLock = (panelElement: HTMLElement) => {
-  clearCurrentFocusLock();
-  _focusLockHolder.autoDispose(dom.onElem(panelElement, "keydown", (event, elem) => {
-    if (event.key === "Tab") {
-      trapTabKey(elem, event);
-    }
-  }));
-};
-
 const getPanelElement = (id: Panel): HTMLElement | null => {
   return document.querySelector(getPanelElementId(id));
 };
@@ -713,15 +760,6 @@ const containsActiveElement = (el: HTMLElement | null): boolean => {
   return el?.contains(document.activeElement) && document.activeElement !== el || false;
 };
 
-/**
- * Remove the visual highlight on elements that are styled as focused elements of panels.
- */
-const removeFocusRings = () => {
-  document.querySelectorAll(`[${ATTRS.focusedElement}]`).forEach((el) => {
-    el.removeAttribute(ATTRS.focusedElement);
-  });
-};
-
 const removeTabIndexes = () => {
   document.querySelectorAll(`[${ATTRS.regionId}]`).forEach((el) => {
     el.removeAttribute("tabindex");
@@ -746,13 +784,48 @@ const isSpecialPage = (doc: GristDoc | null) => {
   return false;
 };
 
-export const cssFocusedPanel = styled("div", `
-  &-focused:focus {
-    outline: 3px solid ${components.kbFocusHighlight} !important;
-    outline-offset: -3px !important;
-  }
+const isPagePanel = (id: Region["id"]) => {
+  return id === "left" || id === "top" || id === "main" || id === "right";
+};
 
-  &-focused [${ATTRS.focusedElement}]:focus {
-    outline: 3px solid ${components.kbFocusHighlight} !important;
-  }
+const isSectionHeaderPanel = (id: Region["id"]) => {
+  return typeof id === "string" && id.startsWith("section-header-");
+};
+
+/**
+ * Add this class to elements you want to be able to jump to/from with the nextJumpTarget command.
+ * Note that using @see kbJumperAnchor is preferred over this as it also makes sure the element is focusable,
+ * but this can be handy for specific use cases where kbJumperAnchor doesn't fit.
+ */
+export const kbJumperClass = "kb_jumper_anchor";
+
+/**
+ * Add this dom element arg to an element you want to be able to jump to/from with the nextJumpTarget command.
+ */
+export const kbJumperAnchor = (): DomElementArg => ([
+  dom.cls(kbJumperClass),
+  (el) => {
+    // Wait for any potential observables to be applied before checking if the element is focusable,
+    // for example to wait for an [href] attribute.
+    setTimeout(() => {
+      // Make the element programmatically focusable if necessary, ignoring the disabled elements.
+      // That means, we automatically add a tabindex="-1" on non-interactive elements that are jump anchors, like
+      // <nav[aria-label]>, <[role="group"][aria-label]>, etc. But we don't interfer with already [disabled] inputs.
+      if (
+        !(el as HTMLInputElement).disabled &&
+        !isProgrammaticallyFocusable(el, true) &&
+        el.getAttribute("tabindex") === null
+      ) {
+        el.setAttribute("tabindex", "-1");
+        // Make sure mouse clicks on anchors don't interfere with the Clipboard.
+        // Without this, clicking an anchor area, then pressing Ctrl+v to paste something inside a cell wouldn't
+        // work, as the focus wouldn't be on the hidden clipboard element but would be on the clicked anchor area)
+        el.classList.add("ignore_tabindex");
+      }
+    }, 0);
+  },
+]);
+
+export const cssPanel = styled("div", `
+  outline-offset: -3px !important;
 `);

@@ -14,6 +14,7 @@ import { HomeDBManager } from "app/gen-server/lib/homedb/HomeDBManager";
 import { GetUserOptions, NonGuestGroup, Resource } from "app/gen-server/lib/homedb/Interfaces";
 import { SUPPORT_EMAIL, UsersManager } from "app/gen-server/lib/homedb/UsersManager";
 import { updateDb } from "app/server/lib/dbUtils";
+import { getHomeUrl } from "app/server/lib/gristSettings";
 import { EmitNotifier } from "app/server/lib/INotifier";
 import log from "app/server/lib/log";
 import { MergedServer } from "app/server/MergedServer";
@@ -463,6 +464,7 @@ describe("UsersManager", function() {
           prefs: prefWithoutOrg.prefs,
           firstLoginAt: null,
           disabledAt: null,
+          disabledReason: null,
         });
       });
 
@@ -665,6 +667,51 @@ describe("UsersManager", function() {
         const updatedUser = await getOrCreateUser(localPart);
         assertExists(updatedUser.options);
         assert.deepEqual(updatedUser.options, options);
+      });
+    });
+
+    describe("updateUserEmail()", function() {
+      it("should update the login email and clear the name", async function() {
+        const localPart = "updateuseremail-original";
+        const user = await createUniqueUser(localPart, {
+          profile: { email: makeEmail(localPart), name: "Original Name" },
+        });
+        assert.equal(user.name, "Original Name");
+        const newEmail = makeEmail(ensureUnique("updateuseremail-renamed"));
+
+        await db.updateUserEmail(makeEmail(localPart), newEmail);
+
+        const renamedUser = await db.getExistingUserByLogin(newEmail);
+        assertExists(renamedUser);
+        assert.equal(renamedUser.id, user.id);
+        assert.equal(renamedUser.name, "");
+        assert.equal(renamedUser.logins[0].displayEmail, newEmail);
+        assert.isUndefined(await db.getExistingUserByLogin(makeEmail(localPart)));
+      });
+
+      it("should reject when no user has the given email", async function() {
+        const newEmail = makeEmail(ensureUnique("updateuseremail-unused"));
+
+        const promise = db.updateUserEmail("i-dont-exist@getgrist.com", newEmail);
+
+        await assert.isRejected(promise, "not found");
+        assert.isUndefined(await db.getExistingUserByLogin(newEmail));
+      });
+
+      it("should reject when a user with the new email already exists", async function() {
+        const sourcePart = "updateuseremail-conflict-source";
+        const targetPart = "updateuseremail-conflict-target";
+        const sourceUser = await createUniqueUser(sourcePart);
+        const targetUser = await createUniqueUser(targetPart);
+
+        const promise = db.updateUserEmail(makeEmail(sourcePart), makeEmail(targetPart));
+
+        await assert.isRejected(promise, "already exists");
+        const unchangedSource = await db.getExistingUserByLogin(makeEmail(sourcePart));
+        assert.equal(unchangedSource?.id, sourceUser.id);
+        const unchangedTarget = await db.getExistingUserByLogin(makeEmail(targetPart));
+        assert.equal(unchangedTarget?.id, targetUser.id);
+        assert.equal(unchangedTarget?.logins[0].displayEmail, makeEmail(targetPart));
       });
     });
 
@@ -1128,7 +1175,7 @@ describe("UsersManager", function() {
           id: user.id,
           name: newInfo.name,
           picture: newInfo.picture,
-          options: { locale: newInfo.locale },
+          options: { locale: newInfo.locale } as UserOptions,
         });
         assert.deepInclude(updatedUser.logins[0], {
           email: newInfo.email.toLowerCase(),
@@ -1232,6 +1279,7 @@ describe("UsersManager", function() {
       await server.run();
       db = server.flexServer.getHomeDBManager();
       process.env.APP_HOME_URL = server.flexServer.getOwnUrl();
+      getHomeUrl.cache.clear();
     });
 
     after(async function() {
@@ -1240,6 +1288,7 @@ describe("UsersManager", function() {
       if (dataDir) {
         await fse.remove(dataDir);
       }
+      getHomeUrl.cache.clear();
     });
 
     describe("deleteUser()", function() {

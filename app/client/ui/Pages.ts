@@ -1,6 +1,8 @@
 import { createGroup } from "app/client/components/commands";
 import { buildDuplicatePageDialog } from "app/client/components/duplicatePage";
 import { GristDoc } from "app/client/components/GristDoc";
+import { fixOutlineOverflow } from "app/client/components/KeyboardFocusHighlighter";
+import { kbJumperAnchor } from "app/client/components/RegionFocusSwitcher";
 import { makeT } from "app/client/lib/localization";
 import { logTelemetryEvent } from "app/client/lib/telemetry";
 import { PageRec } from "app/client/models/DocModel";
@@ -59,6 +61,8 @@ export function buildPagesDom(owner: Disposable, activeDoc: GristDoc, isOpen: Ob
   // dom
   return dom("nav",
     { "aria-label": t("Document pages") },
+    kbJumperAnchor,
+    fixOutlineOverflow,
     dom.create(TreeViewComponent, model, { isOpen, selected, isReadonly: activeDoc.isReadonly }),
   );
 }
@@ -119,6 +123,7 @@ function removeView(activeDoc: GristDoc, viewId: number, pageName: string) {
     .filter(vs => !vs.table.peek().summarySourceTable.peek()) // Sections that have normal tables
     .filter(vs => !tablesOnOtherViews.has(vs.tableRef.peek())) // That aren't on other views
     .filter(vs => vs.table.peek().tableId.peek()) // Which we can access (has tableId)
+    .filter(vs => !vs.table.peek().disableRemoveTable.peek()) // Which may be removed
     .map(vs => vs.table.peek()))]; // Return tableRec object, and remove duplicates.
 
   const removePage = () => [["RemoveRecord", "_grist_Views", viewId]];
@@ -133,16 +138,13 @@ function removeView(activeDoc: GristDoc, viewId: number, pageName: string) {
       // Errors are handled in the dialog.
       if (option === "data") {
         await docData.sendActions(removeAll(), `Remove page ${pageName} with tables ${tableNames}`);
-      }
-      else if (option === "page") {
+      } else if (option === "page") {
         await docData.sendActions(removePage(), `Remove only page ${pageName}`);
-      }
-      else {
+      } else {
         // This should not happen, as save should be disabled when no option is selected.
       }
     });
-  }
-  else {
+  } else {
     return docData.sendActions(removePage(), `Remove only page ${pageName}`);
   }
 }

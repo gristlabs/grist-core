@@ -1,11 +1,12 @@
 import BaseView from "app/client/components/BaseView";
 import { GristDoc } from "app/client/components/GristDoc";
-import { consolidateValues, formatPercent, sortByXValues, splitValuesByIndex,
+import { consolidateValues, formatPercent, sortByXValues, sortedCategories, splitValuesByIndex,
   uniqXValues } from "app/client/lib/chartUtil";
 import { Delay } from "app/client/lib/Delay";
 import { fromKoSave } from "app/client/lib/fromKoSave";
 import { loadPlotly, PlotlyType } from "app/client/lib/imports";
 import { makeT } from "app/client/lib/localization";
+import { testPendingChartRenders } from "app/client/lib/testPendingOps";
 import { ColumnRec, ViewFieldRec, ViewSectionRec } from "app/client/models/DocModel";
 import { ChartOptions, ViewSectionOptions } from "app/client/models/entities/ViewSectionRec";
 import { reportError } from "app/client/models/errors";
@@ -21,7 +22,7 @@ import { icon } from "app/client/ui2018/icons";
 import { IOptionFull, linkSelect, menu, menuItem, menuText, select } from "app/client/ui2018/menus";
 import { gristThemeObs } from "app/client/ui2018/theme";
 import { unstyledButton } from "app/client/ui2018/unstyled";
-import { nativeCompare, unwrap } from "app/common/gutil";
+import { nativeCompare, removePrefix, unwrap } from "app/common/gutil";
 import { Sort } from "app/common/SortSpec";
 import { BaseFormatter } from "app/common/ValueFormatter";
 import { decodeObject } from "app/plugin/objtypes";
@@ -36,6 +37,7 @@ import isNumber from "lodash/isNumber";
 import merge from "lodash/merge";
 import sum from "lodash/sum";
 import union from "lodash/union";
+import moment from "moment-timezone";
 
 import type { Annotations, Config, Datum, ErrorBar, Layout, LayoutAxis, Margin,
   PlotData as PlotlyPlotData } from "plotly.js";
@@ -63,11 +65,11 @@ export function isNumericOnly(chartType: string) {
   return ["bar", "pie", "donut", "kaplan_meier", "line", "area", "scatter"].includes(chartType);
 }
 
-// Returns the type of the visibleCol if col is of type `Ref`, otherwise returns the type of col.
+// Returns the pure type of the visibleCol if col is of type `Ref` and shows one, otherwise of col itself.
 function visibleColType(col: ColumnRec, use: UseCB = unwrap) {
   const colType = use(col.pureType);
   const isRef = colType === "Ref";
-  return isRef ? use(use(col.visibleColModel).type) : colType;
+  return (isRef && use(use(col.visibleColModel).pureType)) || colType;
 }
 
 // Returns true if col is one of 'Numeric', 'Int', 'Any'.
@@ -88,7 +90,7 @@ type RowPropGetter = (rowId: number) => Datum;
 interface Series {
   label: string;          // Corresponds to the column name.
   values: Datum[];
-  pureType?: string;      // The pure type of the column.
+  pureType?: string;      // The pure type of the column, or of the shown column for a reference.
   group?: Datum;          // The group value, when grouped.
   isInSortSpec?: boolean; // Whether this series is present in sort spec for this chart.
 }
@@ -105,8 +107,7 @@ function getSeriesName(series: Series, haveMultiple: boolean) {
   const groupName = series.group === "" ? "[Blank]" : series.group;
   if (haveMultiple) {
     return `${groupName} \u2022 ${series.label}`;  // the unicode character is "black circle"
-  }
-  else {
+  } else {
     return String(groupName);
   }
 }
@@ -135,16 +136,18 @@ interface DataOptions extends Data {
 // Convert a list of Series into a set of Plotly traces.
 type ChartFunc = (series: Series[], options: ChartOptions, dataOptions?: DataOptions) => PlotData;
 
-// Helper for converting numeric Date/DateTime values (seconds since Epoch) to JS Date objects for
-// use with plotly.
-function dateGetter(getter: RowPropGetter): RowPropGetter {
+// Helper for converting numeric Date/DateTime values (seconds since Epoch) to date strings for
+// use with plotly, rendered in the given timezone.
+function dateGetter(getter: RowPropGetter, timezone: string): RowPropGetter {
   return (r: number) => {
     // 0's will turn into nulls, and non-numbers will turn into NaNs and then nulls. This prevents
     // Plotly from including 1970-01-01 onto X axis, which usually makes the plot useless.
     const val = (getter(r) as number) * 1000;
     // Plotly recommends using strings for dates rather than Date objects or timestamps. They are
     // interpreted more consistently. See https://github.com/plotly/plotly.js/issues/1532#issuecomment-290420534.
-    return val ? new Date(val).toISOString() : null;
+    // Plotly discards the UTC offset and plots the wall clock it is given, so the string must
+    // spell out the time as the user sees it elsewhere in the document.
+    return val ? moment.tz(val, timezone).toISOString(true) : null;
   };
 }
 
@@ -160,6 +163,7 @@ export class ChartView extends BaseView {
   private _options: ObjObservable<ViewSectionOptions>;
   private _chartDom: HTMLElement;
   private _update: () => void;
+  private _renderRequested = false;
   private _resize: () => void;
 
   private _formatterComp: ko.Computed<BaseFormatter | undefined>;
@@ -186,7 +190,19 @@ export class ChartView extends BaseView {
       return field?.visibleColFormatter();
     }));
 
-    this._update = debounce(() => this._updateView(), 0);
+    // Count a render as pending from when it is requested, so tests can wait for the chart to
+    // catch up with a change.
+    const render = debounce(() => {
+      this._renderRequested = false;
+      void this._updateView().finally(() => testPendingChartRenders.end());
+    }, 0);
+    this._update = () => {
+      if (!this._renderRequested) {
+        this._renderRequested = true;
+        testPendingChartRenders.start();
+      }
+      render();
+    };
 
     let subs: IDisposable[] = [];
     this.autoDispose(this._chartType.subscribe(this._update));
@@ -240,10 +256,13 @@ export class ChartView extends BaseView {
         // Use the colId of the displayCol, which may be different in case of Reference columns.
         const colId: string = field.displayColModel.peek().colId.peek();
         const getter = this.tableModel.tableData.getRowPropFunc(colId) as RowPropGetter;
-        const pureType = field.displayColModel().pureType();
-        const fullGetter = (pureType === "Date" || pureType === "DateTime") ? dateGetter(getter) : getter;
+        const displayType = field.displayColModel().pureType();
+        // Date values are always UTC-based; a DateTime column carries its timezone in its type.
+        const timezone = removePrefix(field.displayColModel().type(), "DateTime:") || "UTC";
+        const fullGetter = (displayType === "Date" || displayType === "DateTime") ?
+          dateGetter(getter, timezone) : getter;
         return {
-          pureType,
+          pureType: visibleColType(field.column.peek()),
           label: field.label(),
           values: rowIds.map(fullGetter),
           isInSortSpec: Boolean(Sort.findCol(this._sortSpec, field.colRef.peek())),
@@ -255,8 +274,7 @@ export class ChartView extends BaseView {
         if (i < startIndexForYAxis) {
           // For x-axis and group column data, split series we should split records.
           series = splitValuesByIndex(series, i);
-        }
-        else {
+        } else {
           // For all y-axis, it's not sure what would be a sensible representation for choice list,
           // simply stringify choice list values seems reasonable.
           series[i].values = series[i].values.map(v => String(decodeObject(v as any)));
@@ -283,8 +301,7 @@ export class ChartView extends BaseView {
 
     if (!options.multiseries && series.length) {
       plotData = chartFunc(series, options, dataOptions);
-    }
-    else if (series.length > 1) {
+    } else if (series.length > 1) {
       // We need to group all series by the first column.
       // Sort series alphabetically only if user has not defined a sort on this chart.
       const shouldSort = !series[0].isInSortSpec;
@@ -305,6 +322,17 @@ export class ChartView extends BaseView {
         const part = chartFunc(gSeries, options, dataOptions);
         part.data = plotData.data.concat(part.data);
         plotData = part;
+      }
+
+      // Line and area charts sort each series by x values. On a category axis, Plotly orders
+      // categories by their first appearance across all series, so the axis is out of order if the
+      // first series lacks some values. Tell Plotly the full order explicitly.
+      const chartType = this._chartType.peek();
+      if ((chartType === "line" || chartType === "area") &&
+        series[1].pureType && isCategoryType(series[1].pureType)) {
+        const axis = options.orientation === "h" ? "y" : "x";
+        const categoryarray = sortedCategories(plotData.data.map(d => (d as any)[axis] || []));
+        plotData.layout = defaultsDeep({ [`${axis}axis`]: { categoryorder: "array", categoryarray } }, plotData.layout);
       }
     }
 
@@ -746,15 +774,13 @@ export class ChartConfig extends GrainJSDisposable {
         const xAxisField = viewFields.peek()[this._xAxisFieldIndex.get()];
         if (fieldIndex > -1) {
           await this._configFieldsHelper.changeFieldPosition(viewFields.peek()[fieldIndex], xAxisField);
-        }
-        else {
+        } else {
           const col = findColumn();
           if (col) {
             await this._configFieldsHelper.addField(col, xAxisField);
           }
         }
-      }
-      finally {
+      } finally {
         this._freezeYAxis.set(false);
         this._freezeXAxis.set(false);
       }
@@ -790,8 +816,7 @@ export class ChartConfig extends GrainJSDisposable {
           // place
           if (field) {
             await this._configFieldsHelper.changeFieldPosition(field, viewFields[0]);
-          }
-          else {
+          } else {
             await this._configFieldsHelper.addField(col, viewFields[0]);
           }
 
@@ -802,8 +827,7 @@ export class ChartConfig extends GrainJSDisposable {
         }
 
         await this._optionsObj.prop("multiseries").setAndSave(Boolean(colId));
-      }
-      finally {
+      } finally {
         this._freezeXAxis.set(false);
         this._freezeYAxis.set(false);
       }
@@ -865,13 +889,11 @@ export class ChartConfig extends GrainJSDisposable {
       await this._gristDoc.docData.bundleActions(t("Toggle chart aggregation"), async () => {
         if (val) {
           await this._doAggregation();
-        }
-        else {
+        } else {
           await this._undoAggregation();
         }
       });
-    }
-    finally {
+    } finally {
       if (!this.isDisposed()) {
         this._freezeXAxis.set(false);
       }
@@ -883,8 +905,7 @@ export class ChartConfig extends GrainJSDisposable {
   private async _doAggregation(): Promise<void> {
     if (!this._isSummaryTable()) {
       await this._toggleSummaryTable();
-    }
-    else {
+    } else {
       await this._setGroupByColumns([this._xAxis.get(), this._groupDataColId.get()]);
     }
   }
@@ -1082,7 +1103,7 @@ function basicPlot(series: Series[], options: ChartOptions, dataOptions: Data): 
   // x-axis, and negative ones below, as for barmode=relative (which only applies to bar charts).
   function makeRelativeStackGroup(stackgroup: string | undefined, values: Datum[]) {
     if (!stackgroup) { return stackgroup; }
-    const firstNonZero = values.find(v => v && (v > 0 || v < 0));
+    const firstNonZero = values.find((v): v is number => typeof v === "number" && v !== 0);
     const isNegative = firstNonZero && firstNonZero < 0;
     return isNegative ? "-" + stackgroup : stackgroup;
   }
@@ -1111,7 +1132,7 @@ export const chartTypes: { [name: string]: ChartFunc } = {
     const useCategory = series[0]?.pureType && isCategoryType(series[0].pureType);
     const xaxisName = options.orientation === "h" ? "yaxis" : "xaxis";
     if (useCategory && data.layout?.[xaxisName]) {
-      const axisConfig = data.layout[xaxisName]!;
+      const axisConfig = data.layout[xaxisName];
       axisConfig.type = "category";
     }
     return data;
@@ -1150,8 +1171,7 @@ export const chartTypes: { [name: string]: ChartFunc } = {
     if (series.length > 1) {
       trimNonNumericData(series);
       line = series[1];
-    }
-    else {
+    } else {
       // When there is only one series of labels, simply count their occurrences.
       line = { label: "Count", values: series[0].values.map(() => 1) };
     }

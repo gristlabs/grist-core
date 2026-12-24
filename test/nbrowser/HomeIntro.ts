@@ -12,7 +12,7 @@ describe("HomeIntro", function() {
   this.timeout(40000);
   setupTestSuite({ samples: true, tutorial: true });
   gu.withEnvironmentSnapshot({
-    GRIST_UI_FEATURES: "templates,tutorials",
+    GRIST_UI_FEATURES: "helpCenter,templates,tutorials",
     GRIST_TEMPLATE_ORG: "templates",
     GRIST_ONBOARDING_TUTORIAL_DOC_ID: "grist-basics",
   });
@@ -98,6 +98,10 @@ describe("HomeIntro", function() {
     // TODO There is no longer a thumbnail + video link on an empty site, but it's a good place to
     // check for the presence and functionality of the planned links that open an intro video.
 
+    await gu.waitToPass(async () => {
+      assert.isTrue(await driver.find(".test-intro-create-section").isDisplayed());
+    }, 2000);
+    assert.isTrue(await driver.find(".test-intro-learn-section").isDisplayed());
     assert.isTrue(await driver.find(".test-intro-cards").isDisplayed());
     assert.isTrue(await driver.find(".test-intro-video-tour").isDisplayed());
     assert.isTrue(await driver.find(".test-intro-create-doc").isDisplayed());
@@ -110,25 +114,27 @@ describe("HomeIntro", function() {
 
     if (options.team) {
       assert.equal(await driver.find(".test-topbar-manage-team").getText(), "Manage team");
-    }
-    else {
+    } else {
       assert.equal(await driver.find(".test-topbar-manage-team").isPresent(), false);
     }
 
     if (options.anon) {
       assert.isFalse(await driver.find(".test-welcome-menu").isPresent());
-    }
-    else {
+    } else {
       await driver.find(".test-welcome-menu").click();
-      await driver.find(".test-welcome-menu-only-show-documents").click();
+      await driver.findWait(".test-welcome-menu-only-show-documents", 1000).click();
       await gu.waitForServer();
+      assert.isFalse(await driver.find(".test-intro-create-section").isPresent());
+      assert.isFalse(await driver.find(".test-intro-learn-section").isPresent());
       assert.isFalse(await driver.find(".test-intro-cards").isPresent());
       await driver.navigate().refresh();
       await gu.waitForDocMenuToLoad();
+      assert.isFalse(await driver.find(".test-intro-create-section").isPresent());
       assert.isFalse(await driver.find(".test-intro-cards").isPresent());
       await driver.find(".test-welcome-menu").click();
-      await driver.find(".test-welcome-menu-only-show-documents").click();
+      await driver.findWait(".test-welcome-menu-only-show-documents", 1000).click();
       await gu.waitForServer();
+      assert.isTrue(await driver.find(".test-intro-create-section").isDisplayed());
       assert.isTrue(await driver.find(".test-intro-cards").isDisplayed());
     }
   }
@@ -169,11 +175,10 @@ describe("HomeIntro", function() {
       if (!isLoggedIn) {
         assert.equal(await driver.find(".test-tb-share-action").getText(), "Save Document");
         await driver.find(".test-tb-share").click();
-        assert.equal(await driver.find(".test-save-copy").isPresent(), true);
+        assert.equal(await driver.findWait(".test-save-copy", 1000).isPresent(), true);
         // There is no original of this document.
         assert.equal(await driver.find(".test-open-original").isPresent(), false);
-      }
-      else {
+      } else {
         assert.equal(await driver.find(".test-tb-share-action").isPresent(), false);
       }
     });
@@ -215,7 +220,7 @@ describe("HomeIntro", function() {
     await gu.waitForDocToLoad();
     assert.match(await gu.getCell("Company", 1).getText(), /Sporer/);
     assert.match(await driver.find(".test-bc-doc").value(), /Lightweight CRM/);
-    await driver.navigate().back();
+    await gu.goBack();
     await gu.waitForDocMenuToLoad();
   }
 
@@ -304,7 +309,7 @@ async function testEmptyWorkspace() {
   await waitAndDismiss();
   await emptyDocChecker();
   // Check that we don't see the "No documents..." message anymore.
-  await driver.navigate().back();
+  await gu.goBack();
   await gu.waitForDocMenuToLoad();
   await gu.dismissBehavioralPrompts();
   assert.isFalse(await driver.find(".test-dm-no-docs-message").isPresent());
@@ -322,8 +327,7 @@ async function checkDocAndRestore(
   await waitAndDismiss();
   await docChecker();
   for (let i = 0; i < stepsBackToDocMenu; i++) {
-    await driver.navigate().back();
-    if (await gu.isAlertShown()) { await gu.acceptAlert(); }
+    await gu.goBack({ skipAlert: true });
   }
   await gu.waitForDocMenuToLoad();
   // If not logged in, we create docs "unsaved" and don't see them in doc-menu.
@@ -342,7 +346,7 @@ async function waitAndDismiss() {
 async function deleteFirstDoc() {
   assert.equal(await driver.find(".test-dm-doc").isPresent(), true);
   await driver.find(".test-dm-doc").mouseMove().find(".test-dm-doc-options").click();
-  await driver.find(".test-dm-delete-doc").click();
+  await driver.findWait(".test-dm-delete-doc", 1000).click();
   await driver.find(".test-modal-confirm").click();
   await gu.waitForServer();
   await driver.wait(async () => !(await driver.find(".test-modal-dialog").isPresent()), 3000);

@@ -1,21 +1,22 @@
 import { GristDoc } from "app/client/components/GristDoc";
 import * as kf from "app/client/lib/koForm";
 import { makeT } from "app/client/lib/localization";
-import { ColumnRec } from "app/client/models/DocModel";
+import { ColumnRec, ViewFieldRec } from "app/client/models/DocModel";
 import { KoSaveableObservable } from "app/client/models/modelUtil";
 import { RuleOwner } from "app/client/models/RuleOwner";
-import { Style } from "app/client/models/Styles";
 import { buildHighlightedCode } from "app/client/ui/CodeHighlight";
 import { cssFieldFormula } from "app/client/ui/RightPanelStyles";
 import { withInfoTooltip } from "app/client/ui/tooltips";
 import { textButton } from "app/client/ui2018/buttons";
-import { ColorOption, colorSelect } from "app/client/ui2018/ColorSelect";
+import { COLOR_OPTION_NONE_TEXTS, ColorOption, colorSelect } from "app/client/ui2018/ColorSelect";
 import { theme, vars } from "app/client/ui2018/cssVars";
 import { cssDragger } from "app/client/ui2018/draggableList";
 import { icon } from "app/client/ui2018/icons";
 import { setupEditorCleanup } from "app/client/widgets/FieldEditor";
+import { createFloatingEditorOwner, FloatingEditor } from "app/client/widgets/FloatingEditor";
 import { cssError, openFormulaEditor } from "app/client/widgets/FormulaEditor";
 import { isRaisedException, isValidRuleValue } from "app/common/gristTypes";
+import { Style } from "app/common/Styles";
 import { GristObjCode, RowRecord } from "app/plugin/GristData";
 import { decodeObject } from "app/plugin/objtypes";
 
@@ -38,10 +39,18 @@ export class ConditionalStyle extends Disposable {
     return rulesCols.map((col, i) => [col, i]);
   });
 
+  // Adding or removing a rule adds or removes a hidden formula column. The rule styles themselves
+  // are widgetOptions, so they stay editable.
+  private _disableAddRemoveRules: Computed<boolean> = Computed.create(this, (use) => {
+    const table = this._gristDoc.docModel.getTableModel(use(this._ruleOwner.tableId))?.tableMetaRow;
+    return table ? use(table.disableAddRemoveColumns) : false;
+  });
+
   constructor(
     private _label: string,
     private _ruleOwner: RuleOwner,
     private _gristDoc: GristDoc,
+    private _scope: "row" | "column",
     private _disabled?: Observable<boolean>,
   ) {
     super();
@@ -87,9 +96,10 @@ export class ConditionalStyle extends Disposable {
             t("Add conditional style"),
             testId("add-conditional-style"),
             dom.on("click", () => this._ruleOwner.addEmptyRule()),
-            dom.prop("disabled", this._disabled),
+            dom.prop("disabled", use =>
+              use(this._disableAddRemoveRules) || (this._disabled ? use(this._disabled) : false)),
           ),
-          this._label === t("Row Style") ? "addRowConditionalStyle" : "addColumnConditionalStyle",
+          this._scope === "row" ? "addRowConditionalStyle" : "addColumnConditionalStyle",
         ),
         dom.hide(use => use(this._ruleOwner.hasRules)),
       ),
@@ -111,7 +121,8 @@ export class ConditionalStyle extends Disposable {
         textButton(t("Add another rule"),
           dom.on("click", () => this._ruleOwner.addEmptyRule()),
           testId("add-another-rule"),
-          dom.prop("disabled", use => this._disabled && use(this._disabled)),
+          dom.prop("disabled", use =>
+            use(this._disableAddRemoveRules) || (this._disabled ? use(this._disabled) : false)),
         ),
         dom.show(use => use(this._ruleOwner.hasRules)),
       ),
@@ -161,8 +172,16 @@ export class ConditionalStyle extends Disposable {
           ),
           colorSelect(
             {
-              textColor: new ColorOption({ color: textColor, allowsNone: true, noneText: "default" }),
-              fillColor: new ColorOption({ color: fillColor, allowsNone: true, noneText: "none" }),
+              textColor: new ColorOption({
+                color: textColor,
+                allowsNone: true,
+                noneText: COLOR_OPTION_NONE_TEXTS.default(),
+              }),
+              fillColor: new ColorOption({
+                color: fillColor,
+                allowsNone: true,
+                noneText: COLOR_OPTION_NONE_TEXTS.none(),
+              }),
               fontBold,
               fontItalic,
               fontUnderline,
@@ -177,6 +196,7 @@ export class ConditionalStyle extends Disposable {
           "Remove",
           testId(`remove-rule-${index}`),
           dom.on("click", () => this._ruleOwner.removeRule(index)),
+          dom.hide(this._disableAddRemoveRules),
         ),
       ),
     );
@@ -235,23 +255,60 @@ export class ConditionalStyle extends Disposable {
       dom.cls("formula_field_sidepane"),
       dom.cls(cssFieldFormula.className),
       dom.cls(cssErrorBorder.className, hasError),
+      cssFieldFormula.cls("-disabled", this._disableAddRemoveRules),
       { tabIndex: "-1" },
-      dom.on("focus", (_, refElem) => {
-        const section = this._gristDoc.viewModel.activeSection();
-        const vsi = section.viewInstance();
-        const editorHolder = openFormulaEditor({
-          gristDoc: this._gristDoc,
-          editingFormula: section.editingFormula,
-          column,
-          editRow: vsi?.moveEditRowToCursor(),
-          refElem,
-          setupCleanup: setupEditorCleanup,
-          canDetach: false,
-        });
-        // Add editor to document holder - this will prevent multiple formula editor instances.
-        this._gristDoc.fieldEditorHolder.autoDispose(editorHolder);
-      }),
+      dom.on("focus", (_, refElem) => this._openRuleFormulaEditor(column, refElem)),
     );
+  }
+
+  private _openRuleFormulaEditor(column: ColumnRec, refElem: HTMLElement) {
+    // Saving the formula sends ModifyColumn, so don't even open the editor.
+    if (this._disableAddRemoveRules.get()) {
+      refElem.blur();
+      return;
+    }
+    const section = this._gristDoc.viewModel.activeSection();
+    const vsi = section.viewInstance();
+    const editRow = vsi?.moveEditRowToCursor();
+    const position = this._gristDoc.cursorPosition.get();
+    const tableId = column.table.peek().tableId.peek();
+    const actualColId = this._scope === "column" ? (this._ruleOwner as ViewFieldRec).colId.peek() : undefined;
+
+    // Don't save on focus loss while the floating editor is open (focus moves during detach).
+    const formulaEditor = openFormulaEditor({
+      gristDoc: this._gristDoc,
+      editingFormula: this._gristDoc.docModel.editingFormula,
+      column,
+      editRow,
+      refElem,
+      setupCleanup: (...args) => setupEditorCleanup(...args, () => floatingExtension.active.get()),
+      canDetach: true,
+      assistantInstructions: this._scope === "column" ?
+        { type: "columnRule", columnId: actualColId ?? "" } :
+        { type: "rowRule" },
+    });
+
+    const floatController = createFloatingEditorOwner({
+      editor: formulaEditor,
+      refElem,
+      onOrphaned: async () => {
+        if (position) {
+          await this._gristDoc.recursiveMoveToCursorPos(position, true);
+        }
+      },
+    });
+
+    const floatingExtension = FloatingEditor.create(formulaEditor, floatController, {
+      gristDoc: this._gristDoc,
+      refElem,
+      placement: "overlapping",
+      title: this._scope === "column" ?
+        t("{{tableId}}.{{actualColId}} - Conditional Style", { tableId, actualColId }) :
+        t("{{tableId}} - Conditional Style", { tableId }),
+    });
+
+    // Add editor to document holder - this will prevent multiple formula editor instances.
+    this._gristDoc.fieldEditorHolder.autoDispose(formulaEditor);
   }
 }
 

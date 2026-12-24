@@ -18,6 +18,8 @@ const READ_WIDGET = "Read";
 const FULL_WIDGET = "Full";
 const COLUMN_WIDGET = "COLUMN_WIDGET";
 const REQUIRED_WIDGET = "REQUIRED_WIDGET";
+const MANIFEST_COLUMNS_WIDGET = "MANIFEST_COLUMNS_WIDGET";
+const BOTH_COLUMNS_WIDGET = "BOTH_COLUMNS_WIDGET";
 const INVALID_URL_WIDGET = "INVALID_URL_WIDGET";
 // Custom URL label.
 const CUSTOM_URL = "Custom URL";
@@ -71,7 +73,7 @@ async function refresh() {
 async function hasSectionOption() {
   const menu = await gu.openSectionMenu("viewLayout");
   const has = 1 === (await menu.findAll(".test-section-open-configuration")).length;
-  await driver.sendKeys(Key.ESCAPE);
+  await gu.closeOpenMenu();
   return has;
 }
 
@@ -95,8 +97,7 @@ async function checkSortMenu(state: "empty" | "modified" | "customized" | "empty
   // for modified and emptyNotSaved menu should be greyed and buttons should be hidden
   if (state === "modified" || state === "emptyNotSaved") {
     assert.isTrue(await driver.find(".active_section .test-section-menu-wrapper").matches("[class*=-unsaved]"));
-  }
-  else {
+  } else {
     assert.isFalse(await driver.find(".active_section .test-section-menu-wrapper").matches("[class*=-unsaved]"));
   }
   // open menu
@@ -104,25 +105,21 @@ async function checkSortMenu(state: "empty" | "modified" | "customized" | "empty
   // for modified state, there should be buttons save and revert
   if (state === "modified" || state === "emptyNotSaved") {
     assert.isTrue(await driver.find(".test-section-menu-btn-save").isPresent());
-  }
-  else {
+  } else {
     assert.isFalse(await driver.find(".test-section-menu-btn-save").isPresent());
   }
   const text = await driver.find(".test-section-menu-custom-options").getText();
   if (state === "empty" || state === "emptyNotSaved") {
     assert.equal(text, "(empty)");
-  }
-  else if (state === "modified") {
+  } else if (state === "modified") {
     assert.equal(text, "(modified)");
-  }
-  else if (state === "customized") {
+  } else if (state === "customized") {
     assert.equal(text, "(customized)");
   }
   // there should be option to delete custom options
   if (state === "empty" || state === "emptyNotSaved") {
     assert.isFalse(await driver.find(".test-section-menu-btn-remove-options").isPresent());
-  }
-  else {
+  } else {
     assert.isTrue(await driver.find(".test-section-menu-btn-remove-options").isPresent());
   }
   await driver.sendKeys(Key.ESCAPE);
@@ -193,6 +190,24 @@ describe("CustomWidgetsConfig", function() {
             widgetId: "tester6",
           },
           {
+            // Declares its columns in the manifest, and its url passes no ready
+            // arguments, so anything shown comes from the manifest alone.
+            name: MANIFEST_COLUMNS_WIDGET,
+            url: createConfigUrl(),
+            widgetId: "tester8",
+            columns: [{ name: "FromManifest" }],
+          },
+          {
+            // Declares columns in both places, with different names, so the test
+            // can tell which source won.
+            name: BOTH_COLUMNS_WIDGET,
+            url: createConfigUrl({
+              requiredAccess: AccessLevel.read_table, columns: [{ name: "FromRuntime" }],
+            }),
+            widgetId: "tester9",
+            columns: [{ name: "FromManifest" }],
+          },
+          {
             name: INVALID_URL_WIDGET,
             url: "ftp://getgrist.com/path",
             widgetId: "tester7",
@@ -203,7 +218,7 @@ describe("CustomWidgetsConfig", function() {
     });
     cleanup.addAfterAll(widgetServer.shutdown);
     widgetServerUrl = widgetServer.url;
-    await server.testingHooks.setWidgetRepositoryUrl(`${widgetServerUrl}${manifestEndpoint}`);
+    await (await server.getTestingHooks()).setWidgetRepositoryUrl(`${widgetServerUrl}${manifestEndpoint}`);
 
     mainSession = await gu.session().login();
     const doc = await mainSession.tempDoc(cleanup, "CustomWidget.grist");
@@ -214,7 +229,7 @@ describe("CustomWidgetsConfig", function() {
 
   after(async function() {
     if (gu.noCleanup) { return; }
-    await server.testingHooks.setWidgetRepositoryUrl("");
+    await (await server.getTestingHooks()).setWidgetRepositoryUrl("");
     oldEnv.restore();
     await server.restart();
   });
@@ -1153,6 +1168,36 @@ describe("CustomWidgetsConfig", function() {
     await widget.waitForFrame();
     assert.match(await widget.url(), /custom-widget\.html$/);
   });
+
+  it("should offer mappings declared in the manifest", async () => {
+    await widget.resetWidget();
+    await gu.setCustomWidget(MANIFEST_COLUMNS_WIDGET);
+    await gu.waitForServer();
+
+    // This widget sends no columns from grist.ready(), so the picker can only
+    // come from the manifest.
+    assert.isTrue(await driver.findWait(pickerLabel("FromManifest"), 2000).isDisplayed());
+
+    await toggleDrop(pickerDrop("FromManifest"));
+    await clickOption("A");
+    assert.equal(await driver.find(pickerDrop("FromManifest")).getText(), "A");
+
+    assert.deepEqual(await widget.mappings(), { FromManifest: "A" });
+  });
+
+  it("lets grist.ready override what the manifest declared", async () => {
+    await widget.resetWidget();
+    await gu.setCustomWidget(BOTH_COLUMNS_WIDGET);
+    await gu.acceptAccessRequest();
+    await gu.waitForServer();
+
+    // This widget names FromManifest in its manifest and FromRuntime in
+    // grist.ready(), so only the runtime one may survive.
+    await gu.waitToPass(async () => {
+      assert.isTrue(await driver.find(pickerLabel("FromRuntime")).isDisplayed());
+      assert.isFalse(await driver.find(pickerLabel("FromManifest")).isPresent());
+    }, 2000);
+  });
 });
 
 // Poor man widget rpc. Class that invokes various parts in the tester widget.
@@ -1282,8 +1327,7 @@ const widget = {
     if (parsed?.error) {
       // Rethrow the error.
       throw new Error(parsed.error);
-    }
-    else {
+    } else {
       // Or return result.
       return parsed;
     }

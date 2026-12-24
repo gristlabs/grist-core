@@ -23,6 +23,8 @@ export interface UserPrefs extends Prefs {
   recordSignUpEvent?: boolean;
   // Theme-related preferences.
   theme?: ThemePrefs;
+  // Whether screen reader mode is enabled.
+  screenReaderMode?: boolean;
   // List of deprecated warnings user have seen. Kept for historical reasons as some users have them in their prefs.
   seenDeprecatedWarnings?: DeprecationWarning[];
   // List of dismissedPopups user have seen.
@@ -35,6 +37,8 @@ export interface UserPrefs extends Prefs {
   locale?: string;
   // If only documents should be shown on the All Documents page.
   onlyShowDocuments?: boolean;
+  // How many times the user has seen or interacted with something.
+  impressions?: Impressions;
 }
 
 // A collection of preferences related to a combination of user and org.
@@ -54,6 +58,12 @@ export interface UserOrgPrefs extends Prefs {
 
   // List of document IDs where the user has seen and dismissed the document tour.
   seenDocTours?: string[];
+
+  // Whether the user has dismissed the banner saying this site is at its team member limit.
+  // Cleared when the site is next seen below the limit, so that reaching it again is said.
+  // Here rather than in UserPrefs.dismissedPopups, which is global: an owner of two sites at
+  // the limit should have to dismiss it on each.
+  dismissedUserLimitBanner?: boolean;
 }
 
 export interface OrgPrefs extends Prefs {
@@ -136,6 +146,9 @@ export const DismissedPopup = StringUnion(
   "publishForm",          // confirmation for publishing a form
   "unpublishForm",        // confirmation for unpublishing a form
   "upgradeNewAssistant",  // nudge to upgrade to enterprise shown in the formula assistant
+  "mcpConnectBanner",     // nudge to connect an AI assistant via the MCP server (home page banner)
+  "tableSyncInfo",        // line about syncing tables on the Raw data page
+  "mcpConnectCard",       // collapsed state of the MCP connect card on the OAuth apps page
 
   /* Deprecated */
   "onboardingCards",      // onboarding cards shown on the doc menu
@@ -158,3 +171,12 @@ export interface DismissedReminder {
   /**  The number of times this popup has been dismissed. */
   timesDismissed: number;
 }
+
+/**
+ * How many times the user has seen or interacted with something.
+ */
+export interface Impressions {
+  /** Version of assistant that cycles through sample prompts like a typewriter. */
+  assistantIntro?: number;
+}
+export type Impression = keyof Impressions;

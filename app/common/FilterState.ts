@@ -4,6 +4,12 @@ import { IRelativeDateSpec, isEquivalentRelativeDate, isRelativeBound } from "ap
 export type { IRelativeDateSpec } from "app/common/RelativeDates";
 export { isRelativeBound } from "app/common/RelativeDates";
 
+/** A column filter entry: column id + JSON-serialized FilterSpec. */
+export interface ColumnFilterEntry {
+  colId: string;
+  filter: string;
+}
+
 // Filter object as stored in the db
 export interface FilterSpec {
   included?: CellValue[];
@@ -50,12 +56,10 @@ export function isEquivalentFilter(state: FilterState, spec: FilterSpec): boolea
     if (other.values) {
       for (const val of other.values) { if (!state.values.has(val)) { return false; } }
     }
-  }
-  else {
+  } else {
     if (isRangeFilter(state) && isRangeFilter(other)) {
       if (state.min !== other.min || state.max !== other.max) { return false; }
-    }
-    else {
+    } else {
       return false;
     }
   }

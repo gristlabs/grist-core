@@ -17,9 +17,11 @@ import {
   getRowIds,
   getRowIdsFromDocAction,
   isBulkAction,
+  isBulkUpdateRecord,
   isDataAction,
   isSomeAddRecordAction,
   isSomeRemoveRecordAction,
+  isUpdateRecord,
 } from "app/common/DocActions";
 import { CellValue, ColValues, DocAction, getTableId, isSchemaAction } from "app/common/DocActions";
 import { getColIdsFromDocAction, TableDataAction, UserAction } from "app/common/DocActions";
@@ -28,7 +30,7 @@ import { DocData } from "app/common/DocData";
 import { UserOverride } from "app/common/DocListAPI";
 import { DocUsageSummary, FilteredDocUsageSummary, UsageRecommendations } from "app/common/DocUsage";
 import { normalizeEmail } from "app/common/emails";
-import { ErrorWithCode } from "app/common/ErrorWithCode";
+import { ErrorWithCode, readOnlyError } from "app/common/ErrorWithCode";
 import { InfoEditor, RuleSet } from "app/common/GranularAccessClause";
 import * as gristTypes from "app/common/gristTypes";
 import { getSetMapValue, isNonNullish, pruneArray } from "app/common/gutil";
@@ -50,12 +52,12 @@ import { DocClients } from "app/server/lib/DocClients";
 import { OptDocSession } from "app/server/lib/DocSession";
 import { DocStorage, REMOVE_UNUSED_ATTACHMENTS_DELAY } from "app/server/lib/DocStorage";
 import log from "app/server/lib/log";
-import { IPermissionInfo, MixedPermissionSetWithContext,
+import { IPermissionInfo, mergeMemoSets, MixedPermissionSetWithContext,
   PermissionInfo, PermissionSetWithContext } from "app/server/lib/PermissionInfo";
 import { TablePermissionSetWithContext } from "app/server/lib/PermissionInfo";
 import { integerParam } from "app/server/lib/requestUtils";
 import { getRelatedRows } from "app/server/lib/RowAccess";
-import { getDocSessionAccess, getDocSessionShare } from "app/server/lib/sessionUtils";
+import { getDocSessionAccess, getDocSessionReadOnlyReason, getDocSessionShare } from "app/server/lib/sessionUtils";
 import { quoteIdent } from "app/server/lib/SQLiteDB";
 
 import cloneDeep from "lodash/cloneDeep";
@@ -78,10 +80,30 @@ function isAclTable(tableId: string): boolean {
   return ["_grist_ACLRules", "_grist_ACLResources"].includes(tableId);
 }
 
+// Check if any of the actions, including nested ones, is aimed at an ACL table.
+function hasAclTableAction(actions: UserAction[]): boolean {
+  return scanActionsRecursively(actions, a => isAclTable(String(a[1])));
+}
+
 const ADD_OR_UPDATE_RECORD_ACTIONS = ["AddOrUpdateRecord", "BulkAddOrUpdateRecord"];
+
+// Actions whose update can be denied per-column, and whose written columns sit at index 3.
+const COLUMN_GRANULAR_UPDATE_ACTIONS = [
+  "UpdateRecord", "BulkUpdateRecord", "AddOrUpdateRecord", "BulkAddOrUpdateRecord",
+];
 
 function isAddOrUpdateRecordAction([actionName]: UserAction): boolean {
   return ADD_OR_UPDATE_RECORD_ACTIONS.includes(String(actionName));
+}
+
+/**
+ * Is this an action that does nothing but rename attachments? Everything else about
+ * a row of _grist_Attachments is the back end's business.
+ */
+function isAttachmentRenameAction(a: DocAction): boolean {
+  if (!isUpdateRecord(a) && !isBulkUpdateRecord(a)) { return false; }
+  const colIds = getColIdsFromDocAction(a) || [];
+  return colIds.length === 1 && colIds[0] === "fileName";
 }
 
 // A list of key metadata tables that need special handling.  Other metadata tables may
@@ -91,7 +113,7 @@ function isAddOrUpdateRecordAction([actionName]: UserAction): boolean {
 const STRUCTURAL_TABLES = new Set(["_grist_Tables", "_grist_Tables_column", "_grist_Views",
   "_grist_Views_section", "_grist_Views_section_field",
   "_grist_ACLResources", "_grist_ACLRules",
-  "_grist_Shares", "_grist_Pages"]);
+  "_grist_Shares", "_grist_Syncs", "_grist_Pages"]);
 
 // Actions that won't be allowed (yet) for a user with nuanced access to a document.
 // A few may be innocuous, but that hasn't been figured out yet.
@@ -116,6 +138,28 @@ const SURPRISING_ACTIONS = new Set([
 
 // Actions we'll allow unconditionally for now.
 const OK_ACTIONS = new Set(["Calculate", "UpdateCurrentTime"]);
+
+// Actions other than plain data actions that a user without schema permission may run. Only add
+// an action here if it cannot bring a Python formula with it, and cannot cause other surprises.
+//
+// For some actions, requiring schema permission is the only check there is. ConvertFromColumn
+// and CopyFromColumn read data in ways that are hard to reason about, especially since they
+// appear in bundles with other actions, so we just make sure the user has schema permission.
+// Today, in Grist, that gives a lot of power. If this gets narrowed down in future, we'll have
+// to rethink this.
+const NO_SCHEMA_PERMISSION_ACTIONS = new Set([
+  ...OK_ACTIONS,
+  ...ADD_OR_UPDATE_RECORD_ACTIONS,
+  "RenameChoices",
+  // Note: ConvertFromColumn and CopyFromColumn intentionally excluded; see comment above.
+]);
+
+// Writes to metadata tables are denied early to users without schema permission, except for
+// these tables. Users without it may have reasons to write to these, and each has checks of its
+// own that decide. Only add a table here if a write to it cannot bring a Python formula with it.
+const NO_SCHEMA_PERMISSION_TABLES = new Set([
+  "_grist_ACLResources", "_grist_ACLRules", "_grist_Attachments", "_grist_Cells", "_grist_Triggers",
+]);
 
 // Other actions that are believed to be compatible with granular access.
 // Only add an action to OTHER_RECOGNIZED_ACTIONS if you know access control
@@ -233,7 +277,7 @@ export interface GranularAccessForBundle {
  * steps and clients.  We expect modifications to be serialized, and the following
  * pattern of calls for modifications:
  *
- *  - assertCanMaybeApplyUserActions(), called with UserActions for an initial access check.
+ *  - checkUserActions(), called with UserActions for an initial access check.
  *    Since not all checks can be done without analyzing UserActions into DocActions,
  *    it is ok for this call to pass even if a more definitive test later will fail.
  *  - getGranularAccessForBundle(), called once a possible bundle has been prepared
@@ -294,7 +338,8 @@ export class GranularAccess implements GranularAccessForBundle {
     private _fetchQueryFromDB: (query: ServerQuery) => Promise<TableDataAction>,
     private _recoveryMode: boolean,
     private _homeDbManager: HomeDBManager | null,
-    private _docId: string) {
+    private _docId: string,
+    private _onRulesUpdated?: () => Promise<void>) {
   }
 
   public async close() {
@@ -305,19 +350,13 @@ export class GranularAccess implements GranularAccessForBundle {
     userActions: UserAction[], isDirect: boolean[],
     options: ApplyUAExtendedOptions | null): void {
     if (this._activeBundle) { throw new Error("Cannot start a bundle while one is already in progress"); }
-    // This should never happen - attempts to write to a pre-fork session should be
-    // caught by an Authorizer.  But let's be paranoid, since we may be pretending to
-    // be an owner for granular access purposes, and owners can write if we're not
-    // careful!
-    if (docSession.forkingAsOwner) { throw new Error("Should never modify a prefork"); }
     this._activeBundle = {
       docSession, docActions, undo, userActions, isDirect,
       applied: false, hasDeliberateRuleChange: false, hasAnyRuleChange: false,
       maybeHasShareChanges: false,
       options,
     };
-    this._activeBundle.hasDeliberateRuleChange =
-      scanActionsRecursively(userActions, a => isAclTable(String(a[1])));
+    this._activeBundle.hasDeliberateRuleChange = hasAclTableAction(userActions);
     this._activeBundle.hasAnyRuleChange =
       scanActionsRecursively(docActions, a => actionHasRuleChange(a));
   }
@@ -330,6 +369,7 @@ export class GranularAccess implements GranularAccessForBundle {
 
     // Also clear the per-docSession cache of user attributes.
     this._userAttributesMap = new WeakMap();
+    await this._onRulesUpdated?.();
   }
 
   /**
@@ -368,18 +408,22 @@ export class GranularAccess implements GranularAccessForBundle {
     // If aclAsUserId/aclAsUser is set, then override user for acl purposes.
     if (linkParameters.aclAsUserId || linkParameters.aclAsUser) {
       if (access !== "owners") { throw new ErrorWithCode("ACL_DENY", "only an owner can override user"); }
+      const credential = docSession.credential;
+      if (credential && !credential.canReadDocUsers()) {
+        throw new ErrorWithCode("ACL_DENY", "View As needs the doc.users:read scope", { status: 403 });
+      }
       // Use cached overrides, or cache them on first use.
       const override = attrs.override || (attrs.override = await this._getViewAsUser(linkParameters));
       access = override.access;
       fullUser = override.user;
-    }
-    else if (linkId) {
+    } else if (linkId) {
       // Anonymize user info for form submissions.
       // Note: This is half-baked and doesn't account for other types of shares besides forms.
       fullUser = this._homeDbManager?.makeFullUser(this._homeDbManager.getAnonymousUser()) ?? null;
-    }
-    else {
-      fullUser = docSession.fullUser;
+    } else {
+      // In case of restricted credentials (like AccessToken or oauth), the user may not be able
+      // to act fully as themselves, so fullUser is anonymous; what we want is identifiedUser.
+      fullUser = docSession.identifiedUser;
     }
     const user = new User();
     user.Access = access;
@@ -398,6 +442,8 @@ export class GranularAccess implements GranularAccessForBundle {
     user.SessionID = isAnonymous ? `a${docSession.altSessionId}` : `u${user.UserID}`;
     user.IsLoggedIn = !isAnonymous;
     user.UserRef = fullUser?.ref || null; // Empty string should be treated as null.
+    // Other systems can rely on locked tables only being writable from exceptional (system/nascent) sessions
+    user.SystemOnly.CanEditLockedTables = this._hasExceptionalFullAccess(docSession);
 
     if (this._ruler.ruleCollection.ruleError && !this._recoveryMode) {
       // It is important to signal that the doc is in an unexpected state,
@@ -428,8 +474,7 @@ export class GranularAccess implements GranularAccessForBundle {
             params: [get(user, clause.charId)],
           },
         });
-      }
-      catch (e) {
+      } catch (e) {
         log.warn(`User attribute ${clause.name} failed`, e);
       }
       if (rows && rows[2].length > 0) { rec = new RecordView(rows, 0); }
@@ -452,6 +497,7 @@ export class GranularAccess implements GranularAccessForBundle {
     return {
       user: await this.getUser(docSession),
       docId: this._docId,
+      mask: docSession.credential?.permissionMask(),
     };
   }
 
@@ -471,8 +517,7 @@ export class GranularAccess implements GranularAccessForBundle {
     try {
       await this.getCellValue(docSession, cell, docData);
       return true;
-    }
-    catch (err) {
+    } catch (err) {
       if (err instanceof ErrorWithCode) { return false; }
       throw err;
     }
@@ -495,8 +540,7 @@ export class GranularAccess implements GranularAccessForBundle {
       if (record) {
         rows = ["TableData", cell.tableId, [cell.rowId], getColValues([record])];
       }
-    }
-    else {
+    } else {
       rows = await this._fetchQueryFromDB({
         tableId: cell.tableId,
         filters: { id: [cell.rowId] },
@@ -567,8 +611,7 @@ export class GranularAccess implements GranularAccessForBundle {
       try {
         await this.assertAttachmentAccess(docSession, possibleCell, attId);
         return possibleCell;
-      }
-      catch (e) {
+      } catch (e) {
         if (e instanceof ErrorWithCode && e.code === "ACL_DENY") {
           continue;
         }
@@ -589,8 +632,8 @@ export class GranularAccess implements GranularAccessForBundle {
     const { docActions, docSession, isDirect } = this._activeBundle;
     const currentUser = await this.getUser(docSession);
     const userIsOwner = await this.isOwner(docSession);
-    if (this._activeBundle.hasDeliberateRuleChange && !userIsOwner) {
-      throw new ErrorWithCode("ACL_DENY", "Only owners can modify access rules");
+    if (this._activeBundle.hasDeliberateRuleChange) {
+      this._assertCanChangeRules(docSession, userIsOwner);
     }
     // Normally, viewer requests would never reach this point, but they can happen
     // using the "view as" functionality where user is an owner wanting to preview the
@@ -602,7 +645,7 @@ export class GranularAccess implements GranularAccessForBundle {
     if (!canEdit(await this.getNominalAccess(docSession))) {
       throw new ErrorWithCode("ACL_DENY", "Only owners or editors can modify documents");
     }
-    if (this._ruler.haveRules()) {
+    if (this._ruler.haveRules() || docSession.credential?.permissionMask()) {
       await Promise.all(
         docActions.map((action, actionIdx) => {
           if (isDirect[actionIdx]) {
@@ -673,8 +716,7 @@ export class GranularAccess implements GranularAccessForBundle {
       }
       try {
         ruleCollection.checkDocEntities(tmpDocData);
-      }
-      catch (err) {
+      } catch (err) {
         throw new ApiError(err.message, 400);
       }
     }
@@ -768,8 +810,7 @@ export class GranularAccess implements GranularAccessForBundle {
     try {
       const filtered = await this._getOutgoingDocActionsForNotifications(userData);
       return describeDocActions(filtered, this._docData);
-    }
-    catch (err) {
+    } catch (err) {
       if (err.code === "NEED_RELOAD") {
         // If something changes that affects access and tells each client to reload, then consider
         // it a change visible to all users, even though we can't tell which tables are affected.
@@ -777,14 +818,11 @@ export class GranularAccess implements GranularAccessForBundle {
         // The error message normally mentions the reason for the reload, so get category from that.
         if (err.message.includes("user attributes")) {
           result.categories.push("user attributes");
-        }
-        else if (err.message.includes("access rules")) {
+        } else if (err.message.includes("access rules")) {
           result.categories.push("access rules");
-        }
-        else if (err.message.includes("share")) {
+        } else if (err.message.includes("share")) {
           result.categories.push("forms");
-        }
-        else {
+        } else {
           result.categories.push("metadata");   // catch-all
         }
         return result;
@@ -826,8 +864,7 @@ export class GranularAccess implements GranularAccessForBundle {
       }
 
       return docComments;
-    }
-    catch (err) {
+    } catch (err) {
       if (err.code === "NEED_RELOAD") {
         // If something changes that affects access and tells each client to reload, then we
         // can't tell what comment actions are visible. This should never happen in normal use
@@ -926,7 +963,30 @@ export class GranularAccess implements GranularAccessForBundle {
   public async checkUserActions(docSession: OptDocSession, actions: UserAction[]): Promise<void> {
     if (this._hasExceptionalFullAccess(docSession)) { return; }
 
+    // Reject writes from prefork-as-owner sessions before the data engine is
+    // touched. WS clients are normally caught earlier by Authorizer.assertAccess
+    // downgrading owner→viewer in fork mode; this guard catches server-internal
+    // callers (e.g. the assistant) that bypass that path. The AUTH_NO_EDIT/fork
+    // shape is what makes Client.ts set `shouldFork: true` on the response so
+    // DocComm transparently fork-and-retries (matching normal user actions).
+    // Message text is preserved for the existing regression test.
+    if (docSession.forkingAsOwner) {
+      throw new ErrorWithCode("AUTH_NO_EDIT", "Should never modify a prefork", {
+        status: 403,
+        accessMode: "fork",
+      });
+    }
+
+    // All user edits to a document's contents pass through here. Whole-document operations
+    // do not; ActiveDoc refuses those.
+    if (getDocSessionReadOnlyReason(docSession)) {
+      throw readOnlyError();
+    }
+
     // Checks are in no particular order.
+    if (hasAclTableAction(actions)) {
+      this._assertCanChangeRules(docSession, await this.isOwner(docSession));
+    }
     await this._checkSimpleDataActions(docSession, actions);
     await this._checkForSpecialOrSurprisingActions(docSession, actions);
     await this._checkIfNeedsEarlySchemaPermission(docSession, actions);
@@ -997,8 +1057,7 @@ export class GranularAccess implements GranularAccessForBundle {
           await this._checkIncomingDocAction({ docSession, action, actionIdx });
           // Nothing forbidden!  Keep this action unchanged.
           proposedActions.push(action);
-        }
-        catch (e) {
+        } catch (e) {
           if (String(e.code) !== "ACL_DENY") { throw e; }
           const acts = await this._prefilterDocAction({ docSession, action, actionIdx });
           proposedActions.push(...acts);
@@ -1013,41 +1072,23 @@ export class GranularAccess implements GranularAccessForBundle {
           this._metaSteps = null;
         }
       }
-    }
-    finally {
+    } finally {
       await this.finishedBundle();
     }
     return [["ApplyUndoActions", proposedActions]];
   }
 
   /**
-   * For changes that could include Python formulas, check for schema access early.
+   * Schema access is checked early for anything that could reach the data engine with a Python
+   * formula, since the engine runs formulas before the resulting DocActions get checked. Every
+   * action is assumed to be like that unless it is whitelisted as not needing schema permission.
    */
   public needEarlySchemaPermission(a: UserAction | DocAction): boolean {
-    const name = a[0] as string;
-    // ConvertFromColumn and CopyFromColumn are hard to reason
-    // about, especially since they appear in bundles with other
-    // actions. We throw up our hands a bit here, and just make
-    // sure the user has schema permissions. Today, in Grist, that
-    // gives a lot of power. If this gets narrowed down in future,
-    // we'll have to rethink this.
-    const actionNames = [
-      "ModifyColumn",
-      "SetDisplayFormula",
-      "ConvertFromColumn",
-      "CopyFromColumn",
-      "AddReverseColumn",
-    ];
-    if (actionNames.includes(name)) {
-      return true;
+    if (isDataAction(a)) {
+      const tableId = String(a[1]);
+      return isMetadataTable(tableId) && !NO_SCHEMA_PERMISSION_TABLES.has(tableId);
     }
-    else if (isDataAction(a)) {
-      const tableId = getTableId(a);
-      if (tableId === "_grist_Tables_column" || tableId === "_grist_Validations") {
-        return true;
-      }
-    }
-    return false;
+    return !NO_SCHEMA_PERMISSION_ACTIONS.has(String(a[0]));
   }
 
   /**
@@ -1115,6 +1156,7 @@ export class GranularAccess implements GranularAccessForBundle {
    *   - findColFromValues
    *   - autocomplete
    *   - unfiltered access to attachment metadata
+   *   - version 1 of the formula assistant
    */
   public async canScanData(docSession: OptDocSession): Promise<boolean> {
     return await this.isOwner(docSession) || await this.canReadEverything(docSession);
@@ -1356,8 +1398,7 @@ export class GranularAccess implements GranularAccessForBundle {
             access: isValidRole(access) ? access : null,  // 'null' -> null a bit circuitously
           });
         }
-      }
-      catch (e) {
+      } catch (e) {
         log.warn(`User attribute ${clause.name} failed`, e);
       }
     }
@@ -1446,21 +1487,19 @@ export class GranularAccess implements GranularAccessForBundle {
     const name = a[0] as string;
     if (name === "ApplyUndoActions") {
       return this._checkSimpleDataActions(docSession, a[1] as UserAction[]);
-    }
-    else if (name === "ApplyDocActions") {
+    } else if (name === "ApplyDocActions") {
       return this._checkSimpleDataActions(docSession, a[1] as UserAction[]);
-    }
-    else if (isDataAction(a)) {
+    } else if (isDataAction(a)) {
       const tableId = getTableId(a);
       if (isMetadataTable(tableId)) {
         return false;
       }
       const tableAccess = await this.getTableAccess(docSession, tableId);
       const accessCheck = await this._getAccessForActionType(docSession, a, "fatal");
-      accessCheck.get(tableAccess);  // will throw if access denied.
+      const permInfo = await this._getAccess(docSession);
+      accessCheck.get(this._focusUpdateMemos(a, tableAccess, permInfo, tableId));  // throws if denied
       return true;
-    }
-    else {
+    } else {
       // Any other action might change schema, so continuing could lead
       // to false detections of failures. For example, renaming a column
       // and then updating cells within it should be allowed.
@@ -1476,19 +1515,15 @@ export class GranularAccess implements GranularAccessForBundle {
         if (await this.hasNuancedAccess(docSession)) {
           throw new ErrorWithCode("ACL_DENY", `Blocked by access rules: '${name}' actions need uncomplicated access`);
         }
-      }
-      else if (SURPRISING_ACTIONS.has(name)) {
+      } else if (SURPRISING_ACTIONS.has(name)) {
         if (!await this.hasFullAccess(docSession)) {
           throw new ErrorWithCode("ACL_DENY", `Blocked by access rules: '${name}' actions need full access`);
         }
-      }
-      else if (OK_ACTIONS.has(name)) {
+      } else if (OK_ACTIONS.has(name)) {
         // fine, anyone can do these at any time, continue.
-      }
-      else if (OTHER_RECOGNIZED_ACTIONS.has(name)) {
+      } else if (OTHER_RECOGNIZED_ACTIONS.has(name)) {
         // these are known actions that have not been specifically classified.
-      }
-      else {
+      } else {
         // we've hit something unexpected - perhaps a UserAction has been added
         // without considering access control.
         throw new ErrorWithCode("ACL_DENY", `Blocked by access rules: '${name}' actions are not controlled`);
@@ -1506,7 +1541,7 @@ export class GranularAccess implements GranularAccessForBundle {
   //
   // Access rules and user attributes might change during the bundle.
   // We deny based on access rights at the beginning of the bundle,
-  // as for _checkPossiblePythonFormulaModification. This is on the
+  // as for _checkIfNeedsEarlySchemaPermission. This is on the
   // theory that someone who can change access rights can do anything.
   //
   // There might be uses for applying AddOrUpdateRecord in a nuanced
@@ -1529,8 +1564,9 @@ export class GranularAccess implements GranularAccessForBundle {
         throw new Error(`${actionName} cannot yet be used on metadata tables`);
       }
       const tableAccess = await this.getTableAccess(docSession, tableId);
+      const permInfo = await this._getAccess(docSession);
       accessChecks.fatal.read.throwIfNotFullyAllowed(tableAccess);
-      accessChecks.fatal.update.throwIfDenied(tableAccess);
+      accessChecks.fatal.update.throwIfDenied(this._focusUpdateMemos(a, tableAccess, permInfo, tableId));
       accessChecks.fatal.create.throwIfDenied(tableAccess);
     });
   }
@@ -1606,6 +1642,19 @@ export class GranularAccess implements GranularAccessForBundle {
   }
 
   /**
+   * Asserts that the user may change access rules: an owner, using a credential that allows
+   * changing structure.
+   */
+  private _assertCanChangeRules(docSession: OptDocSession, userIsOwner: boolean) {
+    if (!userIsOwner) {
+      throw new ErrorWithCode("ACL_DENY", "Only owners can modify access rules");
+    }
+    if (docSession.credential?.permissionMask()?.schemaEdit === "deny") {
+      throw new ErrorWithCode("ACL_DENY", "Access rules cannot be changed with this credential");
+    }
+  }
+
+  /**
    * Asserts that user has schema access.
    */
   private async _assertSchemaAccess(docSession: OptDocSession) {
@@ -1653,19 +1702,48 @@ export class GranularAccess implements GranularAccessForBundle {
       await this.update();
       return;
     }
-    const shares = this._docData.getMetaTable("_grist_Shares");
-    if (shares.getRowIds().length > 0 &&
-      docActions.some(action => isMetadataTable(getTableId(action)))) {
+    // A share carries rules derived from the document metadata, so while a share exists
+    // any metadata change may change the rules. Check the actions too, since _docData is
+    // already updated here and a bundle that removed the last share leaves none to count.
+    const touchesShares = docActions.some(action => getTableId(action) === "_grist_Shares");
+    const haveShares = this._docData.getMetaTable("_grist_Shares").numRecords() > 0;
+    const touchesMetadata = docActions.some(action => isMetadataTable(getTableId(action)));
+    if (touchesShares || (haveShares && touchesMetadata)) {
       await this.update();
       return;
     }
-    if (!shares && !this._ruler.haveRules()) {
+    // No rules means nothing to rebuild. A share would have implied rules, since every
+    // share gets default rules from ACLRulesReader, and share changes were caught above.
+    if (!this._ruler.haveRules()) {
       return;
     }
     // If there is a schema change, redo from scratch for now.
     if (docActions.some(docAction => isSchemaAction(docAction))) {
       await this.update();
     }
+  }
+
+  /**
+   * A table-wide update denial aggregates memos across all columns, so it can surface a memo about
+   * a column the user didn't touch. Return the same verdict and rule type, but with memos scoped to
+   * the columns this update actually touches. No-op for non-update actions or updates with no colIds.
+   *
+   * Update is the only case that needs this: it is the only column-granular data-write permission
+   * (AVAILABLE_BITS_COLUMNS is read/update), so create/delete denials are uniform across columns and
+   * their aggregate memo is already focused. Applies to plain updates and to the update side of an
+   * upsert; both keep the written columns at index 3.
+   */
+  private _focusUpdateMemos(a: DocAction | UserAction, ps: TablePermissionSetWithContext,
+    permInfo: IPermissionInfo, tableId: string): TablePermissionSetWithContext {
+    if (!COLUMN_GRANULAR_UPDATE_ACTIONS.includes(String(a[0]))) { return ps; }
+    const colIds = getColIdsFromDocAction(a as DataAction);
+    // No columns to focus on (e.g. an empty update): fall back to the table-level memos.
+    if (!colIds || colIds.length === 0) { return ps; }
+    return {
+      perms: ps.perms,
+      ruleType: ps.ruleType,
+      getMemos: () => mergeMemoSets(colIds.map(colId => permInfo.getColumnAccess(tableId, colId).getMemos())),
+    };
   }
 
   /**
@@ -1677,20 +1755,17 @@ export class GranularAccess implements GranularAccessForBundle {
     permInfo = new TransformColumnPermissionInfo(permInfo);
     if (a[0] === "RemoveRecord" || a[0] === "BulkRemoveRecord") {
       return a;
-    }
-    else if (a[0] === "AddRecord" || a[0] === "BulkAddRecord" || a[0] === "UpdateRecord" ||
+    } else if (a[0] === "AddRecord" || a[0] === "BulkAddRecord" || a[0] === "UpdateRecord" ||
       a[0] === "BulkUpdateRecord" || a[0] === "ReplaceTableData" || a[0] === "TableData") {
       const na = cloneDeep(a);
       this._filterColumns(na[3], colId => accessCheck.get(permInfo.getColumnAccess(tableId, colId)) !== "deny");
       if (Object.keys(na[3]).length === 0) { return null; }
       return na;
-    }
-    else if (a[0] === "AddColumn" || a[0] === "RemoveColumn" || a[0] === "RenameColumn" ||
+    } else if (a[0] === "AddColumn" || a[0] === "RemoveColumn" || a[0] === "RenameColumn" ||
       a[0] === "ModifyColumn") {
       const colId: string = a[2];
       if (accessCheck.get(permInfo.getColumnAccess(tableId, colId)) === "deny") { return null; }
-    }
-    else {
+    } else {
       // Remaining cases of AddTable, RemoveTable, RenameTable should have
       // been handled at the table level.
     }
@@ -1755,12 +1830,10 @@ export class GranularAccess implements GranularAccessForBundle {
           // For updates, we need to send the entire row as an add, since the client
           // doesn't know anything about it yet.
           forceAdds.add(id);
-        }
-        else {
+        } else {
           // Remaining cases are [Bulk]RemoveRecord.
         }
-      }
-      else {
+      } else {
         // The row was allowed and now is forbidden.
         // If the action is a removal, that is just right.
         if (action[0] === "RemoveRecord" || action[0] === "BulkRemoveRecord") { continue; }
@@ -1769,8 +1842,7 @@ export class GranularAccess implements GranularAccessForBundle {
         if (action[0] === "UpdateRecord" || action[0] === "BulkUpdateRecord") {
           // For updates, we need to remove the entire row.
           forceRemoves.add(id);
-        }
-        else {
+        } else {
           // Remaining cases are add-like actions.
         }
       }
@@ -1924,8 +1996,7 @@ export class GranularAccess implements GranularAccessForBundle {
     let rowsNewRec = rowsAfter;
     if (isSomeAddRecordAction(action)) {
       rowsRec = rowsAfter;
-    }
-    else if (isSomeRemoveRecordAction(action)) {
+    } else if (isSomeRemoveRecordAction(action)) {
       rowsNewRec = rowsBefore;
     }
 
@@ -1949,11 +2020,9 @@ export class GranularAccess implements GranularAccessForBundle {
     let censorAt: (colId: string, idx: number) => void;
     if (colValues === undefined) {
       censorAt = () => 1;
-    }
-    else if (Array.isArray(action[2])) {
+    } else if (Array.isArray(action[2])) {
       censorAt = (colId, idx) => (copyOnNeed() as BulkColValues)[colId][idx] = [GristObjCode.Censored];
-    }
-    else {
+    } else {
       censorAt = colId => (copyOnNeed() as ColValues)[colId] = [GristObjCode.Censored];
     }
 
@@ -1976,11 +2045,11 @@ export class GranularAccess implements GranularAccessForBundle {
       const rowPermInfo = new PermissionInfo(ruler.ruleCollection, input);
       // getTableAccess() evaluates all column rules for THIS record. So it's really rowAccess.
       const rowAccess = rowPermInfo.getTableAccess(tableId);
-      const access = accessCheck.get(rowAccess);
+      // Scope any denial memos to the columns this update touches, as for the table-level checks.
+      const access = accessCheck.get(this._focusUpdateMemos(action, rowAccess, rowPermInfo, tableId));
       if (access === "deny") {
         toRemove.push(idx);
-      }
-      else if (access !== "allow" && colValues) {
+      } else if (access !== "allow" && colValues) {
         // Go over column rules.
         for (const colId of Object.keys(colValues)) {
           const colAccess = rowPermInfo.getColumnAccess(tableId, colId);
@@ -1997,12 +2066,10 @@ export class GranularAccess implements GranularAccessForBundle {
         copyOnNeed();
         if (Array.isArray(filteredAction[2])) {
           this._removeRowsAt(toRemove, filteredAction[2], filteredAction[3]);
-        }
-        else {
+        } else {
           filteredAction = null;
         }
-      }
-      else {
+      } else {
         // Artificially introduced removals are ok, otherwise this is suspect.
         if (filteredAction[0] !== "RemoveRecord" && filteredAction[0] !== "BulkRemoveRecord") {
           throw new Error("Unexpected row removal");
@@ -2033,8 +2100,7 @@ export class GranularAccess implements GranularAccessForBundle {
         if (rowAccess.read === "deny") {
           toRemove.push(rowIds[idx]);
         }
-      }
-      else {
+      } else {
         const colAccess = rowPermInfo.getColumnRuleSetAspect(colRuleSet);
         if (colAccess.read === "deny") {
           toRemove.push(rowIds[idx]);
@@ -2106,8 +2172,30 @@ export class GranularAccess implements GranularAccessForBundle {
     const userAttrAfter = this._getUserAttributes(docSession);
     for (const [tableId, rec] of Object.entries(userAttrAfter.rows)) {
       const prev = userAttrBefore.rows[tableId];
-      if (!prev || JSON.stringify(prev.toJSON()) !== JSON.stringify(rec.toJSON())) {
-        throw new ErrorWithCode("NEED_RELOAD", "document needs reload, user attributes changed");
+      if (!prev) {
+        throw new ErrorWithCode("NEED_RELOAD", "document needs reload, user attributes appeared");
+      }
+      // We used to check for any change, but now we look specifically
+      // to see if the value of a previous key has changed. This omits
+      // newly introduced keys, which can happen when a new column is
+      // added. Reloading at the point a column is added can be
+      // disruptive, since the user creating the column may be mid-action,
+      // with the next action being to add it to a view for example. And
+      // at the point a column is added, it presumably can't be used in
+      // access rules yet. So we now don't reload in this case.
+      //
+      // It is possible to imagine some changes to access rules that
+      // might invalidate this reasoning. How bad would it be if the
+      // reload logic and access rules functionality become
+      // inconsistent? The purpose of the reload is to keep the
+      // webclient incremental cache in sync with what the user would
+      // see if they were to reopen the document. If we fail to reload
+      // when we should, it is a confusing experience, but the user
+      // doesn't get any extra data they haven't already received.
+      for (const key of prev.keys()) {
+        if (JSON.stringify(prev.get(key)) !== JSON.stringify(rec.get(key))) {
+          throw new ErrorWithCode("NEED_RELOAD", "document needs reload, user attributes changed");
+        }
       }
     }
   }
@@ -2137,8 +2225,7 @@ export class GranularAccess implements GranularAccessForBundle {
         access: dbAccess.access,
         user: this._homeDbManager?.makeFullUser(dbUser) || null,
       };
-    }
-    else if (linkParameters.aclAsUser) {
+    } else if (linkParameters.aclAsUser) {
       // Look further for the user, in user attribute tables or examples.
       const otherUsers = (await this.collectViewAsUsersFromUserAttributeTables())
         .concat(this.getExampleViewAsUsers());
@@ -2147,8 +2234,7 @@ export class GranularAccess implements GranularAccessForBundle {
       if (!dummyUser) {
         // Make sure the user is in the table or examples, otherwise we return no access.
         return { access: null, user: null };
-      }
-      else {
+      } else {
         let access = dummyUser.access || null;
         if (!access) {
           // In case the dummy user has no access to the document, check if the document
@@ -2168,8 +2254,7 @@ export class GranularAccess implements GranularAccessForBundle {
           },
         };
       }
-    }
-    else {
+    } else {
       return { access: null, user: null };
     }
   }
@@ -2187,7 +2272,7 @@ export class GranularAccess implements GranularAccessForBundle {
     }
     const na = cloneDeep(a);
     const [, , oldIds, bulkColValues] = na;
-    const mask = oldIds.map((id, idx) => rowIds.has(id) ? idx : false).filter(v => v !== false) as number[];
+    const mask = oldIds.map((id, idx) => rowIds.has(id) ? idx : false).filter(v => v !== false);
     this._removeRowsAt(mask, oldIds, bulkColValues);
     if (oldIds.length === 0) { return null; }
     return na;
@@ -2374,8 +2459,7 @@ export class GranularAccess implements GranularAccessForBundle {
       // replaceRuler logic avoids updating rules between paired changes of resources and rules.
       if (actionHasRuleChange(docAction)) {
         replaceRuler = true;
-      }
-      else if (replaceRuler) {
+      } else if (replaceRuler) {
         ruler = new Ruler(this);
         await ruler.update(metaDocData);
         replaceRuler = false;
@@ -2407,12 +2491,10 @@ export class GranularAccess implements GranularAccessForBundle {
     if (access === "deny") {
       // Filter out this action entirely.
       return [];
-    }
-    else if (access === "allow") {
+    } else if (access === "allow") {
       // Retain this action entirely.
       return [action];
-    }
-    else if (access === "mixedColumns") {
+    } else if (access === "mixedColumns") {
       // Retain some or all columns entirely.
       const act = this._pruneColumns(action, permInfo, tableId, accessCheck);
       return act ? [act] : [];
@@ -2467,23 +2549,19 @@ export class GranularAccess implements GranularAccessForBundle {
       // Granular access rules don't apply to metadata directly, instead there
       // is a process of censorship (see later in this method).
       results = [action];
-    }
-    else {
+    } else {
       const permInfo = await this._getStepAccess(cursor);
       const tableAccess = permInfo.getTableAccess(tableId);
       const access = this.getReadPermission(tableAccess);
       const readAccessCheck = this._readAccessCheck(cursor.docSession);
       if (access === "deny") {
         // filter out this data.
-      }
-      else if (access === "allow") {
+      } else if (access === "allow") {
         results.push(action);
-      }
-      else if (access === "mixedColumns") {
+      } else if (access === "mixedColumns") {
         const act = this._pruneColumns(action, permInfo, tableId, readAccessCheck);
         if (act) { results.push(act); }
-      }
-      else {
+      } else {
         // The remainder is the mixed condition.
         for (const act of await this._pruneRows(cursor)) {
           const prunedAct = this._pruneColumns(act, permInfo, tableId, readAccessCheck);
@@ -2495,8 +2573,7 @@ export class GranularAccess implements GranularAccessForBundle {
     for (const act of results) {
       if (STRUCTURAL_TABLES.has(getTableId(act)) && isDataAction(act)) {
         await this._filterOutgoingStructuralTables(cursor, act, secondPass);
-      }
-      else {
+      } else {
         secondPass.push(act);
       }
     }
@@ -2553,7 +2630,7 @@ export class GranularAccess implements GranularAccessForBundle {
     const tableId = getTableId(action);
     const permInfo = await this._getStepAccess(cursor);
     const tableAccess = permInfo.getTableAccess(tableId);
-    const access = accessCheck.get(tableAccess);
+    const access = accessCheck.get(this._focusUpdateMemos(action, tableAccess, permInfo, tableId));
     if (access === "allow") { return; }
     if (access === "mixed") {
       // Deal with row-level access for the mixed condition.
@@ -2667,8 +2744,7 @@ export class GranularAccess implements GranularAccessForBundle {
     try {
       await this._assertSchemaAccess(docSession);
       return docActions;
-    }
-    catch (e: unknown) {
+    } catch (e: unknown) {
       if (e instanceof ErrorWithCode && e.code === "ACL_DENY") {
         return docActions.filter((a) => {
           const tableId = getTableId(a);
@@ -2731,8 +2807,13 @@ export class GranularAccess implements GranularAccessForBundle {
         if (this._activeBundle?.options?.attachment) {
           return dummyAccessCheck;
         }
-        // Users cannot take actions on _grist_Attachments through the regular
-        // action interface.
+        // Renaming is the one change users may make here, since the attachment editor
+        // offers it. Check it like any other update, so rules still have their say.
+        if (isAttachmentRenameAction(a)) {
+          return accessChecks[severity].update;
+        }
+        // Users cannot take any other action on _grist_Attachments through the
+        // regular action interface.
         throw new Error("_grist_Attachments modification is not allowed");
       }
       // Actions on any metadata table currently require the schemaEdit flag.
@@ -2742,20 +2823,24 @@ export class GranularAccess implements GranularAccessForBundle {
       // Another exception: ensure owners always have full access to ACL tables, so they
       // can change rules and don't get stuck.
       if (isAclTable(tableId) && await this.isOwner(docSession)) {
+        this._assertCanChangeRules(docSession, true);
+        return dummyAccessCheck;
+      }
+      // Webhook management writes _grist_Triggers. The `webhook` option waives the schema-edit
+      // check for these writes, so they can be made with the doc:webhooks scope instead of the
+      // broad doc.schema:write. The webhook API routes authorize the caller first (owner access,
+      // or a valid unsubscribe key on the deprecated unsubscribe route).
+      if (tableId === "_grist_Triggers" && this._activeBundle?.options?.webhook) {
         return dummyAccessCheck;
       }
       return accessChecks[severity].schemaEdit;
-    }
-    else if (a[0] === "UpdateRecord" || a[0] === "BulkUpdateRecord") {
+    } else if (a[0] === "UpdateRecord" || a[0] === "BulkUpdateRecord") {
       return accessChecks[severity].update;
-    }
-    else if (a[0] === "RemoveRecord" || a[0] === "BulkRemoveRecord") {
+    } else if (a[0] === "RemoveRecord" || a[0] === "BulkRemoveRecord") {
       return accessChecks[severity].delete;
-    }
-    else if (a[0] === "AddRecord" || a[0] === "BulkAddRecord") {
+    } else if (a[0] === "AddRecord" || a[0] === "BulkAddRecord") {
       return accessChecks[severity].create;
-    }
-    else {
+    } else {
       return accessChecks[severity].schemaEdit;
     }
   }
@@ -2773,7 +2858,7 @@ export class GranularAccess implements GranularAccessForBundle {
 
     // Now remove all action that modify cell metadata from after.
     // We will use the patch to reconstruct the cell metadata.
-    const result = after.filter(action => !isCellDataAction(action));
+    const result: DocAction[] = after.filter(action => !isCellDataAction(action));
 
     // Prepare checker, we need to use checker from the last step.
     const cursor = {
@@ -2985,8 +3070,7 @@ class RecordEditor implements InfoEditor {
     if (this.optional && !(colId in this._data)) { return this; }
     if (this._bulk) {
       (this._data as BulkColValues)[colId][this.index] = val;
-    }
-    else {
+    } else {
       (this._data as ColValues)[colId] = val;
     }
     return this;
@@ -3192,8 +3276,7 @@ export class CensorshipInfo {
       const tableAccess = permInfo.getTableAccess(tableId);
       if (tableAccess.perms.read === "deny") {
         this.censoredTables.add(tableRef);
-      }
-      else if (tableAccess.perms.read === "allow") {
+      } else if (tableAccess.perms.read === "allow") {
         uncensoredTables.add(tableRef);
       }
     }
@@ -3295,7 +3378,7 @@ export class CensorshipInfo {
 
   public filter(a: DataAction) {
     const tableId = getTableId(a);
-    if (["_grist_ACLResources", "_grist_ACLRules", "_grist_Shares"].includes(tableId)) {
+    if (["_grist_ACLResources", "_grist_ACLRules", "_grist_Shares", "_grist_Syncs"].includes(tableId)) {
       if (!this._canViewACLs && a[0] === "TableData") {
         a[2] = [];
         a[3] = {};
@@ -3321,13 +3404,13 @@ export class CensorshipInfo {
 function getCensorMethod(tableId: string): (rec: RecordEditor) => void {
   switch (tableId) {
     case "_grist_Tables":
-      return rec => rec.set("tableId", "");
+      return rec => rec.set("tableId", "").set("options", "");
     case "_grist_Views":
       return rec => rec.set("name", "");
     case "_grist_Views_section":
       return rec => rec.set("title", "").set("tableRef", 0);
     case "_grist_Tables_column":
-      return rec => rec.set("label", "").set("colId", "").set("widgetOptions", "")
+      return rec => rec.set("label", "").set("colId", "").set("widgetOptions", "").set("options", "")
         .set("formula", "").set("type", "Any").set("parentId", 0);
     case "_grist_Views_section_field":
       return rec => rec.set("widgetOptions", "").set("filter", "").set("parentId", 0);
@@ -3338,13 +3421,16 @@ function getCensorMethod(tableId: string): (rec: RecordEditor) => void {
   }
 }
 
+// Returns true as soon as some action satisfies `check`, descending into
+// ApplyDocActions/ApplyUndoActions groups.
 function scanActionsRecursively<T extends DocAction | UserAction>(actions: T[],
   check: (action: T) => boolean): boolean {
   for (const a of actions) {
     if (a[0] === "ApplyUndoActions" || a[0] === "ApplyDocActions") {
-      return scanActionsRecursively(a[1] as T[], check);
+      if (scanActionsRecursively(a[1] as T[], check)) { return true; }
+    } else {
+      if (check(a)) { return true; }
     }
-    if (check(a)) { return true; }
   }
   return false;
 }
@@ -3432,8 +3518,7 @@ export function filterColValues(action: DataAction,
     const peers = parts.get(mergedKey);
     if (!peers) {
       parts.set(mergedKey, [action[0], action[1], [rowIds[idx]], values]);
-    }
-    else {
+    } else {
       peers[2].push(rowIds[idx]);
       for (const key of keys) {
         peers[3][key].push(values[key][0]);
@@ -3528,4 +3613,5 @@ export class PseudoDocSession extends OptDocSession {
   public get userId() { return this._userData.id; }
   public get userIsAuthorized() { return !this._userData.anonymous; }
   public get fullUser() { return this._userData; }
+  public get credential() { return undefined; }
 }

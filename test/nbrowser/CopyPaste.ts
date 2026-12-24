@@ -184,7 +184,7 @@ describe("CopyPaste", function() {
     await driver.findWait(".test-settings-locale-autocomplete", 500).click();
     await driver.sendKeys("Germany", Key.ENTER);
     await gu.waitForServer();
-    await driver.navigate().back();
+    await gu.goBack();
 
     // Same data, just formatted differently
     // Currency sign has moved to the end
@@ -596,6 +596,7 @@ async function checkGridCells(expected: string[]) {
 async function paste(cb: gu.IClipboard) {
   // Click the first cell rather than the column header so that it doesn't try renaming the column
   await gu.getCell({ col: "Parsed", rowNum: 1 }).click();
+  await gu.waitAppFocus();
   await cb.paste();
   await gu.waitForServer();
   await gu.checkForErrors();
@@ -604,6 +605,7 @@ async function paste(cb: gu.IClipboard) {
 // Copy the contents of fromCol into the Parsed column
 async function copy(cb: gu.IClipboard, fromCol: "Text" | "Parsed") {
   await gu.getColumnHeader({ col: fromCol }).click();
+  await gu.waitAppFocus();
   await cb.copy();
   await paste(cb);
 }
@@ -689,8 +691,7 @@ async function copyTestData(cb: gu.IClipboard) {
       sel.addRange(range);
     `);
     await cb.copy();
-  }
-  finally {
+  } finally {
     await serving?.shutdown();
   }
 }

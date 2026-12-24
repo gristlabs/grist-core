@@ -1,6 +1,6 @@
 import { ApiError } from "app/common/ApiError";
 import { OpenDocMode } from "app/common/DocListAPI";
-import { ErrorWithCode } from "app/common/ErrorWithCode";
+import { ErrorWithCode, readOnlyError } from "app/common/ErrorWithCode";
 import { ActivationState } from "app/common/gristUrls";
 import { FullUser, UserProfile } from "app/common/LoginSessionAPI";
 import { canEdit, canView, getWeakestRole } from "app/common/roles";
@@ -8,18 +8,29 @@ import { UserOptions } from "app/common/UserAPI";
 import { User } from "app/gen-server/entity/User";
 import { HomeDBManager } from "app/gen-server/lib/homedb/HomeDBManager";
 import { DocAuthResult, HomeDBAuth } from "app/gen-server/lib/homedb/Interfaces";
-import { AccessTokenInfo } from "app/server/lib/AccessTokens";
-import { forceSessionChange, getSessionProfiles, getSessionUser, getSignInStatus, linkOrgWithEmail, SessionObj,
-  SessionUserObj, SignInStatus } from "app/server/lib/BrowserSession";
+import { assertAccessTokenMatchesReqRoute } from "app/server/lib/AccessTokenCredential";
+import { createAccessTokenCredential } from "app/server/lib/accessTokenFactory";
+import { AuthCredential } from "app/server/lib/AuthCredential";
+import { AuthSession } from "app/server/lib/AuthSession";
+import {
+  forceSessionChange, generateAltSessionID, getSessionProfiles,
+  getSessionUser, getSignInStatus, linkOrgWithEmail, SessionObj, SessionUserObj, SignInStatus,
+} from "app/server/lib/BrowserSession";
 import { expressWrap } from "app/server/lib/expressWrap";
 import { RequestWithOrg } from "app/server/lib/extractOrg";
 import { GristServer } from "app/server/lib/GristServer";
 import { COOKIE_MAX_AGE,
   cookieName as sessionCookieName, getAllowedOrgForSessionID, getCookieDomain } from "app/server/lib/gristSessions";
-import { makeId } from "app/server/lib/idUtils";
+import { getBootKey } from "app/server/lib/gristSettings";
 import log from "app/server/lib/log";
 import { IPermitStore, Permit } from "app/server/lib/Permit";
-import { allowHost, buildXForwardedForHeader, getOriginUrl, optStringParam } from "app/server/lib/requestUtils";
+import {
+  allowHost,
+  buildXForwardedForHeader,
+  getOriginUrl,
+  optStringParam,
+  toCommaSeparatedString,
+} from "app/server/lib/requestUtils";
 
 import { IncomingMessage } from "http";
 
@@ -33,15 +44,25 @@ export interface RequestWithLogin extends Request {
   org?: string;
   isCustomHost?: boolean;  // when set, the request's domain is a recognized custom host linked
   // with the specified org.
+
+  // Fields fullUser, userId, user answer "who is this request permitted to act as", except for
+  // requests with restrictions (like AccessTokens or oauth), where they are set to anonymous. In
+  // new code, prefer authSession.credential for access checks, and authSession.identifiedUser for
+  // attribution.
   fullUser?: FullUser;
   users?: UserProfile[];
   userId?: number;
   user?: User;
   userIsAuthorized?: boolean;   // If userId is for "anonymous", this will be false.
+
+  // New code should use authSession: its .credential field holds for identity and permissions for
+  // a request with restrictions; and .identifiedUser holds the user for attribution purposes.
+  authSession?: AuthSession;
+
   docAuth?: DocAuthResult;      // For doc requests, the docId and the user's access level.
   specialPermit?: Permit;
-  accessToken?: AccessTokenInfo;
   altSessionId?: string;   // a session id for use in trigger formulas and granular access rules
+  isApiKeyAuth?: boolean;  // Whether the request was authenticated via API key.
   activation?: ActivationState;
 }
 
@@ -133,7 +154,7 @@ export function getRequestProfile(req: Request | IncomingMessage,
   return profile;
 }
 
-function setRequestUser(mreq: RequestWithLogin, dbManager: HomeDBAuth, user: User) {
+function setRequestUser(mreq: RequestWithLogin, dbManager: HomeDBAuth, user: User, credential?: AuthCredential) {
   mreq.user = user;
   mreq.userId = user.id;
   mreq.userIsAuthorized = (user.id !== dbManager.getAnonymousUserId());
@@ -152,6 +173,316 @@ function setRequestUser(mreq: RequestWithLogin, dbManager: HomeDBAuth, user: Use
   if (!mreq.users) {
     mreq.users = [fullUser];
   }
+  mreq.authSession = AuthSession.fromReq(mreq, credential);
+}
+
+/**
+ * Validate an API key from a request's Authorization header.
+ * Returns the authenticated User if a valid "Bearer <key>" is found.
+ * Returns undefined if no Authorization header or not a Bearer token (caller should try other auth).
+ * Throws ApiError if credentials are present but invalid (bad key, expired service account, etc).
+ *
+ * Used by both the REST API middleware (addRequestUser) and the WebSocket connection handler (Comm).
+ */
+export async function getApiKeyUser(
+  req: IncomingMessage,
+  dbManager: HomeDBAuth,
+): Promise<User | undefined> {
+  if (!req.headers?.authorization) {
+    return undefined;
+  }
+  // header needs to be of form "Bearer XXXXXXXXX" to apply
+  const parts = String(req.headers.authorization).split(" ");
+  if (parts[0] !== "Bearer") {
+    throw new ApiError("Bad request: unsupported Authorization scheme, expected 'Bearer'", 401);
+  }
+  const user = parts[1] ? await dbManager.getUserByKey(parts[1]) : undefined;
+  if (!user) {
+    throw new ApiError("Bad request: invalid API key", 401);
+  }
+  if (user.type === "service") {
+    const serviceAccount = (await dbManager.getServiceAccountByLoginWithOwner(user.loginEmail!))!;
+    if (serviceAccount.owner.disabledAt) {
+      throw new ApiError("Owner account is disabled", 403);
+    }
+    if (!serviceAccount.isActive()) {
+      throw new ApiError("Service Account has expired", 401);
+    }
+  }
+  // We forbid the anonymous user from presenting an API key. That saves us
+  // having to think through the consequences of authorized access to the
+  // anonymous user's profile via the API (e.g. how should the API key be managed).
+  if (user.id === dbManager.getAnonymousUserId()) {
+    throw new ApiError("Credentials cannot be presented for the anonymous user account via API key", 401);
+  }
+  return user;
+}
+
+/**
+ * Resolve a User from a session profile.
+ * Returns the matching User if the profile has an email, or the anonymous user otherwise.
+ */
+async function getUserFromProfile(
+  dbManager: HomeDBAuth,
+  profile: UserProfile | null,
+  userOptions?: UserOptions,
+): Promise<User> {
+  if (!profile?.email) {
+    return dbManager.getAnonymousUser();
+  }
+  return await dbManager.getUserByLoginWithRetry(profile.email, { profile, userOptions });
+}
+
+/**
+ * Result of resolving a user's identity from a request.
+ * Used by both REST (addRequestUser) and WebSocket (Comm) auth paths.
+ */
+export interface IdentityResult {
+  user: User;                      // The resolved user (or anonymous)
+  credential?: AuthCredential;
+  specialPermit?: Permit;          // Set if permit header was used
+  hasApiKey: boolean;              // Whether API key was used (for telemetry)
+  // True when the user presented explicit credentials (API key, boot key, permit,
+  // access token). False for ambient browser-based auth (session cookie, forward-auth
+  // header) and anonymous. Used by REST middleware for CSRF protection: mutating
+  // requests without explicit credentials must include a CORS-triggering header
+  // (X-Requested-With or Content-Type: application/json) to guard against
+  // cross-site form submissions that the browser would send with session cookies.
+  explicitAuth: boolean;
+}
+
+/**
+ * Shared auth resolution for both REST and WebSocket paths.
+ * Priority: access token, API key, boot key, permit, override profile,
+ * session profile, anonymous fallback.
+ *
+ * Each method either succeeds (returns immediately) or fails (throws).
+ * Once a method claims the request, later methods are not consulted.
+ *
+ * Throws ApiError on auth failures (bad key, invalid permit, etc.).
+ * Branches returning a real user leave user.disabledAt to callers' own policies;
+ * branches returning the anonymous user plus a credential must check it themselves.
+ */
+export async function resolveIdentity(
+  req: IncomingMessage | Request,
+  dbManager: HomeDBAuth,
+  options: {
+    gristServer: GristServer;
+    permitStore: IPermitStore;
+    overrideProfile?: (req: IncomingMessage) => Promise<UserProfile | null | undefined>;
+    getSessionProfile?: () => Promise<{
+      profile: UserProfile | null;
+      userOptions?: UserOptions;
+    }>;
+  },
+): Promise<IdentityResult> {
+  // Access token via ?auth query parameter.
+  const authParam = req.url ? URL.parse(req.url, "http://localhost")?.searchParams.get("auth") : undefined;
+  if (authParam) {
+    const tokens = options.gristServer.getAccessTokens();
+    const accessToken = await tokens.verify(authParam);
+    // Throws if the access token is only valid on a different route
+    assertAccessTokenMatchesReqRoute(accessToken, req);
+
+    const user = await dbManager.getUser(accessToken.userId);
+    if (!user) { throw new ApiError("Bad request: invalid auth param", 401); }
+
+    // This branch returns the anonymous user, so disabledAt checks elsewhere won't work correctly. Check here instead.
+    if (user.disabledAt) { throw new ApiError("User is disabled", 403); }
+
+    // Exact credential type can vary based on values set in the token (e.g. `oauth`)
+    const credential = createAccessTokenCredential(dbManager.makeFullUser(user), accessToken);
+
+    return {
+      user: dbManager.getAnonymousUser(),
+      credential,
+      hasApiKey: false,
+      // Set explicitAuth: false. This identity uses the anonymous user, and the
+      // request still picks up altSessionId from the session cookie, which could affect
+      // access rules.
+      // The CSRF check guards against a cross-site form making that request
+      explicitAuth: false,
+    };
+  }
+
+  // OAuth access token (Bearer header).
+  const oauthCredentialPromise = options.gristServer.getOAuthValidator()?.getCredential(req);
+  if (oauthCredentialPromise) {
+    // OAuth tokens don't set a userId to avoid authenticating across all endpoints by default.
+    // Instead, they get a restricted credential. See AuthCredential.ts for how to elevate access
+    // safely from anonymous to the real user.
+    return {
+      user: dbManager.getAnonymousUser(),
+      credential: await oauthCredentialPromise,
+      hasApiKey: true,      // Treat oauth as API requests for purposes of throttling and logging.
+      explicitAuth: true,
+    };
+  }
+
+  // API key (Bearer header).
+  const apiKeyUser = await getApiKeyUser(req, dbManager);
+  if (apiKeyUser) {
+    return { user: apiKeyUser, hasApiKey: true, explicitAuth: true };
+  }
+
+  // Boot key (x-boot-key header).
+  if (req.headers?.["x-boot-key"]) {
+    const reqBootKey = String(req.headers["x-boot-key"]);
+    const bootKey = getBootKey();
+    if (bootKey?.value !== reqBootKey) {
+      throw new ApiError("Bad request: invalid Boot key", 401);
+    }
+    const admin = options.gristServer.getInstallAdmin();
+    const user = await admin.getAdminUser();
+    if (!user) {
+      throw new ApiError("No admin user available", 500);
+    }
+    return { user, hasApiKey: false, explicitAuth: true };
+  }
+
+  // Special permission header for internal housekeeping tasks.
+  if (req.headers?.permit) {
+    const permitKey = String(req.headers.permit);
+    let permit: Permit | null;
+    try {
+      permit = await options.permitStore.getPermit(permitKey);
+    } catch (err) {
+      log.error(`problem reading permit: ${err}`);
+      throw new ApiError("Bad request: permit could not be read", 401);
+    }
+    if (!permit) {
+      throw new ApiError("Bad request: unknown permit", 401);
+    }
+    return {
+      user: dbManager.getAnonymousUser(),
+      specialPermit: permit,
+      hasApiKey: false,
+      explicitAuth: true,
+    };
+  }
+
+  // Override profile (e.g. forward-auth header).
+  if (options.overrideProfile) {
+    const candidateProfile = await options.overrideProfile(req);
+    if (candidateProfile !== undefined) {
+      if (candidateProfile) {
+        const user = await getUserFromProfile(dbManager, candidateProfile);
+        return { user, hasApiKey: false, explicitAuth: false };
+      }
+      // null means explicitly anonymous, skip session.
+      return { user: dbManager.getAnonymousUser(), hasApiKey: false, explicitAuth: false };
+    }
+  }
+
+  // Session profile.
+  if (options.getSessionProfile) {
+    const { profile, userOptions } = await options.getSessionProfile();
+    if (profile) {
+      const user = await getUserFromProfile(dbManager, profile, userOptions);
+      return { user, hasApiKey: false, explicitAuth: false };
+    }
+  }
+
+  // Anonymous fallback.
+  return { user: dbManager.getAnonymousUser(), hasApiKey: false, explicitAuth: false };
+}
+
+/**
+ * Extract a session profile from the Express session for the current request.
+ * Handles custom-domain sessionID validation, profile-to-org linking,
+ * and cookie maxAge bookkeeping.
+ *
+ * Side effects: sets mreq.users and may mutate session state (cookie maxAge, orgToUser).
+ * Returns `{ profile, userOptions, customHostSession }`.
+ * Throws ApiError on session-hijack detection.
+ */
+async function getExpressSessionProfile(
+  mreq: RequestWithLogin,
+  dbManager: HomeDBAuth,
+): Promise<{
+  profile: UserProfile | null;
+  userOptions?: UserOptions;
+  customHostSession: string;
+}> {
+  let customHostSession = "";
+  const session = mreq.session;
+  if (!(session?.users && session.users.length > 0 && mreq.org !== undefined)) {
+    return { profile: null, customHostSession };
+  }
+
+  // Prevent using custom-domain sessionID to authorize to a different domain, since
+  // custom-domain owner could hijack such sessions.
+  const allowedOrg = getAllowedOrgForSessionID(mreq.sessionID);
+  if (allowedOrg) {
+    if (allowHost(mreq, allowedOrg.host)) {
+      customHostSession = ` custom-host-match ${allowedOrg.host}`;
+    } else {
+      // We need an exception for internal forwarding from home server to doc-workers. These use
+      // internal hostnames, so we can't expect a custom domain. These requests do include an
+      // Organization header, which we'll use to grant the exception, but security issues remain.
+      // TODO Issue 1: an attacker can use a custom-domain request to get an API key, which is an
+      // open door to all orgs accessible by this user.
+      // TODO Issue 2: Organization header is easy for an attacker (who has stolen a session
+      // cookie) to include too; it does nothing to prove that the request is internal.
+      const org = mreq.header("organization");
+      if (org && org === allowedOrg.org) {
+        customHostSession = ` custom-host-fwd ${org}`;
+      } else {
+        // Log error and fail.
+        log.warn("Auth[%s]: sessionID for host %s org %s; wrong for host %s org %s", mreq.method,
+          allowedOrg.host, allowedOrg.org, mreq.get("host"), mreq.org);
+        throw new ApiError("Bad request: invalid session ID", 403);
+      }
+    }
+  }
+
+  mreq.users = getSessionProfiles(session);
+
+  // If we haven't set a maxAge yet, set it now.
+  if (session?.cookie && !session.cookie.maxAge) {
+    if (COOKIE_MAX_AGE !== null) {
+      session.cookie.maxAge = COOKIE_MAX_AGE;
+      forceSessionChange(session);
+    }
+  }
+
+  // See if we have a profile linked with the active organization already.
+  // TODO: implement userSelector for rest API, to allow "sticky" user selection on pages.
+  let sessionUser: SessionUserObj | null = getSessionUser(session, mreq.org,
+    optStringParam(mreq.query.user, "user") || "");
+
+  if (!sessionUser) {
+    // No profile linked yet, so let's elect one.
+    // Choose a profile that is no worse than the others available.
+    const option = await dbManager.getBestUserForOrg(mreq.users, mreq.org);
+    if (option) {
+      // Modify request session object to link the current org with our choice of
+      // profile.  Express-session will save this change.
+      sessionUser = linkOrgWithEmail(session, option.email, mreq.org);
+    } else {
+      // No profile has access to this org.  We could choose to
+      // link no profile, in which case user will end up
+      // immediately presented with a sign-in page, or choose to
+      // link an arbitrary profile (say, the first one the user
+      // logged in as), in which case user will end up with a
+      // friendlier page explaining the situation and offering to
+      // add an account to resolve it.  We go ahead and pick an
+      // arbitrary profile.
+      sessionUser = session.users[0];
+      if (!session.orgToUser) { throw new Error("Session misconfigured"); }
+      // Express-session will save this change.
+      session.orgToUser[mreq.org] = 0;
+    }
+  }
+
+  const profile = sessionUser?.profile ?? null;
+  const userOptions: UserOptions = {};
+  if (profile?.loginMethod === "Email + Password") {
+    // Link the session authSubject, if present, to the user. This has no effect
+    // if the user already has an authSubject set in the db.
+    userOptions.authSubject = sessionUser?.authSubject;
+  }
+  return { profile, userOptions, customHostSession };
 }
 
 /**
@@ -173,102 +504,59 @@ export async function addRequestUser(
   req: Request, res: Response, next: NextFunction,
 ) {
   const mreq = req as RequestWithLogin;
-  let profile: UserProfile | undefined;
 
-  // We support multiple method of authentication. This flag gets set once
-  // we need not try any more. Specifically, it is used to avoid processing
-  // anything else after setting an access token, for simplicity in reasoning
-  // about this case.
-  let authDone: boolean = false;
-
-  let hasApiKey: boolean = false;
-
-  // Support providing an access token via an `auth` query parameter.
-  // This is useful for letting the browser load assets like image
-  // attachments.
-  const auth = optStringParam(mreq.query.auth, "auth");
-  if (auth) {
-    const tokens = options.gristServer.getAccessTokens();
-    const token = await tokens.verify(auth);
-    mreq.accessToken = token;
-    // Once an accessToken is supplied, we don't consider anything else.
-    // User is treated as anonymous apart from having an accessToken.
-    authDone = true;
+  // This function may be called multiple times for the same request (e.g. by the setup gate
+  // and then again by the user ID middleware). Skip if we've already resolved the identity.
+  if (mreq.userId !== undefined) {
+    return next();
   }
 
-  // Now, check for an apiKey
-  if (!authDone && mreq.headers?.authorization) {
-    // header needs to be of form "Bearer XXXXXXXXX" to apply
-    const parts = String(mreq.headers.authorization).split(" ");
-    if (parts[0] === "Bearer") {
-      const user = parts[1] ? await dbManager.getUserByKey(parts[1]) : undefined;
-      if (!user) {
-        return res.status(401).send("Bad request: invalid API key");
-      }
-      if (user.type === "service") {
-        const serviceAccount = (await dbManager.getServiceAccountByLoginWithOwner(user.loginEmail!))!;
-        if (serviceAccount.owner.disabledAt) {
-          return res.status(403).send("Owner account is disabled");
-        }
-        if (!serviceAccount.isActive()) {
-          return res.status(401).send("Service Account has expired");
-        }
-      }
-      if (user.id === dbManager.getAnonymousUserId()) {
-        // We forbid the anonymous user to present an api key.  That saves us
-        // having to think through the consequences of authorized access to the
-        // anonymous user's profile via the api (e.g. how should the api key be managed).
-        return res.status(401).send("Credentials cannot be presented for the anonymous user account via API key");
-      }
-      setRequestUser(mreq, dbManager, user);
-      hasApiKey = true;
+  // A bit of extra info we'll add to the "Auth" log message when this request passes the check
+  // for custom-host-specific sessionID.
+  let customHostSession = "";
+
+  const skipSession = options.skipSession;
+
+  // Resolve the user identity. Errors (invalid API key, expired token, etc.)
+  // propagate to Express's JSON error handler via expressWrap.
+  const identity = await resolveIdentity(mreq, dbManager, {
+    gristServer: options.gristServer,
+    permitStore,
+    overrideProfile: options.overrideProfile,
+    getSessionProfile: skipSession ? undefined : async () => {
+      const { customHostSession: chs, ...sessionResult } = await getExpressSessionProfile(mreq, dbManager);
+      customHostSession = chs;
+      return sessionResult;
+    },
+  });
+
+  // Give the request an altSessionId from its session, creating one if needed. Skip requests
+  // authenticated by an API key or a permit: no browser will ever present their session again,
+  // so the id would go unused while express-session persists a session for each of them.
+  if (!skipSession && !identity.hasApiKey && !identity.specialPermit) {
+    const session = mreq.session;
+    if (session && !session.altSessionId) {
+      generateAltSessionID(session);
     }
+    mreq.altSessionId = session?.altSessionId;
   }
 
-  // Check if we have a boot key. This is a fallback mechanism for an
-  // administrator to authenticate themselves by demonstrating access
-  // to the environment.
-  if (!authDone && mreq.headers?.["x-boot-key"]) {
-    const reqBootKey = String(mreq.headers["x-boot-key"]);
-    const bootKey = options.gristServer.getBootKey();
-    if (!bootKey || bootKey !== reqBootKey) {
-      return res.status(401).send("Bad request: invalid Boot key");
-    }
-    const admin = options.gristServer.getInstallAdmin();
-    const user = await admin.getAdminUser();
-    if (!user) {
-      return res.status(500).send("No admin user available");
-    }
-    setRequestUser(mreq, dbManager, user);
-    authDone = true;
-  }
+  // Set mreq fields from the identity result.
+  setRequestUser(mreq, dbManager, identity.user, identity.credential);
+  if (identity.specialPermit) { mreq.specialPermit = identity.specialPermit; }
+  if (identity.hasApiKey) { mreq.isApiKeyAuth = true; }
 
-  // Special permission header for internal housekeeping tasks
-  if (!authDone && mreq.headers?.permit) {
-    const permitKey = String(mreq.headers.permit);
-    try {
-      const permit = await permitStore.getPermit(permitKey);
-      if (!permit) { return res.status(401).send("Bad request: unknown permit"); }
-      setRequestUser(mreq, dbManager, dbManager.getAnonymousUser());
-      mreq.specialPermit = permit;
-    }
-    catch (err) {
-      log.error(`problem reading permit: ${err}`);
-      return res.status(401).send("Bad request: permit could not be read");
-    }
-  }
-
-  // If we haven't already been authenticated, and this is not a GET/HEAD/OPTIONS, then
-  // require a header that would trigger a CORS pre-flight request, either:
+  // When the user was NOT authenticated by explicit credentials (API key, boot key,
+  // permit, or access token), require mutating requests to include a header that would
+  // trigger a CORS pre-flight request. This guards against cross-site form submissions
+  // where the browser would automatically include the session cookie. Accepted headers:
   //   - X-Requested-With: XMLHttpRequest
   //       - https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#use-of-custom-request-headers
   //       - https://markitzeroday.com/x-requested-with/cors/2017/06/29/csrf-mitigation-for-ajax-requests.html
   //   - Content-Type: application/json
   //       - https://www.directdefense.com/csrf-in-the-age-of-json/
-  // This is trivial for legitimate web clients to do, and an obstacle to
-  // nefarious ones.
   if (
-    !mreq.userId &&
+    !identity.explicitAuth &&
     !(mreq.xhr || mreq.get("content-type") === "application/json") &&
     !["GET", "HEAD", "OPTIONS"].includes(mreq.method)
   ) {
@@ -276,137 +564,6 @@ export async function addRequestUser(
       error: "Unauthenticated requests require one of the headers" +
         "'Content-Type: application/json' or 'X-Requested-With: XMLHttpRequest'",
     });
-  }
-
-  // For some configurations, the user profile can be determined from the request.
-  // If this is the case, we won't use session information.
-  let skipSession: boolean = options.skipSession || authDone;
-  if (!authDone && !mreq.userId) {
-    const candidateProfile = await options.overrideProfile?.(mreq);
-    if (candidateProfile !== undefined) {
-      // Either a valid or a null profile tells us that another login system determined the user,
-      // and that we should skip sessions.
-      skipSession = true;
-      if (candidateProfile) {
-        profile = candidateProfile;
-        const user = await dbManager.getUserByLoginWithRetry(profile.email, { profile });
-        if (user) {
-          setRequestUser(mreq, dbManager, user);
-        }
-      }
-    }
-  }
-
-  // A bit of extra info we'll add to the "Auth" log message when this request passes the check
-  // for custom-host-specific sessionID.
-  let customHostSession = "";
-
-  if (!authDone && !skipSession) {
-    // If we haven't selected a user by other means, and have profiles available in the
-    // session, then select a user based on those profiles.
-    const session = mreq.session;
-    if (session && !session.altSessionId) {
-      // Create a default alternative session id for use in documents.
-      session.altSessionId = makeId();
-      forceSessionChange(session);
-    }
-    mreq.altSessionId = session?.altSessionId;
-    if (!mreq.userId && session?.users && session.users.length > 0 &&
-      mreq.org !== undefined) {
-      // Prevent using custom-domain sessionID to authorize to a different domain, since
-      // custom-domain owner could hijack such sessions.
-      const allowedOrg = getAllowedOrgForSessionID(mreq.sessionID);
-      if (allowedOrg) {
-        if (allowHost(req, allowedOrg.host)) {
-          customHostSession = ` custom-host-match ${allowedOrg.host}`;
-        }
-        else {
-          // We need an exception for internal forwarding from home server to doc-workers. These use
-          // internal hostnames, so we can't expect a custom domain. These requests do include an
-          // Organization header, which we'll use to grant the exception, but security issues remain.
-          // TODO Issue 1: an attacker can use a custom-domain request to get an API key, which is an
-          // open door to all orgs accessible by this user.
-          // TODO Issue 2: Organization header is easy for an attacker (who has stolen a session
-          // cookie) to include too; it does nothing to prove that the request is internal.
-          const org = req.header("organization");
-          if (org && org === allowedOrg.org) {
-            customHostSession = ` custom-host-fwd ${org}`;
-          }
-          else {
-            // Log error and fail.
-            log.warn("Auth[%s]: sessionID for host %s org %s; wrong for host %s org %s", mreq.method,
-              allowedOrg.host, allowedOrg.org, mreq.get("host"), mreq.org);
-            return res.status(403).send("Bad request: invalid session ID");
-          }
-        }
-      }
-
-      mreq.users = getSessionProfiles(session);
-
-      // If we haven't set a maxAge yet, set it now.
-      if (session?.cookie && !session.cookie.maxAge) {
-        if (COOKIE_MAX_AGE !== null) {
-          session.cookie.maxAge = COOKIE_MAX_AGE;
-          forceSessionChange(session);
-        }
-      }
-
-      // See if we have a profile linked with the active organization already.
-      // TODO: implement userSelector for rest API, to allow "sticky" user selection on pages.
-      let sessionUser: SessionUserObj | null = getSessionUser(session, mreq.org,
-        optStringParam(mreq.query.user, "user") || "");
-
-      if (!sessionUser) {
-        // No profile linked yet, so let's elect one.
-        // Choose a profile that is no worse than the others available.
-        const option = await dbManager.getBestUserForOrg(mreq.users, mreq.org);
-        if (option) {
-          // Modify request session object to link the current org with our choice of
-          // profile.  Express-session will save this change.
-          sessionUser = linkOrgWithEmail(session, option.email, mreq.org);
-          const userOptions: UserOptions = {};
-          if (sessionUser?.profile?.loginMethod === "Email + Password") {
-            // Link the session authSubject, if present, to the user. This has no effect
-            // if the user already has an authSubject set in the db.
-            userOptions.authSubject = sessionUser.authSubject;
-          }
-          // In this special case of initially linking a profile, we need to look up the user's info.
-          const user = await dbManager.getUserByLogin(option.email, { userOptions });
-          setRequestUser(mreq, dbManager, user);
-        }
-        else {
-          // No profile has access to this org.  We could choose to
-          // link no profile, in which case user will end up
-          // immediately presented with a sign-in page, or choose to
-          // link an arbitrary profile (say, the first one the user
-          // logged in as), in which case user will end up with a
-          // friendlier page explaining the situation and offering to
-          // add an account to resolve it.  We go ahead and pick an
-          // arbitrary profile.
-          sessionUser = session.users[0];
-          if (!session.orgToUser) { throw new Error("Session misconfigured"); }
-          // Express-session will save this change.
-          session.orgToUser[mreq.org] = 0;
-        }
-      }
-
-      profile = sessionUser?.profile ?? undefined;
-
-      // If we haven't computed a userId yet, check for one using an email address in the profile.
-      // A user record will be created automatically for emails we've never seen before.
-      if (profile && !mreq.userId) {
-        const userOptions: UserOptions = {};
-        if (profile?.loginMethod === "Email + Password") {
-          // Link the session authSubject, if present, to the user. This has no effect
-          // if the user already has an authSubject set in the db.
-          userOptions.authSubject = sessionUser.authSubject;
-        }
-        const user = await dbManager.getUserByLoginWithRetry(profile.email, { profile, userOptions });
-        if (user) {
-          setRequestUser(mreq, dbManager, user);
-        }
-      }
-    }
   }
 
   // Disabled users get no rights, not even public pages. Almost
@@ -425,39 +582,38 @@ export async function addRequestUser(
     );
 
     if (!isSessionGetRequest) {
-      throw new ApiError("User is disabled", 403);
+      throw new ApiError(mreq.t("access.userDisabled", {
+        reason: mreq.user.disabledReason || mreq.t("access.userDisabledReasonMissing"),
+      }), 403);
     }
   }
 
-  // If no userId has been found yet fall back on anonymous.
-  if (!mreq.userId) {
-    setRequestUser(mreq, dbManager, dbManager.getAnonymousUser());
-  }
-
   if (mreq.userId) {
-    if (mreq.user?.options?.locale) {
-      mreq.language = mreq.user.options.locale;
-      // This is a synchronous call (as it was configured with initImmediate: false).
+    const locale = mreq.authSession?.identifiedUser?.locale || mreq.user?.options?.locale;
+    if (locale) {
+      mreq.language = locale;
+      // This is a synchronous call (as it was configured with initAsync: false).
       mreq.i18n.changeLanguage(mreq.language).catch(() => {});
     }
   }
 
+  const identifiedUserId = mreq.authSession?.identifiedUser?.id || mreq.userId;
   const meta = {
     customHostSession,
     method: mreq.method,
     host: mreq.get("host"),
     path: mreq.path,
     org: mreq.org,
-    email: mreq.user?.loginEmail,
-    userId: mreq.userId,
+    email: mreq.authSession?.identifiedUser?.email || mreq.user?.loginEmail,
+    userId: identifiedUserId,
     altSessionId: mreq.altSessionId,
   };
   log.rawDebug(`Auth[${meta.method}]: ${meta.host} ${meta.path}`, meta);
-  if (hasApiKey) {
+  if (identity.hasApiKey) {
     options.gristServer.getTelemetry().logEvent(mreq, "apiUsage", {
       full: {
         method: mreq.method,
-        userId: mreq.userId,
+        userId: identifiedUserId,
         userAgent: mreq.headers["user-agent"],
       },
     });
@@ -486,8 +642,7 @@ export function redirectToLoginUnconditionally(
     const redirectUrl = new URL(getOriginUrl(req) + req.originalUrl);
     if (signUp) {
       return resp.redirect(await getSignUpRedirectUrl(req, redirectUrl));
-    }
-    else {
+    } else {
       return resp.redirect(await getLoginRedirectUrl(req, redirectUrl));
     }
   });
@@ -530,9 +685,8 @@ export function redirectToLogin(
 
       // In all other cases (including unknown org), redirect user to login or sign up.
       return redirectUnconditionally(req, resp, next);
-    }
-    catch (err) {
-      log.info("Authorizer failed to redirect", err.message);
+    } catch (err) {
+      log.warn("Authorizer failed to redirect", err.message);
       return resp.status(401).send(err.message);
     }
   });
@@ -542,49 +696,33 @@ export function redirectToLogin(
  * Sets mreq.docAuth if not yet set, and returns it.
  */
 export async function getOrSetDocAuth(
-  mreq: RequestWithLogin, dbManager: HomeDBManager,
-  gristServer: GristServer,
+  mreq: RequestWithLogin,
+  dbManager: HomeDBManager,
   urlId: string,
 ): Promise<DocAuthResult> {
   if (!mreq.docAuth) {
-    let effectiveUserId = getUserId(mreq);
-    if (mreq.specialPermit && mreq.userId === dbManager.getAnonymousUserId()) {
-      effectiveUserId = dbManager.getPreviewerUserId();
-    }
-
-    // A permit with a token gives us the userId associated with that token.
-    const tokenObj = mreq.accessToken;
-    if (tokenObj) {
-      effectiveUserId = tokenObj.userId;
-    }
-
-    mreq.docAuth = await dbManager.getDocAuthCached({ urlId, userId: effectiveUserId, org: mreq.org });
-
-    if (tokenObj) {
-      // Sanity check: does the current document match the document the token is
-      // for? If not, fail.
-      if (!mreq.docAuth.docId || mreq.docAuth.docId !== tokenObj.docId) {
-        throw new ApiError("token misuse", 401);
+    if (mreq.authSession?.credential) {
+      mreq.docAuth = await mreq.authSession.credential.docAuth(mreq, dbManager, urlId);
+    } else {
+      // It's OK to check specialPermit only in the "else", because resolveIdentity only sets
+      // specialPermit if no other credentials are in play.
+      let effectiveUserId = getUserId(mreq);
+      if (mreq.specialPermit && mreq.userId === dbManager.getAnonymousUserId()) {
+        effectiveUserId = dbManager.getPreviewerUserId();
       }
-      // Limit access to read-only if specified.
-      if (tokenObj.readOnly) {
-        mreq.docAuth = { ...mreq.docAuth, access: getWeakestRole("viewers", mreq.docAuth.access) };
-      }
-    }
 
-    // A permit with a user set to the anonymous user and linked to this document
-    // gets updated to full access.
-    if (mreq.specialPermit && mreq.userId === dbManager.getAnonymousUserId() &&
-      mreq.specialPermit.docId === mreq.docAuth.docId) {
-      mreq.docAuth = { ...mreq.docAuth, access: "owners" };
+      mreq.docAuth = await dbManager.getDocAuthCached({ urlId, userId: effectiveUserId, org: mreq.org });
+
+      // A permit with a user set to the anonymous user and linked to this document
+      // gets updated to full access, and is not refused when the document is held read-only,
+      // since permits are the server's own requests. Site deletion deletes documents this way.
+      if (mreq.specialPermit && mreq.userId === dbManager.getAnonymousUserId() &&
+        mreq.specialPermit.docId === mreq.docAuth.docId) {
+        mreq.docAuth = { ...mreq.docAuth, access: "owners", readOnlyReason: null };
+      }
     }
   }
   return mreq.docAuth;
-}
-
-export interface ResourceSummary {
-  kind: "doc";
-  id: string | number;
 }
 
 interface AssertAccessOptions {
@@ -596,6 +734,10 @@ interface AssertAccessOptions {
   // As above, but for disabled docs, which are normally otherwise
   // disallowed in all cases.
   allowDisabled?: boolean,
+  // Whether the request changes the document, which decides if it is refused while the
+  // document is held read-only. Defaults to asking for edit access, which is a fair guess
+  // for callers that have no more to say.
+  writes?: boolean,
 }
 
 export function assertAccess(
@@ -637,6 +779,12 @@ export function assertAccess(
   if (role === "owners" && docAuth.access !== "owners") {
     throw new ErrorWithCode("AUTH_NO_OWNER", "No owner access", details);
   }
+
+  // Writes fail here, with a clear error and no document loaded. Not the real enforcement:
+  // that is checkUserActions.
+  if ((options.writes ?? (role === "editors")) && docAuth.readOnlyReason) {
+    throw readOnlyError(details);
+  }
 }
 
 /**
@@ -644,32 +792,34 @@ export function assertAccess(
  * authentication.
  */
 export function getTransitiveHeaders(
-  req: Request,
+  // Express Request subclasses http.IncomingMessage, so this allows for Node HTTP requests + Express requests
+  req: IncomingMessage,
   { includeOrigin }: { includeOrigin: boolean },
 ): { [key: string]: string } {
-  const Authorization = req.get("Authorization");
-  const Cookie = req.get("Cookie");
-  const PermitHeader = req.get("Permit");
+  const Authorization = req.headers.authorization;
+  const Cookie = req.headers.cookie;
+  const PermitHeader = req.headers.permit;
   const Organization = (req as RequestWithOrg).org;
-  const XRequestedWith = req.get("X-Requested-With");
-  const UserAgent = req.get("User-Agent");
-  const Origin = req.get("Origin");  // Pass along the original Origin since it may
-  // play a role in granular access control.
+  const XRequestedWith = req.headers["x-requested-with"];
+  const UserAgent = req.headers["user-agent"];
+  // Pass along the original Origin since it may play a role in granular access control.
+  const Origin = req.headers.origin;
 
   const result: Record<string, string> = {
     ...(Authorization ? { Authorization } : undefined),
     ...(Cookie ? { Cookie } : undefined),
     ...(Organization ? { Organization } : undefined),
-    ...(PermitHeader ? { Permit: PermitHeader } : undefined),
-    ...(XRequestedWith ? { "X-Requested-With": XRequestedWith } : undefined),
+    ...(PermitHeader ? { Permit: toCommaSeparatedString(PermitHeader) } : undefined),
+    ...(XRequestedWith ? { "X-Requested-With": toCommaSeparatedString(XRequestedWith) } : undefined),
     ...(UserAgent ? { "User-Agent": UserAgent } : undefined),
     ...buildXForwardedForHeader(req),
     ...((includeOrigin && Origin) ? { Origin } : undefined),
   };
+
   const extraHeader = process.env.GRIST_FORWARD_AUTH_HEADER;
-  const extraHeaderValue = extraHeader && req.get(extraHeader);
+  const extraHeaderValue = extraHeader && req.headers[extraHeader.toLowerCase()];
   if (extraHeader && extraHeaderValue) {
-    result[extraHeader] = extraHeaderValue;
+    result[extraHeader] = toCommaSeparatedString(extraHeaderValue);
   }
   return result;
 }

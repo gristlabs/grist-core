@@ -2,16 +2,26 @@ import * as css from "app/client/components/FormRendererCss";
 import { bindMarkdown } from "app/client/components/Forms/styles";
 import { getBrowserGlobals } from "app/client/lib/browserGlobals";
 import { makeT } from "app/client/lib/localization";
-import { FormField } from "app/client/ui/FormAPI";
+import { FormField, FormOptionsSortOrder, getFormOptionsLimit } from "app/client/ui/FormAPI";
 import { dropdownWithSearch } from "app/client/ui/searchDropdown";
-import { isXSmallScreenObs } from "app/client/ui2018/cssVars";
+import { isXSmallScreenObs, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { confirmModal } from "app/client/ui2018/modals";
 import { toggleSwitch } from "app/client/ui2018/toggleSwitch";
 import { isAffirmative, isNumber } from "app/common/gutil";
 import { CellValue } from "app/plugin/GristData";
 
-import { Disposable, dom, DomContents, IAttrObj, makeTestId, MutableObsArray, obsArray, Observable } from "grainjs";
+import {
+  Disposable,
+  dom,
+  DomContents,
+  IAttrObj,
+  makeTestId,
+  MutableObsArray,
+  obsArray,
+  Observable,
+  styled,
+} from "grainjs";
 import { IPopupOptions, PopupControl } from "popweasel";
 
 const testId = makeTestId("test-form-");
@@ -179,15 +189,15 @@ class SubmitRenderer extends FormRenderer {
       css.submitButtons(
         css.resetButton(
           t("Reset"),
-          dom.attr("aria-disabled", use => use(this.context.disabled) ? "true" : "false"),
+          dom.attr("data-disabled", use => use(this.context.disabled) ? "true" : "false"),
           { type: "button" },
           dom.on("click", (event) => {
             if (this.context.disabled.get()) {
               return event.preventDefault();
             }
             return confirmModal(
-              "Are you sure you want to reset your form?",
-              "Reset",
+              t("Are you sure you want to reset your form?"),
+              t("Reset"),
               () => this.parent?.reset(),
             );
           }),
@@ -195,7 +205,11 @@ class SubmitRenderer extends FormRenderer {
         ),
         css.submitButton(
           dom("button",
-            dom.attr("aria-disabled", use => use(this.context.disabled) ? "true" : "false"),
+            // We could use aria-disabled here to, on paper, better expose the state to screen readers.
+            // But we don't on purpose, to prevent too much verbosity, as the submit button *always* gets disabled
+            // on form submission, while it is submitting. Since the text of the button changes when submitting,
+            // it's actually better to not expose it as aria-disabled in addition to the text change.
+            dom.attr("data-disabled", use => use(this.context.disabled) ? "true" : "false"),
             { type: "submit" },
             dom.domComputed((use) => {
               return use(this.context.disabled) ?
@@ -235,7 +249,7 @@ class FieldRenderer extends FormRenderer {
     const field = this.layoutNode.leaf ? this.context.fields[this.layoutNode.leaf] : null;
     if (!field) { throw new Error(); }
 
-    const Renderer = FieldRenderers[field.type as keyof typeof FieldRenderers] ?? TextRenderer;
+    const Renderer = FieldRenderers[field.type as keyof typeof FieldRenderers] ?? BaseTextRenderer;
     this.renderer = this.autoDispose(new Renderer(field, context));
   }
 
@@ -259,6 +273,7 @@ abstract class BaseFieldRenderer extends Disposable {
       this.label(),
       dom("div", this.input()),
       this.fieldDomAttributes(),
+      testId("field"),
     );
   }
 
@@ -270,7 +285,7 @@ abstract class BaseFieldRenderer extends Disposable {
     return this.name().replace(/\s+/g, "-");
   }
 
-  public label() {
+  public label(): HTMLElement {
     return dom("label",
       css.label.cls(""),
       css.label.cls("-required", Boolean(this.field.options.formRequired)),
@@ -309,7 +324,7 @@ abstract class BaseFieldRenderer extends Disposable {
   }
 }
 
-class TextRenderer extends BaseFieldRenderer {
+class BaseTextRenderer extends BaseFieldRenderer {
   protected inputType = "text";
 
   private _format = this.field.options.formTextFormat ?? "singleline";
@@ -317,12 +332,14 @@ class TextRenderer extends BaseFieldRenderer {
   private _value = Observable.create<string>(this, this.getInitialValue() ?? "");
 
   public input() {
+    let element: HTMLInputElement | HTMLTextAreaElement;
     if (this._format === "singleline") {
-      return this._renderSingleLineInput();
+      element = this._renderSingleLineInput();
+    } else {
+      element = this._renderMultiLineInput();
     }
-    else {
-      return this._renderMultiLineInput();
-    }
+
+    return element;
   }
 
   public resetInput(): void {
@@ -351,8 +368,43 @@ class TextRenderer extends BaseFieldRenderer {
         rows: this._lineCount,
       },
       dom.prop("value", this._value),
-      dom.on("input", (_e, elem) => this._value.set(elem.value)),
     );
+  }
+}
+
+class TextRenderer extends BaseTextRenderer {
+  private _counter = Observable.create<number>(this, this.getInitialValue()?.length ?? 0);
+
+  public label() {
+    const maximumLength = this.field.options.formTextMaximumLength;
+
+    if (!maximumLength) {
+      return super.label();
+    }
+
+    return labelRow(
+      super.label(),
+      constraintLabel(
+        dom.text(use => `(${use(this._counter)} / ${maximumLength})`),
+        testId("text-constraint"),
+      ),
+    );
+  }
+
+  public input(): HTMLTextAreaElement | HTMLInputElement {
+    const element = super.input();
+
+    const maximumLength = this.field.options.formTextMaximumLength;
+
+    if (maximumLength) {
+      element.maxLength = maximumLength;
+
+      dom.update(element,
+        dom.on("input", (_e, elem: HTMLTextAreaElement | HTMLInputElement) => this._counter.set(elem.value.length)),
+      );
+    }
+
+    return element;
   }
 }
 
@@ -366,8 +418,7 @@ class NumericRenderer extends BaseFieldRenderer {
   public input() {
     if (this._format === "text") {
       return this._renderTextInput();
-    }
-    else {
+    } else {
       return this._renderSpinnerInput();
     }
   }
@@ -413,11 +464,11 @@ class NumericRenderer extends BaseFieldRenderer {
   }
 }
 
-class DateRenderer extends TextRenderer {
+class DateRenderer extends BaseTextRenderer {
   protected inputType = "date";
 }
 
-class DateTimeRenderer extends TextRenderer {
+class DateTimeRenderer extends BaseTextRenderer {
   protected inputType = "datetime-local";
 }
 
@@ -442,15 +493,8 @@ class ChoiceRenderer extends BaseFieldRenderer  {
     const choices = this.field.options.choices;
     if (!Array.isArray(choices) || choices.some(choice => typeof choice !== "string")) {
       this._choices = [];
-    }
-    else {
-      const sortOrder = this.field.options.formOptionsSortOrder ?? "default";
-      if (sortOrder !== "default") {
-        choices.sort((a, b) => String(a).localeCompare(String(b)));
-        if (sortOrder === "descending") {
-          choices.reverse();
-        }
-      }
+    } else {
+      sortChoicesInPlace(choices, choice => String(choice), this.field.options.formOptionsSortOrder);
       this._choices = choices;
     }
 
@@ -476,8 +520,7 @@ class ChoiceRenderer extends BaseFieldRenderer  {
   public input() {
     if (this._format === "select") {
       return this._renderSelectInput();
-    }
-    else {
+    } else {
       return this._renderRadioInput();
     }
   }
@@ -526,6 +569,8 @@ class ChoiceRenderer extends BaseFieldRenderer  {
             })),
             onClose: () => { setTimeout(() => this._selectElement.focus()); },
             placeholder: t("Search"),
+            ariaLabelInput: t("Search options for {{-inputLabel}}", { inputLabel: this.field.question }),
+            ariaLabelList: t("Options for {{-inputLabel}}", { inputLabel: this.field.question }),
             acOptions: { maxResults: 100, keepOrder: false, showEmptyItems: true },
             popupOptions: {
               trigger: [
@@ -599,14 +644,14 @@ class BoolRenderer extends BaseFieldRenderer {
   public render() {
     return css.field(
       dom("div", this.input()),
+      testId("field"),
     );
   }
 
   public input() {
     if (this._format === "switch") {
       return this._renderSwitchInput();
-    }
-    else {
+    } else {
       return this._renderCheckboxInput();
     }
   }
@@ -663,17 +708,9 @@ class ChoiceListRenderer extends BaseFieldRenderer  {
     let choices = this.field.options.choices;
     if (!Array.isArray(choices) || choices.some(choice => typeof choice !== "string")) {
       choices = [];
-    }
-    else {
-      const sortOrder = this.field.options.formOptionsSortOrder ?? "default";
-      if (sortOrder !== "default") {
-        choices.sort((a, b) => String(a).localeCompare(String(b)));
-        if (sortOrder === "descending") {
-          choices.reverse();
-        }
-      }
-      // Support for 30 choices. TODO: make limit dynamic.
-      choices = choices.slice(0, 30);
+    } else {
+      sortChoicesInPlace(choices, choice => String(choice), this.field.options.formOptionsSortOrder);
+      choices = choices.slice(0, getFormOptionsLimit(this.field.options));
     }
 
     const initialValues = new Set(this.getInitialValueList());
@@ -736,16 +773,9 @@ class RefListRenderer extends BaseFieldRenderer {
     super(field, context);
 
     const references = this.field.refValues ?? [];
-    const sortOrder = this.field.options.formOptionsSortOrder;
-    if (sortOrder !== "default") {
-      // Sort by the second value, which is the display value.
-      references.sort((a, b) => String(a[1]).localeCompare(String(b[1])));
-      if (sortOrder === "descending") {
-        references.reverse();
-      }
-    }
-    // Support for 30 choices. TODO: make limit dynamic.
-    references.splice(30);
+    // Sort by the second value, which is the display value.
+    sortChoicesInPlace(references, ref => String(ref[1]), this.field.options.formOptionsSortOrder);
+    references.splice(getFormOptionsLimit(this.field.options));
     const initialValues = new Set(this.getInitialValueList());
     this.checkboxes.set(references.map(reference => ({
       label: String(reference[1]),
@@ -813,14 +843,8 @@ class RefRenderer extends BaseFieldRenderer {
     super(field, context);
 
     const choices: [number | string, CellValue][] = this.field.refValues ?? [];
-    const sortOrder = this.field.options.formOptionsSortOrder ?? "default";
-    if (sortOrder !== "default") {
-      // Sort by the second value, which is the display value.
-      choices.sort((a, b) => String(a[1]).localeCompare(String(b[1])));
-      if (sortOrder === "descending") {
-        choices.reverse();
-      }
-    }
+    // Sort by the second value, which is the display value.
+    sortChoicesInPlace(choices, choice => String(choice[1]), this.field.options.formOptionsSortOrder);
     this._choices = choices;
 
     const initialValue = this.getInitialValue();
@@ -846,8 +870,7 @@ class RefRenderer extends BaseFieldRenderer {
   public input() {
     if (this._format === "select") {
       return this._renderSelectInput();
-    }
-    else {
+    } else {
       return this._renderRadioInput();
     }
   }
@@ -911,6 +934,8 @@ class RefRenderer extends BaseFieldRenderer {
             onClose: () => { setTimeout(() => this._selectElement.focus()); },
             acOptions: { maxResults: 100, keepOrder: false, showEmptyItems: true },
             placeholder: "Search",
+            ariaLabelInput: t("Search options for {{-inputLabel}}", { inputLabel: this.field.question }),
+            ariaLabelList: t("Options for {{-inputLabel}}", { inputLabel: this.field.question }),
             popupOptions: {
               trigger: [
                 "click",
@@ -1060,3 +1085,33 @@ function validateRequiredLists() {
     });
   }
 }
+
+/**
+ * Uses formOptions.formOptionsSortOrder to sort the passed-in array of choices in-place,
+ * according to the value of getSortKey(item).
+ */
+export function sortChoicesInPlace<T>(
+  choices: T[], getSortKey: (item: T) => string, formOptionsSortOrder: FormOptionsSortOrder | undefined,
+) {
+  const sortOrder = formOptionsSortOrder ?? "default";
+  if (sortOrder !== "default") {
+    // The `numeric` option is to use natural sort on numbers (e.g. "1" < "2" < "10"); this seems
+    // a better choice for presenting a list of choices in forms when sorting is requested.
+    const collator = new Intl.Collator(undefined, { numeric: true });
+    choices.sort((a, b) => collator.compare(getSortKey(a), getSortKey(b)));
+    if (sortOrder === "descending") {
+      choices.reverse();
+    }
+  }
+}
+
+const constraintLabel = styled("span", `
+  color: ${theme.text};
+  font-size: ${vars.xsmallFontSize};
+  margin-left: 8px;
+`);
+
+const labelRow = styled("div", `
+  display: flex;
+  align-items: center;
+`);

@@ -1,9 +1,12 @@
 import { allCommands } from "app/client/components/commands";
 import { GristDoc } from "app/client/components/GristDoc";
+import { WidgetCreatorView } from "app/client/components/WidgetCreatorView";
 import { hooks } from "app/client/Hooks";
+import { ariaDisabled } from "app/client/lib/domUtils";
 import { makeT } from "app/client/lib/localization";
 import { ViewSectionRec } from "app/client/models/DocModel";
 import { urlState } from "app/client/models/gristUrlState";
+import { widgetCreatorMenuItems } from "app/client/ui/WidgetCreatorSectionConfig";
 import { testId } from "app/client/ui2018/cssVars";
 import { menuDivider, menuItemCmd, menuItemLink } from "app/client/ui2018/menus";
 import { WidgetType } from "app/common/widgetTypes";
@@ -30,7 +33,8 @@ export function makeViewLayoutMenu(viewSection: ViewSectionRec, isReadonly: bool
     menuItemCmd(allCommands.deleteRecords,
       t("Delete record"),
       testId("section-delete-card"),
-      dom.cls("disabled", isReadonly || isAddRow)),
+      ariaDisabled(isReadonly || isAddRow),
+    ),
     menuItemCmd(allCommands.copyLink,
       t("Copy anchor link"),
       testId("section-card-link"),
@@ -69,9 +73,13 @@ export function makeViewLayoutMenu(viewSection: ViewSectionRec, isReadonly: bool
   };
 
   const isCard = (use: UseCB) => use(viewSection.widgetType) === WidgetType.Card;
-  const isTable = (use: UseCB) => use(viewSection.widgetType) === WidgetType.Table;
+  const showCreateForm = (use: UseCB) => use(viewSection.widgetType) === WidgetType.Table &&
+    Boolean(viewRec.getRowId()) && !isReadonly &&
+    // Forms exist to add records, so disable forms if records can't be added.
+    !use(use(viewSection.table).disableAddRemoveRows);
 
   return [
+    viewInstance instanceof WidgetCreatorView ? widgetCreatorMenuItems(viewInstance) : null,
     dom.maybe(isCard, () => contextMenu),
     dom.maybe(showRawData,
       () => menuItemLink(
@@ -90,14 +98,16 @@ export function makeViewLayoutMenu(viewSection: ViewSectionRec, isReadonly: bool
       t("Download as XLSX"), testId("download-section")),
     dom.maybe(use => ["detail", "single"].includes(use(viewSection.parentKey)), () =>
       menuItemCmd(allCommands.editLayout, t("Edit card layout"),
-        dom.cls("disabled", isReadonly))),
+        ariaDisabled(isReadonly),
+      ),
+    ),
 
     dom.maybe(!isSinglePage, () => [
       menuDivider(),
       menuItemCmd(allCommands.viewTabOpen, t("Widget options"), testId("widget-options")),
       menuItemCmd(allCommands.sortFilterTabOpen, t("Advanced sort & filter"), dom.hide(viewSection.isRecordCard)),
       menuItemCmd(allCommands.dataSelectionTabOpen, t("Data selection"), dom.hide(viewSection.isRecordCard)),
-      menuItemCmd(allCommands.createForm, t("Create a form"), dom.show(isTable)),
+      menuItemCmd(allCommands.createForm, t("Create a form"), dom.show(showCreateForm)),
     ]),
 
     menuDivider(dom.hide(viewSection.isRecordCard)),
@@ -106,14 +116,14 @@ export function makeViewLayoutMenu(viewSection: ViewSectionRec, isReadonly: bool
         testId("section-open-configuration")),
     ),
     menuItemCmd(allCommands.collapseSection, t("Collapse widget"),
-      dom.cls("disabled", dontCollapseSection()),
+      ariaDisabled(dontCollapseSection()),
       dom.hide(viewSection.isRecordCard),
       testId("section-collapse")),
     menuItemCmd(allCommands.duplicateSection, t("Duplicate widget"),
-      dom.cls("disabled", dontDuplicateSection),
+      ariaDisabled(use => dontDuplicateSection(use)),
       testId("duplicate-section")),
     menuItemCmd(allCommands.deleteSection, t("Delete widget"),
-      dom.cls("disabled", dontRemoveSection()),
+      ariaDisabled(dontRemoveSection()),
       dom.hide(viewSection.isRecordCard),
       testId("section-delete")),
   ];
@@ -140,10 +150,10 @@ export function makeCollapsedLayoutMenu(viewSection: ViewSectionRec, gristDoc: G
     ),
     menuDivider(),
     menuItemCmd(allCommands.restoreSection, t("Add to page"),
-      dom.cls("disabled", isReadonly),
+      ariaDisabled(isReadonly),
       testId("section-expand")),
     menuItemCmd(allCommands.deleteCollapsedSection, t("Delete widget"),
-      dom.cls("disabled", isReadonly),
+      ariaDisabled(isReadonly),
       testId("section-delete")),
   ];
 }

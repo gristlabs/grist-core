@@ -1,7 +1,7 @@
 import { UserAPI } from "app/common/UserAPI";
 import { addYAxis, checkAxisConfig, checkAxisRange, findYAxis, getAxisTitle, getChartData,
   removeYAxis, selectChartType, selectXAxis,
-  setSplitSeries } from "test/nbrowser/chartViewTestUtils";
+  setSplitSeries, setYAxis } from "test/nbrowser/chartViewTestUtils";
 import * as gu from "test/nbrowser/gristUtils";
 import { setupTestSuite } from "test/nbrowser/testUtils";
 
@@ -39,10 +39,8 @@ describe("ChartView1", function() {
 
     const layout = () => getChartData().then(d => d.layout);
 
-    await gu.waitToPass(async () => {
-      // Check to make sure initial values are correct.
-      assert.deepEqual((await layout()).xaxis.type, "linear");
-    });
+    // Check to make sure initial values are correct.
+    assert.deepEqual((await layout()).xaxis.type, "linear");
 
     // Now convert X to text.
     await gu.sendActions([
@@ -58,6 +56,76 @@ describe("ChartView1", function() {
     await gu.waitForServer();
     assert.deepEqual((await layout()).yaxis.type, "category");
     assert.deepEqual((await layout()).xaxis.type, "linear");
+
+    await revert();
+    await gu.toggleSidePanel("right", "close");
+  });
+
+  it("should treat a reference to text as category in bar charts", async function() {
+    const revert = await gu.begin();
+    await gu.sendActions([
+      ["AddTable", "Labels", [{ id: "Name", type: "Text" }]],
+      ["BulkAddRecord", "Labels", [1, 2], { Name: ["100", "200"] }],
+      ["AddTable", "Values", [
+        { id: "Label", type: "Ref:Labels" },
+        { id: "Y", type: "Int" },
+      ]],
+      ["BulkAddRecord", "Values", [1, 2], { Label: [1, 2], Y: [1, 2] }],
+    ]);
+    await gu.openPage("Values");
+    await gu.addNewSection("Chart", "Values");
+    // Showing Row ID, the reference is a category too.
+    assert.equal((await getChartData()).layout.xaxis.type, "category");
+
+    await gu.selectSectionByTitle("Values");
+    await gu.openColumnPanel("Label");
+    await gu.setRefShowColumn("Name");
+    // Numeric-looking text would otherwise get a linear axis.
+    assert.equal((await getChartData("Values Chart")).layout.xaxis.type, "category");
+
+    await revert();
+    await gu.toggleSidePanel("right", "close");
+  });
+
+  it("should order categories on the x-axis of multiseries line charts", async function() {
+    // The first series lacks "D2", which used to push "D2" to the end of the x-axis
+    // (https://github.com/gristlabs/grist-core/issues/387).
+    const revert = await gu.begin();
+    await gu.sendActions([
+      ["AddTable", "Tests", [{ id: "Name", type: "Text" }]],
+      ["BulkAddRecord", "Tests", [1, 2, 3], { Name: ["D3", "D1", "D2"] }],
+      ["AddTable", "Scores", [
+        { id: "Person", type: "Text" },
+        { id: "Test", type: "Text" },
+        { id: "TestRef", type: "Ref:Tests" },
+        { id: "Score", type: "Int" },
+      ]],
+      ["BulkAddRecord", "Scores", [1, 2, 3, 4, 5], {
+        Person: ["John", "John", "Paul", "Paul", "Paul"],
+        Test: ["D1", "D3", "D1", "D2", "D3"],
+        TestRef: [2, 1, 2, 3, 1],
+        Score: [1, 3, 1, 2, 3],
+      }],
+    ]);
+    await gu.openPage("Scores");
+    await gu.openColumnPanel("TestRef");
+    await gu.setRefShowColumn("Name");
+    await gu.addNewSection("Chart", "Scores");
+    await gu.toggleSidePanel("right", "open");
+    await selectChartType("Line chart");
+    await selectXAxis("Test");
+    await setSplitSeries("Person");
+    await setYAxis(["Score"]);
+
+    let { layout } = await getChartData();
+    assert.equal(layout.xaxis.categoryorder, "array");
+    assert.deepEqual(layout.xaxis.categoryarray, ["D1", "D2", "D3"]);
+
+    // Same for a reference column, ordered by the shown values.
+    await selectXAxis("TestRef");
+    ({ layout } = await getChartData());
+    assert.equal(layout.xaxis.categoryorder, "array");
+    assert.deepEqual(layout.xaxis.categoryarray, ["D1", "D2", "D3"]);
 
     await revert();
     await gu.toggleSidePanel("right", "close");
@@ -110,7 +178,7 @@ describe("ChartView1", function() {
 
     // Test that the widget menu doesn't have the raw data option any more
     await gu.openSectionMenu("viewLayout");
-    assert.isTrue(await gu.findOpenMenuItem("li", "Print widget", 100).isDisplayed());
+    assert.isTrue(await gu.findOpenMenuItem("li", "Print widget").isDisplayed());
     assert.isFalse(await driver.findContent(".grist-floating-menu li", "Show raw data").isPresent());
 
     // Go back and confirm that the overlay is gone again
@@ -127,7 +195,7 @@ describe("ChartView1", function() {
 
   it("should update as the underlying data changes", async function() {
     await gu.getCell({ section: "ChartData", col: 0, rowNum: 1 }).click();
-    await driver.sendKeys(Key.ENTER, "1", Key.ENTER);   // Change from 6 to 61
+    await gu.enterCell(["1"], { clear: false });   // Change from 6 to 61
     await gu.waitForServer();
 
     const chartDom = await driver.find(".test-chart-container");
@@ -137,7 +205,7 @@ describe("ChartView1", function() {
     assert.deepEqual(data[0].y, [1, 2, 3, 4, 5, 6]);
 
     await gu.getCell({ section: "ChartData", col: 1, rowNum: 1 }).click();
-    await driver.sendKeys(Key.ENTER, "6", Key.ENTER);              // Change from 1 to 16
+    await gu.enterCell(["6"], { clear: false });              // Change from 1 to 16
     await gu.waitForServer();
 
     data = (await getChartData(chartDom)).data;
@@ -155,11 +223,11 @@ describe("ChartView1", function() {
     // Enter some blank values and a zero. The zero should be included in the plot, but blanks
     // should not.
     await gu.getCell({ col: 1, rowNum: 1 }).click();
-    await driver.sendKeys(Key.DELETE);
+    await gu.pressKeysOnCell(Key.DELETE);
     await gu.getCell({ col: 1, rowNum: 4 }).click();
-    await driver.sendKeys(Key.DELETE);
+    await gu.pressKeysOnCell(Key.DELETE);
     await gu.getCell({ col: 1, rowNum: 6 }).click();
-    await driver.sendKeys("0", Key.ENTER);
+    await gu.enterCell("0");
     await gu.waitForServer();
 
     data = (await getChartData(chartDom)).data;
@@ -219,7 +287,6 @@ describe("ChartView1", function() {
     });
 
     // Make sure only y axis updates to the new column of data
-    await driver.sleep(50);
     data = (await getChartData(chartDom)).data;
     assert.deepEqual(data[0].type, "bar");
     assert.deepEqual(data[0].x, [61, 5, 4, 3, 2, 1]);
@@ -250,7 +317,6 @@ describe("ChartView1", function() {
     });
 
     // Reverse the order of the columns and make sure the data updates to reflect that.
-    await driver.sleep(50);
     data = (await getChartData(chartDom)).data;
     assert.deepEqual(data[0].type, "bar");
     assert.deepEqual(data[0].x, [22, 33, 11, 44, 55]);
@@ -366,18 +432,19 @@ describe("ChartView1", function() {
     checkAxisRange(await getChartData(chartDom), 0.5, 61.5, 57, 0);
 
     await driver.findContent("label", /Invert Y-axis/).find("input").click();
+    await gu.waitForServer();
     await driver.findContent("label", /Log scale Y-axis/).find("input").click();
     await gu.waitForServer();
     checkAxisRange(await getChartData(chartDom), 0.5, 61.5, 0.22, 1.82);
 
     await gu.undo(4);
-    // check axis
-    await checkAxisConfig({
-      xaxis: "label",
-      yaxis: ["largeValue", "value"],
+    await gu.waitToPass(async () => {
+      await checkAxisConfig({
+        xaxis: "label",
+        yaxis: ["largeValue", "value"],
+      });
+      assert.equal(await driver.find(".test-chart-type").getText(), "Area chart");
     });
-    // check chart type
-    assert.equal(await driver.find(".test-chart-type").getText(), "Area chart");
   });
 
   it("should be able to render multiseries line charts", async function() {
@@ -430,13 +497,14 @@ describe("ChartView1", function() {
     assert.equal(getAxisTitle(layout.yaxis), undefined);
 
     await gu.undo(5);
-    await checkAxisConfig({
-      groupingByColumn: false,
-      xaxis: "label",
-      yaxis: ["largeValue", "value"],
+    await gu.waitToPass(async () => {
+      await checkAxisConfig({
+        groupingByColumn: false,
+        xaxis: "label",
+        yaxis: ["largeValue", "value"],
+      });
+      assert.equal(await driver.find(".test-chart-type").getText(), "Area chart");
     });
-    // check chart type
-    assert.equal(await driver.find(".test-chart-type").getText(), "Area chart");
   });
 
   it("should get options for SPLIT SERIES and X AXIS in sync when table changes", async function() {
@@ -444,7 +512,7 @@ describe("ChartView1", function() {
     await driver.findContent("button", "Change widget").click();
 
     // click sum symbol
-    await driver.findContent(".test-wselect-table", "People").click();
+    await driver.findContentWait(".test-wselect-table", "People", 1000).click();
 
     // click save
     await driver.find(".test-wselect-addBtn").click();
@@ -588,15 +656,15 @@ describe("ChartView1", function() {
     assert.deepEqual(data[0].type, "scatter");
     assert.deepEqual(data[0].name, "largeValue");
     assert.deepEqual(data[0].x, [
-      "2018-01-15T00:00:00.000Z", "2018-01-31T00:00:00.000Z", "2018-02-14T00:00:00.000Z",
-      "2018-03-04T00:00:00.000Z", "2018-03-14T00:00:00.000Z", "2018-03-26T00:00:00.000Z",
+      "2018-01-15T00:00:00.000+00:00", "2018-01-31T00:00:00.000+00:00", "2018-02-14T00:00:00.000+00:00",
+      "2018-03-04T00:00:00.000+00:00", "2018-03-14T00:00:00.000+00:00", "2018-03-26T00:00:00.000+00:00",
     ]);
     assert.deepEqual(data[0].y, [22, 33, 11, 44, 22, 55]);
     assert.deepEqual(data[1].type, "scatter");
     assert.deepEqual(data[1].name, "value");
     assert.deepEqual(data[0].x, [
-      "2018-01-15T00:00:00.000Z", "2018-01-31T00:00:00.000Z", "2018-02-14T00:00:00.000Z",
-      "2018-03-04T00:00:00.000Z", "2018-03-14T00:00:00.000Z", "2018-03-26T00:00:00.000Z",
+      "2018-01-15T00:00:00.000+00:00", "2018-01-31T00:00:00.000+00:00", "2018-02-14T00:00:00.000+00:00",
+      "2018-03-04T00:00:00.000+00:00", "2018-03-14T00:00:00.000+00:00", "2018-03-26T00:00:00.000+00:00",
     ]);
     assert.deepEqual(data[1].y, [16, 2, 3, 4, 5, 6]);
   });
@@ -669,8 +737,7 @@ describe("ChartView1", function() {
     await driver.navigate().refresh();
     await gu.waitForDocToLoad();
 
-    await driver.sleep(1000);
-    chartDom = await driver.findWait(".test-chart-container", 1000);
+    chartDom = await driver.findWait(".test-chart-container", 5000);
     assert.equal(await chartDom.isDisplayed(), true);
     data = (await getChartData(chartDom)).data;
     assert.lengthOf(data, 1);
@@ -686,7 +753,9 @@ describe("ChartView1", function() {
 
     // Add a chart section.
     await gu.addNewSection(/Chart/, /ChartData/);
-    const chart = await driver.findWait(".viewsection_content .svg-container", 1000);
+    await driver.findWait(".viewsection_content .test-chart-container", 1000);
+    await gu.waitForChartRenders();
+    const chart = await driver.find(".viewsection_content .svg-container");
     const initialRect = await chart.getRect();
     // We expect the left panel open initially.
     assert.equal(await gu.isSidePanelOpen("left"), true);
@@ -761,7 +830,7 @@ describe("ChartView1", function() {
     await driver.findContent(".test-right-panel button", "Change widget").click();
 
     // click the summarize button
-    await driver.findContent(".test-wselect-table", "ChartData").find(".test-wselect-pivot").click();
+    await driver.findContentWait(".test-wselect-table", "ChartData", 1000).find(".test-wselect-pivot").click();
 
     // click save
     await driver.find(".test-wselect-addBtn").click();
@@ -839,5 +908,22 @@ describe("ChartView1", function() {
     await checkAxisConfig({ xaxis: "Group", yaxis: ["Y1", "Y2"] });
     await gu.checkForErrors();
     await gu.undo(2);
+  });
+
+  it("should render datetimes on X-axis in the column's timezone", async function() {
+    // Both values are 09:30 New York time: the first in winter (UTC-5), the second in summer
+    // (UTC-4). Plotly ignores timezone offsets, so what it renders is the wall clock we give it.
+    await api.applyUserActions(doc.id, [
+      ["AddTable", "DateTimes", [
+        { id: "When", type: "DateTime:America/New_York" },
+        { id: "Value", type: "Numeric" },
+      ]],
+      ["BulkAddRecord", "DateTimes", [null, null], { When: [1516026600, 1531661400], Value: [1, 2] }],
+    ]);
+    await gu.addNewPage(/Chart/, /DateTimes/);
+
+    const { data } = await getChartData();
+    assert.deepEqual(data[0].x, ["2018-01-15T09:30:00.000-05:00", "2018-07-15T09:30:00.000-04:00"]);
+    assert.deepEqual(data[0].y, [1, 2]);
   });
 });

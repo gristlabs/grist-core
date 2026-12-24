@@ -1,13 +1,18 @@
 import { ACLUsersPopup } from "app/client/aclui/ACLUsers";
 import { GristDoc } from "app/client/components/GristDoc";
+import { fixOutlineOverflow } from "app/client/components/KeyboardFocusHighlighter";
+import { kbJumperAnchor } from "app/client/components/RegionFocusSwitcher";
 import { makeT } from "app/client/lib/localization";
 import { urlState } from "app/client/models/gristUrlState";
 import { getUserOrgPrefObs, markAsSeen } from "app/client/models/UserPrefs";
+import { buildOpenAssistantButton } from "app/client/ui/assistant/AssistantPanel";
+import { createAutomationsPageEntry } from "app/client/ui/AutomationsPageEntry";
 import { showExampleCard } from "app/client/ui/ExampleCard";
 import { buildExamples } from "app/client/ui/ExampleInfo";
 import {
   createAccessibilityTools,
   createHelpTools,
+  cssChangeDot,
   cssLinkText,
   cssMenuTrigger,
   cssPageButton,
@@ -28,7 +33,6 @@ import { icon } from "app/client/ui2018/icons";
 import { confirmModal } from "app/client/ui2018/modals";
 import { stretchedLink } from "app/client/ui2018/stretchedLink";
 import { unstyledButton } from "app/client/ui2018/unstyled";
-import { buildOpenAssistantButton } from "app/client/widgets/AssistantPopup";
 import { isOwner } from "app/common/roles";
 
 import { Computed, computed, Disposable, dom, makeTestId,
@@ -59,6 +63,8 @@ export function tools(owner: Disposable, gristDoc: GristDoc, leftPanelOpen: Obse
   updateCanViewAccessRules();
   return cssTools(
     { "aria-labelledby": "grist-tools-heading" },
+    kbJumperAnchor,
+    fixOutlineOverflow,
     cssTools.cls("-collapsed", use => !use(leftPanelOpen)),
     cssSectionHeader(cssSectionHeaderText(t("TOOLS"), { id: "grist-tools-heading" })),
     buildOpenAssistantButton(gristDoc, testId("assistant")),
@@ -113,12 +119,17 @@ export function tools(owner: Disposable, gristDoc: GristDoc, leftPanelOpen: Obse
           cssPageEntry.cls("-selected", use => use(gristDoc.activeViewId) === "suggestions"),
           cssPageLink(
             cssPageIcon("MobileChat"),
-            dom.domComputed((use) => {
-              const proposable = use(canMakeProposal);
-              const changes = proposable ? use(docPageModel.proposalNewChangesCount) : 0;
-              const text = proposable ? t("Suggest Changes") : t("Suggestions");
-              return cssLinkText(changes ? [text, cssChangeCount(` (${changes})`)] : text);
-            }),
+            cssLinkText(
+              dom.text(use => use(canMakeProposal) ? t("Suggest changes") : t("Suggestions")),
+              dom.maybe(
+                use => use(canMakeProposal) && Boolean(use(docPageModel.proposalNewChangesCount)),
+                () => cssChangeDot(testId("proposals-dot")),
+              ),
+            ),
+            dom.maybe(canMakeProposal, () => dom("input", { type: "hidden" },
+              dom.prop("value", use => String(use(docPageModel.proposalNewChangesCount) ?? 0)),
+              testId("proposals-count"),
+            )),
             testId("proposals"),
             urlState().setLinkUrl({ docPage: "suggestions" }),
           ),
@@ -132,6 +143,7 @@ export function tools(owner: Disposable, gristDoc: GristDoc, leftPanelOpen: Obse
       ),
       testId("code"),
     ),
+    createAutomationsPageEntry(gristDoc, isDocOwner),
     cssPageEntry(
       cssPageEntry.cls("-selected", use => use(gristDoc.activeViewId) === "settings"),
       cssPageLink(cssPageIcon("Settings"),
@@ -187,8 +199,8 @@ export function tools(owner: Disposable, gristDoc: GristDoc, leftPanelOpen: Obse
         ),
       ),
     ),
-    createHelpTools(docPageModel.appModel),
-    createAccessibilityTools(),
+    createHelpTools(),
+    createAccessibilityTools(docPageModel.appModel),
   );
 }
 
@@ -269,8 +281,4 @@ const cssExampleCardOpener = styled(unstyledButton, `
   .${cssTools.className}-collapsed & {
     display: none;
   }
-`);
-
-const cssChangeCount = styled("span", `
-  font-weight: bold;
 `);

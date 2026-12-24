@@ -50,11 +50,13 @@ interface INotifierMethods {
   ): Promise<void>;
   addBillingManager(hostUserId: number, addUserId: number, orgs: Organization[]): Promise<void>;
   firstLogin(user: FullUser): Promise<void>;
+  firstOAuthLogin(user: FullUser): Promise<void>;
   teamCreator(userId: number): Promise<void>;
   userChange(change: UserChange): Promise<void>;
   trialPeriodEndingSoon(account: BillingAccount, subscription: { trial_end: number | null }): Promise<void>;
   trialingSubscription(account: BillingAccount): Promise<void>;
   scheduledCall(userRef: string): Promise<void>;
+  selfHostedUpdatesRequested(email: string): Promise<void>;
   twoFactorStatusChanged(event: TwoFactorEvent, userId: number, method?: "TOTP" | "SMS"): Promise<void>;
 
   /**
@@ -63,8 +65,8 @@ interface INotifierMethods {
   streamingDestinationsChange(orgId: number | null): Promise<void>;
 
   /**
-   * Deliver notification of a doc change or comment. Other code is responsible for preparing the
-   * payload; this method only needs to deliver it.
+   * Deliver notification of a doc change, comment, or suggestion.
+   * Other code is responsible for preparing the payload; this method only needs to deliver it.
    */
   docNotification(
     event: DocNotificationEvent, userId: number, templateData: DocNotificationTemplateBase
@@ -106,11 +108,13 @@ export class EmitNotifier extends EventEmitter implements INotifier {
   public addUser = this._wrapEvent("addUser");
   public addBillingManager = this._wrapEvent("addBillingManager");
   public firstLogin = this._wrapEvent("firstLogin");
+  public firstOAuthLogin = this._wrapEvent("firstOAuthLogin");
   public teamCreator = this._wrapEvent("teamCreator");
   public userChange = this._wrapEvent("userChange");
   public trialPeriodEndingSoon = this._wrapEvent("trialPeriodEndingSoon");
   public trialingSubscription = this._wrapEvent("trialingSubscription");
   public scheduledCall = this._wrapEvent("scheduledCall");
+  public selfHostedUpdatesRequested = this._wrapEvent("selfHostedUpdatesRequested");
   public streamingDestinationsChange = this._wrapEvent("streamingDestinationsChange");
   public twoFactorStatusChanged = this._wrapEvent("twoFactorStatusChanged");
   public docNotification = this._wrapEvent("docNotification");
@@ -141,8 +145,7 @@ export class EmitNotifier extends EventEmitter implements INotifier {
     this._testPendingNotifications++;
     try {
       await (this._primaryNotifier[methodName] as any)(...args);
-    }
-    finally {
+    } finally {
       this._testPendingNotifications--;
     }
   }

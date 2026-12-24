@@ -21,6 +21,24 @@ export interface DocWorkerInfo {
 
   // If set, worker should accept work only for this named group.
   group?: string;
+
+  // Path of the worker's testing-hooks unix socket (GRIST_TESTING_SOCKET).
+  // Set only under the test harness for testing hooks to use, only reachable from the same host
+  testingSocket?: string;
+
+  // Unique to each process, unlike the id, which a later process at the same address reuses.
+  incarnation?: string;
+}
+
+/** One doc worker, as the worker map has it. */
+export interface DocWorkerRegistration {
+  info: DocWorkerInfo;
+  available: boolean;
+  assignmentCount: number;
+  // The ratio the assignment algorithm weighs this worker by. Absent when it is not available.
+  load?: number;
+  // Whether the worker has said it is still running, within the time it said it would.
+  alive: boolean;
 }
 
 export interface DocStatus {
@@ -52,13 +70,30 @@ export interface IDocWorkerMap extends IPermitStores, IElectionStore, IChecksumS
 
   addWorker(info: DocWorkerInfo): Promise<void>;
 
-  removeWorker(workerId: string): Promise<void>;
+  /**
+   * Removes the worker and frees its documents. Given an incarnation, only does so if the worker is
+   * still registered as it. Returns how many documents were freed, which may be 0, or null if the
+   * worker is not registered as that incarnation and nothing was removed.
+   */
+  removeWorker(workerId: string, incarnation?: string): Promise<number | null>;
+
+  getRegisteredWorkers(): Promise<DocWorkerRegistration[]>;
+
+  getRegisteredWorkerCount(): Promise<number>;
 
   // Set whether worker is accepting new assignments.  This does not automatically
   // release existing assignments.
   setWorkerAvailability(workerId: string, available: boolean): Promise<void>;
 
+  // How loaded a worker is, which is taken as the worker saying that it is running, as well.
   setWorkerLoad(workerInfo: DocWorkerInfo, load: number): Promise<void>;
+
+  // Say that this worker is running, where there is no load to say it with. Said by the worker
+  // itself, on the timer that reports its load.
+  recordWorkerAlive(workerId: string): Promise<void>;
+
+  // Whether a worker has said it is running within the time it said it would.
+  isWorkerAlive(workerId: string): Promise<boolean>;
 
   isWorkerRegistered(workerInfo: DocWorkerInfo): Promise<boolean>;
 

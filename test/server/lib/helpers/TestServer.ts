@@ -12,7 +12,6 @@ import { Writable } from "stream";
 
 import { delay } from "bluebird";
 import express from "express";
-import FormData from "form-data";
 import * as fse from "fs-extra";
 import httpProxy from "http-proxy";
 import fetch from "node-fetch";
@@ -26,13 +25,29 @@ export class TestServer {
     tempDirectory: string,
     suitename: string,
     customEnv?: NodeJS.ProcessEnv,
-    _homeUrl?: string,
-    options: { output?: Writable } = {},      // Pipe server output to the given stream
+    _homeUrl?: string | "auto",   // eslint-disable-line @typescript-eslint/no-redundant-type-constituents
+    options: {
+      output?: Writable,   // Pipe server output to the given stream.
+      port?: number,       // Pin the port, for tests needing a server to come back where it was.
+    } = {},
   ): Promise<TestServer> {
-    const port = await getAvailablePort(parseInt(process.env.GET_AVAILABLE_PORT_START || "8080", 10));
+    const port = options.port ??
+      await getAvailablePort(parseInt(process.env.GET_AVAILABLE_PORT_START || "8080", 10));
     const server = new this(serverTypes, port, tempDirectory, suitename);
+    if (_homeUrl === "auto") {
+      _homeUrl = `http://localhost:${port}`;
+    }
     await server.start(_homeUrl, customEnv, options);
     return server;
+  }
+
+  /** Stop servers that may not have started, in the order given, without masking a test failure. */
+  public static async stopAll(servers: (TestServer | undefined)[]): Promise<void> {
+    for (const server of servers) {
+      if (server && !server.stopped) {
+        try { await server.stop(); } catch { /* best-effort */ }
+      }
+    }
   }
 
   public testingSocket: string;
@@ -51,6 +66,7 @@ export class TestServer {
   private _server: ChildProcess;
   private _exitPromise: Promise<number | string>;
   private _proxiedServer: boolean = false;
+  private _lastReadyError?: unknown;   // most recent failed readiness check, for the timeout error
 
   private readonly _defaultEnv;
 
@@ -133,23 +149,16 @@ export class TestServer {
   }
 
   public async isServerReady(): Promise<boolean> {
-    // Let's wait for the testingSocket to be created, then get the port the server is listening on,
-    // and then do an api check. This approach allow us to start server with GRIST_PORT set to '0',
-    // which will listen on first available port, removing the need to hard code a port number.
+    // Returns false rather than throwing until ready, so callers can poll. The testing socket
+    // exists only after startup finishes, so it gates the (idempotent) hook connect.
     try {
-      // wait for testing socket
-      while (!(await fse.pathExists(this.testingSocket))) {
-        await delay(200);
+      if (!(await fse.pathExists(this.testingSocket))) { return false; }
+      if (!this.testingHooks) {
+        this.testingHooks = await connectTestingHooks(this.testingSocket);
       }
-
-      // create testing hooks and get own port
-      this.testingHooks = await connectTestingHooks(this.testingSocket);
-
-      // wait for check
       return (await fetch(`${this.serverUrl}/status/hooks`, { timeout: 1000 })).ok;
-    }
-    catch (err) {
-      log.warn("Failed to initialize server", err);
+    } catch (err) {
+      this._lastReadyError = err;
       return false;
     }
   }
@@ -164,7 +173,6 @@ export class TestServer {
     return new UserAPIImpl(`${this.serverUrl}/o/${org}`, {
       headers: { Authorization: `Bearer api_key_for_${user}` },
       fetch: fetch as unknown as typeof globalThis.fetch,
-      newFormData: () => new FormData() as any,
     });
   }
 
@@ -177,23 +185,17 @@ export class TestServer {
   }
 
   private async _waitServerReady() {
-    // It's important to clear the timeout, because it can prevent node from exiting otherwise,
-    // which is annoying when running only this test for debugging.
-    let timeout: any;
-    const maxDelay = new Promise((resolve) => {
-      timeout = setTimeout(resolve, 30000);
-    });
-    try {
-      await Promise.race([
-        this.isServerReady(),
-        this._exitPromise.then(() => {
-          throw new Error("Server exited while waiting for it");
-        }),
-        maxDelay,
-      ]);
-    }
-    finally {
-      clearTimeout(timeout);
+    // Poll until ready, failing fast if the server exits.
+    const deadline = Date.now() + 30000;
+    while (!(await this.isServerReady())) {
+      if (this._server.exitCode !== null || this._server.signalCode !== null) {
+        throw new Error("Server exited while waiting for it");
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`Server ${this._serverTypes} did not become ready in time` +
+          (this._lastReadyError ? `: ${this._lastReadyError}` : ""));
+      }
+      await delay(200);
     }
   }
 }
@@ -289,4 +291,19 @@ export class TestServerReverseProxy {
       this._proxy.web(oreq, ores, { target: serverUrl });
     };
   }
+}
+
+/**
+ * Pick several ports up front, for a suite that must know a server's address before starting it.
+ * Chained, since nothing is bound yet to rule a port out.
+ */
+export async function pickPorts(count: number): Promise<number[]> {
+  const ports: number[] = [];
+  let from = parseInt(process.env.GET_AVAILABLE_PORT_START || "8080", 10);
+  for (let i = 0; i < count; i++) {
+    const port = await getAvailablePort(from);
+    ports.push(port);
+    from = port + 1;
+  }
+  return ports;
 }

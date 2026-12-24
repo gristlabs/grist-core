@@ -45,6 +45,8 @@ export class TestServerMerged extends EventEmitter implements IMochaServer {
   private _server: ChildProcess;
   private _exitPromise: Promise<number | string>;
   private _starts: number = 0;
+  private _testingSocketPath: string;
+  private _reconnectingHooks?: Promise<TestingHooksClient>;
   private _dbManager?: HomeDBManager;
   private _driver?: WebDriver;
 
@@ -60,8 +62,17 @@ export class TestServerMerged extends EventEmitter implements IMochaServer {
   /**
    * Restart the server.  If reset is set, the database is cleared.  If reset is not set,
    * the database is preserved, and the temporary directory is unchanged.
+   *
+   * `useCoreCmd` runs the production entry point (stubs/app/server/server) instead of
+   * devServerMain. It also puts every port on a single one. Defaults to whether that
+   * build exists on disk.
+   *
+   * `restartShell` runs it under RestartShell, so that /api/admin/restart really restarts
+   * the server instead of answering 409. Needs `useCoreCmd`, since devServerMain has no
+   * shell at all.
    */
-  public async restart(reset: boolean = false, quiet = false) {
+  public async restart(reset: boolean = false, quiet = false,
+    options?: { useCoreCmd?: boolean, restartShell?: boolean }) {
     if (this.isExternalServer()) { return; }
     if (this._starts > 0) {
       this.resume();
@@ -75,8 +86,7 @@ export class TestServerMerged extends EventEmitter implements IMochaServer {
 
       if (process.env.TESTDIR) {
         this.testDir = path.join(process.env.TESTDIR, workerIdText);
-      }
-      else {
+      } else {
         // Create a testDir of the form grist_test_{USER}_{SERVER_NAME}_{WORKER_ID}, removing any previous one.
         const username = process.env.USER || "nobody";
         this.testDir = path.join(tmpdir(), `grist_test_${username}_${this._name}_${workerIdText}`);
@@ -100,8 +110,11 @@ export class TestServerMerged extends EventEmitter implements IMochaServer {
     }
 
     const stubCmd = "_build/stubs/app/server/server";
-    const isCore = await fse.pathExists(stubCmd + ".js");
-    const cmd = isCore ? stubCmd : "_build/core/app/server/devServerMain";
+    const haveCoreCmd = await fse.pathExists(stubCmd + ".js");
+    const isCore = options?.useCoreCmd ?? haveCoreCmd;
+    const cmd = isCore ? (haveCoreCmd ? stubCmd : "_build/core/stubs/app/server/server") :
+      "_build/core/app/server/devServerMain";
+
     // If a proxy is set, use a single port - otherwise we'd need a lot of
     // proxies.
     const useSinglePort = this._proxyUrl !== null;
@@ -112,7 +125,8 @@ export class TestServerMerged extends EventEmitter implements IMochaServer {
     const serverLog = process.env.VERBOSE ? "inherit" : nodeLogFd;
     const workerId = parseInt(workerIdText, 10);
     const corePort = String(8295 + workerId * 2);
-    const untrustedPort = String(8295 + workerId * 2 + 1);
+    const untrustedPort = (process.env.APP_UNTRUSTED_URL && new URL(process.env.APP_UNTRUSTED_URL).port) ||
+      String(8295 + workerId * 2 + 1);
     const env: Record<string, string> = {
       TYPEORM_DATABASE: this._getDatabaseFile(),
       GRIST_DATA_DIR: this.testDocDir,
@@ -152,6 +166,12 @@ export class TestServerMerged extends EventEmitter implements IMochaServer {
       TS_NODE_TRANSPILE_ONLY: "true",
       ...process.env,
       TEST_CLEAN_DATABASE: reset ? "true" : "",
+      ...(options?.restartShell ? {
+        GRIST_RESTART_SHELL: "true",
+        PORT: process.env.HOME_PORT || corePort,
+        STATIC_PORT: process.env.HOME_PORT || corePort,
+        DOC_PORT: process.env.HOME_PORT || corePort,
+      } : undefined),
     };
     if (!process.env.REDIS_URL) {
       // Multiple doc workers only possible when redis is available.
@@ -183,6 +203,7 @@ export class TestServerMerged extends EventEmitter implements IMochaServer {
     await this.waitServerReady(60000);
 
     // Prepare testingHooks for certain behind-the-scenes interactions with the server.
+    this._testingSocketPath = testingSocket;
     this.testingHooks = await connectTestingHooks(testingSocket);
     this.emit("start");
   }
@@ -211,8 +232,7 @@ export class TestServerMerged extends EventEmitter implements IMochaServer {
     this._server.kill("SIGSTOP");
     try {
       await callback();
-    }
-    finally {
+    } finally {
       log.info("Resuming node server");
       this.resume();
     }
@@ -255,8 +275,7 @@ export class TestServerMerged extends EventEmitter implements IMochaServer {
   public async isServerReady(): Promise<boolean> {
     try {
       return (await fetch(`${this._serverUrl}/status/hooks`, { timeout: 1000 })).ok;
-    }
-    catch (err) {
+    } catch (err) {
       return false;
     }
   }
@@ -296,6 +315,17 @@ export class TestServerMerged extends EventEmitter implements IMochaServer {
   }
 
   public async getTestingHooks() {
+    // A RestartShell worker exit (/api/admin/restart) peer-closes our socket; reconnect to
+    // the same path -- each respawned worker rebinds the socket file via GRIST_TESTING_SOCKET.
+    // Cache the in-flight reconnect so concurrent callers share one socket.
+    if (this.testingHooks?.isClosed() && !this._reconnectingHooks) {
+      this._reconnectingHooks = connectTestingHooks(this._testingSocketPath)
+        .then(hooks => this.testingHooks = hooks)
+        .finally(() => { this._reconnectingHooks = undefined; });
+    }
+    if (this._reconnectingHooks) {
+      await this._reconnectingHooks;
+    }
     return this.testingHooks;
   }
 

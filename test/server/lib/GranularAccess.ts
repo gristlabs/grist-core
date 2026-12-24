@@ -1,5 +1,7 @@
+import { Memo } from "app/common/ACLPermissions";
 import { LocalActionBundle, SandboxActionBundle } from "app/common/ActionBundle";
 import { PermissionDataWithExtraUsers } from "app/common/ActiveDocAPI";
+import { AssistanceRequestV1 } from "app/common/Assistance";
 import { delay } from "app/common/delay";
 import {
   AddRecord,
@@ -13,15 +15,17 @@ import {
   TableColValues,
   TableDataAction,
   UpdateRecord,
+  UserAction,
 } from "app/common/DocActions";
 import { OpenDocOptions } from "app/common/DocListAPI";
 import { SHARE_KEY_PREFIX } from "app/common/gristUrls";
 import { isLongerThan, pruneArray } from "app/common/gutil";
 import { UserAPI, UserAPIImpl } from "app/common/UserAPI";
 import { GristObjCode } from "app/plugin/GristData";
+import { ActiveDoc } from "app/server/lib/ActiveDoc";
 import { Deps as DocClientsDeps } from "app/server/lib/DocClients";
 import { DocManager } from "app/server/lib/DocManager";
-import { docSessionFromRequest, makeExceptionalDocSession } from "app/server/lib/DocSession";
+import { DocSession, docSessionFromRequest, makeExceptionalDocSession } from "app/server/lib/DocSession";
 import { filterColValues, GranularAccess } from "app/server/lib/GranularAccess";
 import { globalUploadSet } from "app/server/lib/uploads";
 import { TestServer } from "test/gen-server/apiUtils";
@@ -171,8 +175,7 @@ describe("GranularAccess", function() {
     try {
       await cliEditor.openDocOnConnect(docId);
       await cliOwner.openDocOnConnect(docId);
-    }
-    catch (_e) {
+    } catch (_e) {
       // doc may be unusable
     }
   }
@@ -193,6 +196,84 @@ describe("GranularAccess", function() {
     }
     await order[1].send("openDoc", docId, options);
   }
+
+  it("rejects writes from prefork-as-owner sessions before touching the engine", async function() {
+    // The assistant calls activeDoc.applyUserActions(docSession, …) server-internally,
+    // bypassing the WS-level Authorizer.assertAccess fork-mode downgrade. Without an
+    // early prefork check in checkUserActions, the engine would mutate and leave
+    // stale state visible to other clients.
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddTable", "Contacts", [{ id: "Name", type: "Text" }]],
+      ["AddRecord", "Contacts", null, { Name: "Alice" }],
+    ]);
+
+    // Subscribe before reopening so we catch the DocSessions DocManager.openDoc creates.
+    // The event fires before forkingAsOwner is set on the session, but it's the same
+    // object — by the time reopenClients resolves, the field has been set on it.
+    const activeDoc = await docManager.getActiveDoc(docId);
+    assert.exists(activeDoc);
+    const sessions: DocSession[] = [];
+    const captureSession = (s: DocSession) => { sessions.push(s); };
+    activeDoc!.docClients.addClientAddedListener(captureSession);
+
+    try {
+      await reopenClients({ openMode: "fork" });
+
+      const ownerSession = sessions.find(s => s.forkingAsOwner === true);
+      assert.exists(ownerSession, "expected owner session to be in prefork-as-owner state");
+
+      await assert.isRejected(
+        activeDoc!.applyUserActions(ownerSession!, [["RemoveTable", "Contacts"]]),
+        /Should never modify a prefork/,
+      );
+
+      // The doc should be untouched — neither persistence nor the engine should
+      // see the rejected action.
+      const records = await owner.getDocAPI(docId).getRecords("Contacts");
+      assert.deepEqual(records.map(r => r.fields.Name), ["Alice"]);
+    } finally {
+      activeDoc!.docClients.off("clientAdded", captureSession);
+    }
+  });
+
+  it("lets only exceptional sessions write a locked table (SystemOnly.CanEditLockedTables)", async function() {
+    // The data engine refuses writes to a locked table unless the session's user carries
+    // SystemOnly.CanEditLockedTables, which GranularAccess sets only for exceptional (system/nascent)
+    // sessions. So a locked table is writable through a system session and refused for ordinary
+    // editors/owners.
+    await freshDoc();
+    await owner.applyUserActions(docId, [["AddTable", "T", [{ id: "A", type: "Numeric" }]]]);
+    const tableRef = (await owner.getDocAPI(docId).getRecords("_grist_Tables"))
+      .find(r => r.fields.tableId === "T")!.id;
+
+    const activeDoc = await docManager.getActiveDoc(docId);
+    const systemSession = makeExceptionalDocSession("system");
+
+    // Only a system session may set the locked flag.
+    await assert.isRejected(
+      owner.applyUserActions(docId, [["UpdateRecord", "_grist_Tables", tableRef, { locked: true }]]),
+      /locked flag/);
+    await activeDoc!.applyUserActions(systemSession,
+      [["UpdateRecord", "_grist_Tables", tableRef, { locked: true }]]);
+
+    // Ordinary editor and owner cannot write the locked table, nor clear its flag.
+    await assert.isRejected(
+      editor.applyUserActions(docId, [["AddRecord", "T", null, { A: 1 }]]), /locked table/);
+    await assert.isRejected(
+      owner.applyUserActions(docId, [["AddRecord", "T", null, { A: 1 }]]), /locked table/);
+    await assert.isRejected(
+      owner.applyUserActions(docId, [["UpdateRecord", "_grist_Tables", tableRef, { locked: false }]]),
+      /locked flag/);
+
+    // The system session may write it, and unlock it; then ordinary writes work again.
+    await activeDoc!.applyUserActions(systemSession, [["AddRecord", "T", null, { A: 1 }]]);
+    await activeDoc!.applyUserActions(systemSession,
+      [["UpdateRecord", "_grist_Tables", tableRef, { locked: false }]]);
+    await owner.applyUserActions(docId, [["AddRecord", "T", null, { A: 2 }]]);
+    const records = await owner.getDocAPI(docId).getRecords("T");
+    assert.deepEqual(records.map(r => r.fields.A), [1, 2]);
+  });
 
   // See the comment in PermissionInfo.ts/evaluateRule() for why we need this.
   describe("forces a row check for rules with memo and rec", function() {
@@ -655,8 +736,7 @@ describe("GranularAccess", function() {
     ]));
   });
 
-  it("persist data when action is rejected with schema action", async () => {
-    // Reject schema actions
+  async function rejectSchemaActions() {
     await freshDoc();
     await owner.applyUserActions(docId, [
       ["AddTable", "Table1", [{ id: "A" }]],
@@ -673,15 +753,48 @@ describe("GranularAccess", function() {
 
     const aMemBefore = await memCell("Table1", "A", 1);
     const aDbBefore = await dbCell("Table1", "A", 1);
-    await assertDeniedFor(editor.applyUserActions(docId, [
-      ["RemoveColumn", "Table1", "A"],
-    ]), ["stop"]);
+    // A direct write to the metadata is rejected early too.
+    for (const action of [["RemoveColumn", "Table1", "A"], ["RemoveRecord", "_grist_Tables", 1]]) {
+      await assertDeniedFor(editor.applyUserActions(docId, [action]), ["stop"]);
+    }
     const aMemAfter = await memCell("Table1", "A", 1);
     const aDbAfter = await dbCell("Table1", "A", 1);
     assert.equal(aMemAfter, aDbAfter);
     assert.equal(aMemBefore, aDbBefore);
-    assert.notEqual(aDbBefore, aDbAfter);
-    assert.notEqual(aMemBefore, aMemAfter);
+    // Report whether the formula's value is unchanged. It changes if the engine applies and
+    // reverts an action, since that recalculates the formula.
+    return aMemAfter === aMemBefore;
+  }
+  it("rejects a schema action before it reaches the data engine", async () => {
+    assert.equal(await rejectSchemaActions(), true);   // Check that the value is unchanged.
+  });
+
+  it("rejects rule changes and metadata writes before the data engine", async () => {
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddTable", "Table1", [{ id: "A" }]],
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "*", colIds: "*" }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "user.Access != OWNER", permissionsText: "-S",
+      }],
+    ]);
+    const activeDoc = (await docManager.getActiveDoc(docId))!;
+    const toEngine = sinon.spy((activeDoc as any)._sharing, "addUserAction");
+    try {
+      await assert.isRejected(editor.applyUserActions(docId, [
+        ["AddRecord", "_grist_ACLRules", null, { resource: 1, aclFormula: "", permissionsText: "+R" }],
+      ]), /Only owners can modify access rules/);
+      await assert.isRejected(editor.applyUserActions(docId, [
+        ["RemoveRecord", "_grist_Tables", 1],
+      ]), /Blocked by full structure access rules/);
+      assert.equal(toEngine.callCount, 0);
+
+      // An action that is allowed does get there.
+      await editor.applyUserActions(docId, [["AddRecord", "Table1", null, {}]]);
+      assert.equal(toEngine.callCount, 1);
+    } finally {
+      toEngine.restore();
+    }
   });
 
   it("fails when action cannot be rejected", async () => {
@@ -716,8 +829,7 @@ describe("GranularAccess", function() {
       cliEditor.flush();
       cliOwner.flush();
       await assertFlux(editor.getDocAPI(docId).updateRows("Table1", { id: [1], B: [2] }));
-    }
-    finally {
+    } finally {
       stub.restore();
     }
     assert.equal((await cliEditor.readMessage()).type, "docShutdown");
@@ -793,12 +905,12 @@ describe("GranularAccess", function() {
     assert.deepEqual(tables.tableId, ["Table1", "", "PartialPrivate", "Public"]);
 
     // Owner can download, editor can not.
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).downloadDoc(docId));
-    await assert.isRejected((await editor.getWorkerAPI(docId)).downloadDoc(docId));
+    await assert.isFulfilled(owner.getDocAPI(docId).download());
+    await assert.isRejected(editor.getDocAPI(docId).download());
 
     // Owner can copy, editor can not.
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).copyDoc(docId));
-    await assert.isRejected((await editor.getWorkerAPI(docId)).copyDoc(docId));
+    await assert.isFulfilled(owner.getDocAPI(docId).copyDoc(undefined));
+    await assert.isRejected(editor.getDocAPI(docId).copyDoc(undefined));
 
     // Owner can use AddColumn, editor can not (even for public table).
     await assert.isFulfilled(owner.applyUserActions(docId, [
@@ -863,6 +975,48 @@ describe("GranularAccess", function() {
     assert.equal((await cliOwner.send("fetchPythonCode", 0)).error, undefined);
   });
 
+  it("refuses formula assistance to users who cannot read everything", async function() {
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddTable", "Private", [
+        { id: "Secret", type: "Text" },
+        { id: "Shown", isFormula: true, formula: "len($Secret)" },
+      ]],
+      ["AddRecord", "Private", null, { Secret: "hunter2" }],
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "Private", colIds: "Secret" }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "user.Access != OWNER", permissionsText: "-R",
+      }],
+    ]);
+    const activeDoc = (await docManager.getActiveDoc(docId))!;
+
+    // A version 1 assistant that replies with the cells the formula read.
+    sandbox.stub((activeDoc as any)._server, "getAssistant").returns({
+      version: 1,
+      async getAssistance(session: DocSession, doc: ActiveDoc, request: AssistanceRequestV1) {
+        const result = await doc.assistanceEvaluateFormula(session, request.context);
+        return { reply: JSON.stringify(result.attributes) };
+      },
+    });
+    const context = { tableId: "Private", colId: "Shown", rowId: 1, evaluateCurrentFormula: true };
+    const request: AssistanceRequestV1 = {
+      conversationId: "c1", context, text: "Why?",
+      state: { messages: [{ role: "user", content: "Hi" }] },
+    };
+
+    assert.match((await cliEditor.send("getAssistance", 0, request)).error!, /Assistant requires full read access/);
+    assert.include((await cliOwner.send("getAssistance", 0, request)).data.reply, "hunter2");
+
+    // The evaluation callback checks access too.
+    const viewerSession = docSessionFromRequest({
+      docAuth: { access: "viewers" },
+      userId: 1,
+      fullUser: { id: 1, email: "someone@getgrist.com", name: "" },
+      get: () => undefined,
+    } as any);
+    await assert.isRejected(activeDoc.assistanceEvaluateFormula(viewerSession, context), /Cannot evaluate formula/);
+  });
+
   it("reports memos sensibly", async function() {
     await freshDoc();
     await owner.applyUserActions(docId, [
@@ -914,6 +1068,173 @@ describe("GranularAccess", function() {
     await assertDeniedFor(owner.applyUserActions(docId, [
       ["ModifyColumn", "Table2", "A", { formula: "a formula" }],
     ]), ["rule_s"]);
+  });
+
+  it("does not show memos from shadowed lower-precedence rules", async function() {
+    // A column rule that denies shouldn't drag along a shadowed table-default rule's memo.
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddTable", "Table1", [{ id: "A" }]],
+      ["AddRecord", "Table1", null, { A: "test1" }],
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "Table1", colIds: "A" }],  // column
+      ["AddRecord", "_grist_ACLResources", -2, { tableId: "Table1", colIds: "*" }],  // table default
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "user.Access == EDITOR", permissionsText: "-U", memo: "col_deny",
+      }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        // Would grant update, but doesn't apply to the editor: its memo must stay suppressed.
+        resource: -2, aclFormula: "user.Access == OWNER", permissionsText: "+U", memo: "table_allow",
+      }],
+    ]);
+    await assertDeniedWithMemos(editor.getDocAPI(docId).updateRows("Table1", { id: [1], A: ["x"] }),
+      [{ kind: "reason", text: "col_deny" }]);
+  });
+
+  it("keeps a shadowed lower-precedence deny memo", async function() {
+    // The counterpart to the test above. A column rule blocks the edit but has no memo, and a
+    // broader table rule also denies, with one. That broader rule is a real barrier (a reason), not
+    // a false-hope remedy, so its memo is kept even though the column rule settles access first.
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddTable", "Table1", [{ id: "A" }]],
+      ["AddRecord", "Table1", null, { A: "test1" }],
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "Table1", colIds: "A" }],  // column
+      ["AddRecord", "_grist_ACLResources", -2, { tableId: "Table1", colIds: "*" }],  // table default
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "user.Access == EDITOR", permissionsText: "-U",  // no memo
+      }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -2, aclFormula: "", permissionsText: "-U", memo: "This table is locked",
+      }],
+    ]);
+    await assertDeniedWithMemos(editor.getDocAPI(docId).updateRows("Table1", { id: [1], A: ["x"] }),
+      [{ kind: "reason", text: "This table is locked" }]);
+  });
+
+  it("tags a would-allow rule as a remedy", async function() {
+    // A rule that would grant access but doesn't apply to the user is a "remedy" hint, shown
+    // alongside the "reason" from the rule that actually blocks.
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddTable", "Table1", [{ id: "A" }]],
+      ["AddRecord", "Table1", null, { A: "test1" }],
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "Table1", colIds: "*" }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "user.Access == OWNER", permissionsText: "+U", memo: "owners_only",
+      }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "", permissionsText: "-U", memo: "no_edit",
+      }],
+    ]);
+    await assertDeniedWithMemos(editor.getDocAPI(docId).updateRows("Table1", { id: [1], A: ["x"] }),
+      [{ kind: "remedy", text: "owners_only" }, { kind: "reason", text: "no_edit" }]);
+  });
+
+  it("drops a remedy shadowed by an earlier deny in the same rule set", async function() {
+    // The would-allow rule comes after a rule that already denies, so satisfying it couldn't change
+    // the outcome. Its memo is dropped, leaving only the reason.
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddTable", "Table1", [{ id: "A" }]],
+      ["AddRecord", "Table1", null, { A: "test1" }],
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "Table1", colIds: "*" }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "True", permissionsText: "-U", memo: "locked",
+      }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "user.Access == OWNER", permissionsText: "+U", memo: "owners_only",
+      }],
+    ]);
+    await assertDeniedWithMemos(editor.getDocAPI(docId).updateRows("Table1", { id: [1], A: ["x"] }),
+      [{ kind: "reason", text: "locked" }]);
+  });
+
+  it("does not show shadowed memos for row-dependent denials", async function() {
+    // As above, but a row-dependent deny, reported via the row-level per-column censoring path.
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddTable", "Table1", [{ id: "A" }]],
+      ["AddRecord", "Table1", null, { A: "x" }],
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "Table1", colIds: "A" }],  // column
+      ["AddRecord", "_grist_ACLResources", -2, { tableId: "Table1", colIds: "*" }],  // table default
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: 'rec.A == "x"', permissionsText: "-U", memo: "col_deny",
+      }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -2, aclFormula: "user.Access == OWNER", permissionsText: "+U", memo: "table_allow",
+      }],
+    ]);
+    await assertDeniedWithMemos(editor.getDocAPI(docId).updateRows("Table1", { id: [1], A: ["y"] }),
+      [{ kind: "reason", text: "col_deny" }]);
+  });
+
+  it("scopes memos to the touched column when a table-wide update is denied", async function() {
+    // Every column denies update (column A's rule + doc default), so the denial is reported at the
+    // table level. The editor edits column A, so the memo should be column A's reason -- not the
+    // table-default rule's remedy, which only pertains to other columns.
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddTable", "Table1", [{ id: "A" }, { id: "B" }]],
+      ["AddRecord", "Table1", null, { A: "x", B: "y" }],
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "Table1", colIds: "A" }],  // column A
+      ["AddRecord", "_grist_ACLResources", -2, { tableId: "Table1", colIds: "*" }],  // table default
+      ["AddRecord", "_grist_ACLResources", -3, { tableId: "*", colIds: "*" }],       // doc default
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "", permissionsText: "-U", memo: "col_deny",
+      }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -2, aclFormula: "user.Access == OWNER", permissionsText: "+U", memo: "table_allow",
+      }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -3, aclFormula: "", permissionsText: "-U",
+      }],
+    ]);
+    await assertDeniedWithMemos(editor.getDocAPI(docId).updateRows("Table1", { id: [1], A: ["z"] }),
+      [{ kind: "reason", text: "col_deny" }]);
+  });
+
+  it("scopes memos to the touched column for a row-dependent denial", async function() {
+    // A row-dependent deny routes through the per-row path. Every column of this row denies update
+    // (column B's rule plus the row-wide rule), so it throws at the row level. The editor edits
+    // column A, so only the rule that governs column A should be named, not column B's.
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddTable", "Table1", [{ id: "A" }, { id: "B" }]],
+      ["AddRecord", "Table1", null, { A: "lock", B: "y" }],
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "Table1", colIds: "B" }],  // column B
+      ["AddRecord", "_grist_ACLResources", -2, { tableId: "Table1", colIds: "*" }],  // table default
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "True", permissionsText: "-U", memo: "B-memo",
+      }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -2, aclFormula: 'rec.A == "lock"', permissionsText: "-U", memo: "row-memo",
+      }],
+    ]);
+    await assertDeniedWithMemos(editor.getDocAPI(docId).updateRows("Table1", { id: [1], A: ["z"] }),
+      [{ kind: "reason", text: "row-memo" }]);
+  });
+
+  it("scopes memos to the touched column for an upsert", async function() {
+    // An upsert (AddOrUpdateRecord) that updates column B should name only the rule governing B,
+    // not column A's, even though update is denied table-wide.
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddTable", "Table1", [{ id: "A" }, { id: "B" }]],
+      ["AddRecord", "Table1", null, { A: "x", B: "y" }],
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "Table1", colIds: "A" }],  // column A
+      ["AddRecord", "_grist_ACLResources", -2, { tableId: "Table1", colIds: "*" }],  // table default
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "True", permissionsText: "-U", memo: "A-memo",
+      }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -2, aclFormula: "True", permissionsText: "-U", memo: "T-memo",
+      }],
+    ]);
+    await assertDeniedWithMemos(
+      editor.applyUserActions(docId, [
+        ["BulkAddOrUpdateRecord", "Table1", { A: ["x"] }, { B: ["new"] }, {}],
+      ]),
+      [{ kind: "reason", text: "T-memo" }]);
   });
 
   it("respects table wildcard", async function() {
@@ -996,7 +1317,7 @@ describe("GranularAccess", function() {
     });
   });
 
-  it("respects owner-only structure", async function() {
+  async function respectsOwnerOnlyStructure() {
     await freshDoc();
 
     // Make some tables, and lock structure.
@@ -1018,14 +1339,14 @@ describe("GranularAccess", function() {
     await assert.isFulfilled(editor.getDocAPI(docId).getRows("Public2"));
 
     // Owner can download and copy.
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).downloadDoc(docId));
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).copyDoc(docId));
+    await assert.isFulfilled(owner.getDocAPI(docId).download());
+    await assert.isFulfilled(owner.getDocAPI(docId).copyDoc(undefined));
 
     // Editor cannot download or copy. This used to be allowed, but since these operations reveal
     // access rules, they are no longer allowed to non-owners by default.
-    await assert.isRejected((await editor.getWorkerAPI(docId)).downloadDoc(docId),
+    await assert.isRejected(editor.getDocAPI(docId).download(),
       /not authorized to download/);
-    await assert.isRejected((await editor.getWorkerAPI(docId)).copyDoc(docId),
+    await assert.isRejected(editor.getDocAPI(docId).copyDoc(undefined),
       /insufficient access to document to copy it entirely/i);
 
     // Owner can use AddColumn, editor can not.
@@ -1054,7 +1375,7 @@ describe("GranularAccess", function() {
     ]));
     await assert.isRejected(editor.applyUserActions(docId, [
       ["AddEmptyTable", null],
-    ]), /Blocked by table structure access rules/);
+    ]), /Blocked by (full|table) structure access rules/);
 
     // Owner can duplicate a table, editor can not.
     await assert.isFulfilled(owner.applyUserActions(docId, [
@@ -1062,7 +1383,7 @@ describe("GranularAccess", function() {
     ]));
     await assert.isRejected(editor.applyUserActions(docId, [
       ["DuplicateTable", "Public1", "Public1Copy", false],
-    ]), /Blocked by table structure access rules/);
+    ]), /Blocked by (full|table) structure access rules/);
 
     // Owner can modify metadata, editor can not.
     await assert.isFulfilled(owner.applyUserActions(docId, [
@@ -1084,7 +1405,8 @@ describe("GranularAccess", function() {
     await assert.isRejected(editor.applyUserActions(docId, [
       ["UpdateRecord", "_grist_Pages", 1, { indentation: 3 }],
     ]));
-  });
+  }
+  it("respects owner-only structure", respectsOwnerOnlyStructure);
 
   it("non-owners need extra permissions for downloadDoc and copyDoc", async function() {
     // It used to be that "canReadEverything" was enough to allow downloadDoc and copyDoc, but
@@ -1097,10 +1419,10 @@ describe("GranularAccess", function() {
     await freshDoc();
 
     // With no rules, both Owner and Editor may download and copy
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).downloadDoc(docId));
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).copyDoc(docId));
-    await assert.isFulfilled((await editor.getWorkerAPI(docId)).downloadDoc(docId));
-    await assert.isFulfilled((await editor.getWorkerAPI(docId)).copyDoc(docId));
+    await assert.isFulfilled(owner.getDocAPI(docId).download());
+    await assert.isFulfilled(owner.getDocAPI(docId).copyDoc(undefined));
+    await assert.isFulfilled(editor.getDocAPI(docId).download());
+    await assert.isFulfilled(editor.getDocAPI(docId).copyDoc(undefined));
 
     // Make some tables, and lock structure.
     await owner.applyUserActions(docId, [
@@ -1113,10 +1435,10 @@ describe("GranularAccess", function() {
     ]);
 
     // Now only Owner may download and copy.
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).downloadDoc(docId));
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).copyDoc(docId));
-    await assert.isRejected((await editor.getWorkerAPI(docId)).downloadDoc(docId), /Forbidden/);
-    await assert.isRejected((await editor.getWorkerAPI(docId)).copyDoc(docId), /Forbidden/);
+    await assert.isFulfilled(owner.getDocAPI(docId).download());
+    await assert.isFulfilled(owner.getDocAPI(docId).copyDoc(undefined));
+    await assert.isRejected(editor.getDocAPI(docId).download(), /Forbidden/);
+    await assert.isRejected(editor.getDocAPI(docId).copyDoc(undefined), /Forbidden/);
 
     // Give "Access Rules" permission.
     await owner.applyUserActions(docId, [
@@ -1127,10 +1449,10 @@ describe("GranularAccess", function() {
     ]);
 
     // Now again, both Owner and Editor may download and copy.
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).downloadDoc(docId));
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).copyDoc(docId));
-    await assert.isFulfilled((await editor.getWorkerAPI(docId)).downloadDoc(docId));
-    await assert.isFulfilled((await editor.getWorkerAPI(docId)).copyDoc(docId));
+    await assert.isFulfilled(owner.getDocAPI(docId).download());
+    await assert.isFulfilled(owner.getDocAPI(docId).copyDoc(undefined));
+    await assert.isFulfilled(editor.getDocAPI(docId).download());
+    await assert.isFulfilled(editor.getDocAPI(docId).copyDoc(undefined));
 
     // Add the "DocCopies" restriction.
     const results = await owner.applyUserActions(docId, [
@@ -1142,10 +1464,10 @@ describe("GranularAccess", function() {
     const restrictionRuleId = results.retValues[1];
 
     // Editor can no longer download or copy.
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).downloadDoc(docId));
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).copyDoc(docId));
-    await assert.isRejected((await editor.getWorkerAPI(docId)).downloadDoc(docId), /Forbidden/);
-    await assert.isRejected((await editor.getWorkerAPI(docId)).copyDoc(docId), /Forbidden/);
+    await assert.isFulfilled(owner.getDocAPI(docId).download());
+    await assert.isFulfilled(owner.getDocAPI(docId).copyDoc(undefined));
+    await assert.isRejected(editor.getDocAPI(docId).download(), /Forbidden/);
+    await assert.isRejected(editor.getDocAPI(docId).copyDoc(undefined), /Forbidden/);
 
     // Remove the restriction.
     await owner.applyUserActions(docId, [
@@ -1162,23 +1484,23 @@ describe("GranularAccess", function() {
     ]);
     const dataRuleId = result2.retValues[1];
 
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).downloadDoc(docId));
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).copyDoc(docId));
-    await assert.isRejected((await editor.getWorkerAPI(docId)).downloadDoc(docId), /Forbidden/);
-    await assert.isRejected((await editor.getWorkerAPI(docId)).copyDoc(docId), /Forbidden/);
+    await assert.isFulfilled(owner.getDocAPI(docId).download());
+    await assert.isFulfilled(owner.getDocAPI(docId).copyDoc(undefined));
+    await assert.isRejected(editor.getDocAPI(docId).download(), /Forbidden/);
+    await assert.isRejected(editor.getDocAPI(docId).copyDoc(undefined), /Forbidden/);
 
     // If we update data so that it's all visible to the editor, then yes, with "DocCopies" and
     // "AccessRules", they can now download. Test it by changing the rule from -R to +R-CUD.
     await owner.applyUserActions(docId, [
       ["UpdateRecord", "_grist_ACLRules", dataRuleId, { permissionsText: "+R-CUD" }],
     ]);
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).downloadDoc(docId));
-    await assert.isFulfilled((await owner.getWorkerAPI(docId)).copyDoc(docId));
-    await assert.isFulfilled((await editor.getWorkerAPI(docId)).downloadDoc(docId));
-    await assert.isFulfilled((await editor.getWorkerAPI(docId)).copyDoc(docId));
+    await assert.isFulfilled(owner.getDocAPI(docId).download());
+    await assert.isFulfilled(owner.getDocAPI(docId).copyDoc(undefined));
+    await assert.isFulfilled(editor.getDocAPI(docId).download());
+    await assert.isFulfilled(editor.getDocAPI(docId).copyDoc(undefined));
   });
 
-  it("owner can edit rules without structure permission", async function() {
+  async function ownerCanEditRules() {
     await freshDoc();
 
     // Make some tables, and lock structure completely.
@@ -1200,7 +1522,7 @@ describe("GranularAccess", function() {
     // Cannot rename column.
     await assert.isRejected(owner.applyUserActions(docId, [
       ["RenameColumn", "Public1", "A", "Z"],
-    ]), /Blocked by table structure access rules/);
+    ]), /Blocked by (full|table) structure access rules/);
 
     // Can still change rules.
     await owner.applyUserActions(docId, [
@@ -1213,7 +1535,8 @@ describe("GranularAccess", function() {
     await assert.isFulfilled(owner.applyUserActions(docId, [
       ["RenameColumn", "Public1", "A", "Z"],
     ]));
-  });
+  }
+  it("owner can edit rules without structure permission", ownerCanEditRules);
 
   it("supports AddEmptyTable", async function() {
     await freshDoc();
@@ -1235,7 +1558,7 @@ describe("GranularAccess", function() {
     ]));
   });
 
-  it("blocks formulas early", async function() {
+  async function tryPoisonFormulas() {
     await freshDoc();
     // Make some tables, and lock structure.
     await owner.applyUserActions(docId, [
@@ -1248,33 +1571,64 @@ describe("GranularAccess", function() {
     ]);
 
     // Try a modification that would have a detectable side-effect even if reverted.
+    const formula = "datetime.MAXYEAR=1234\nreturn 1";
     await assert.isRejected(editor.applyUserActions(docId, [
-      ["ModifyColumn", "Table1", "A", { isFormula: true, formula: "datetime.MAXYEAR=1234",
-        type: "Int" }],
-    ]), /Blocked by full structure access rules/);
+      ["ModifyColumn", "Table1", "A", { isFormula: true, formula, type: "Int" }],
+    ]), /Blocked by (full|table) structure access rules/);
 
     await assert.isRejected(editor.applyUserActions(docId, [
-      ["UpdateRecord", "_grist_Tables_column", 1, { formula: "datetime.MAXYEAR=1234" }],
-    ]), /Blocked by full structure access rules/);
+      ["UpdateRecord", "_grist_Tables_column", 1, { formula }],
+    ]), /Blocked by (full|table) structure access rules/);
 
     await assert.isRejected(editor.applyUserActions(docId, [
-      ["AddRecord", "_grist_Tables_column", null, { formula: "datetime.MAXYEAR=1234" }],
-    ]), /Blocked by full structure access rules/);
+      ["AddRecord", "_grist_Tables_column", null, { formula }],
+    ]), /Blocked by (full|table) structure access rules/);
 
     await assert.isRejected(editor.applyUserActions(docId, [
-      ["AddRecord", "_grist_Validations", null, { formula: "datetime.MAXYEAR=1234" }],
-    ]), /Blocked by full structure access rules/);
+      ["AddRecord", "_grist_Validations", null, { formula, tableRef: 1 }],
+    ]), /Blocked by (full|table) structure access rules/);
 
     await assert.isRejected(editor.applyUserActions(docId, [
-      ["SetDisplayFormula", "Table1", null, 1, "datetime.MAXYEAR=1234"],
-    ]), /Blocked by full structure access rules/);
+      ["SetDisplayFormula", "Table1", null, 1, formula],
+    ]), /Blocked by (full|table) structure access rules/);
 
-    // Make sure that the poison formula was never evaluated.
+    // Adding a column or a table can bring a formula along too.
+    const poison = { isFormula: true, formula, type: "Int" };
+    for (const actions of [
+      [["AddColumn", "Table1", "Z", poison]],
+      [["AddVisibleColumn", "Table1", "Z", poison]],
+      [["AddTable", "Table2", [{ id: "Z", ...poison }]], ["AddRecord", "Table2", null, {}]],
+      [["ApplyDocActions", [["AddColumn", "Table1", "Z", poison]]]],
+    ]) {
+      await assert.isRejected(editor.applyUserActions(docId, actions));
+    }
+
+    // Report whether the poison formula was evaluated.
     await owner.applyUserActions(docId, [
       ["ModifyColumn", "Table1", "A", { isFormula: true, formula: "datetime.MAXYEAR",
         type: "Int" }],
     ]);
-    assert.deepEqual((await owner.getDocAPI(docId).getRows("Table1")).A, [9999]);
+    return (await owner.getDocAPI(docId).getRows("Table1")).A[0];
+  }
+  it("blocks formulas early", async function() {
+    assert.equal(await tryPoisonFormulas(), 9999);   // Check that the formula never ran.
+  });
+
+  describe("late-checks", function() {
+    // The checks after the data engine are the backstop for access control, but the early checks
+    // keep tests from reaching them. These tests run with the early checks off.
+    const lateSandbox = sinon.createSandbox();
+    before(() => lateSandbox.stub(GranularAccess.prototype, "checkUserActions"));
+    after(() => lateSandbox.restore());
+
+    it("persist data when action is rejected with schema action", async () => {
+      assert.equal(await rejectSchemaActions(), false);   // Check that the value changed.
+    });
+    it("respects owner-only structure", respectsOwnerOnlyStructure);
+    it("owner can edit rules without structure permission", ownerCanEditRules);
+    it("rejects formulas, though they get evaluated", async function() {
+      assert.equal(await tryPoisonFormulas(), 1234);   // Check that the formula ran.
+    });
   });
 
   it("allows AddOrUpdateRecord only with full read access", async function() {
@@ -1446,7 +1800,7 @@ describe("GranularAccess", function() {
     for (const includeData of [false, true]) {
       await assert.isRejected(editor.applyUserActions(docId, [
         ["DuplicateTable", "Data4", "Data4Copy", includeData],
-      ]), /Blocked by table structure access rules/);
+      ]), /Blocked by full structure access rules/);
     }
 
     // Owner can still perform DuplicateTable, even with partial read access or
@@ -1781,6 +2135,15 @@ describe("GranularAccess", function() {
         resource: 1, aclFormula: "newRec.A != 1", permissionsText: "-U",
       }],
     ]), /Only owners can modify access rules/);
+
+    await assert.isRejected(editor.applyUserActions(docId, [
+      ["ApplyDocActions", []],
+      ["ApplyUndoActions", []],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: 1, aclFormula: "newRec.A != 1", permissionsText: "-U",
+      }],
+    ]), /Only owners can modify access rules/);
+
     await assert.isFulfilled(owner.applyUserActions(docId, [
       ["AddRecord", "_grist_ACLRules", null, {
         resource: 1, aclFormula: 'user.Access != "owners"', permissionsText: "-R",
@@ -1803,7 +2166,7 @@ describe("GranularAccess", function() {
     ]);
 
     // Editor cannot download doc with some private info.
-    await assert.isRejected((await editor.getWorkerAPI(docId)).downloadDoc(docId));
+    await assert.isRejected(editor.getDocAPI(docId).download());
 
     // Grant editor special access to access rules.
     await owner.applyUserActions(docId, [
@@ -1825,7 +2188,7 @@ describe("GranularAccess", function() {
       ]);
     }
     // Editor still cannot download doc.
-    await assert.isRejected((await editor.getWorkerAPI(docId)).downloadDoc(docId));
+    await assert.isRejected(editor.getDocAPI(docId).download());
 
     // Grant editor special access to download document.
     await owner.applyUserActions(docId, [
@@ -1836,11 +2199,14 @@ describe("GranularAccess", function() {
     ]);
 
     // Download should work, and have FullCopies rules/resources removed.
-    const download = await (await editor.getWorkerAPI(docId)).downloadDoc(docId);
+    const download = await editor.getDocAPI(docId).download();
     const worker = await editor.getWorkerAPI("import");
-    const uploadId = await worker.upload(await (download as any).buffer(), "upload.grist");
+    const buffer = await (download as any).buffer();
     const workspaceId = (await editor.getOrgWorkspaces("current"))[0].id;
-    const copyDocId = (await worker.importDocToWorkspace(uploadId, workspaceId)).id;
+    const copyDocId = (await worker.importDocToWorkspace(
+      [{ contents: new Blob([buffer]), name: "upload.grist" }],
+      workspaceId,
+    )).id;
     assert.deepEqual(await editor.getDocAPI(copyDocId).getRows("_grist_ACLResources"),
       { id: [1, 2, 3, 4],
         colIds: ["", "*", "*", "AccessRules"],
@@ -1865,6 +2231,53 @@ describe("GranularAccess", function() {
         tableId: ["", "Data3", "Sensitive", "*SPECIAL", "*SPECIAL"] });
     assert.deepEqual((await editor.getDocAPI(docId).getRows("_grist_ACLRules")).resource,
       [1, 2, 3, 1, 1, 4, 5]);
+  });
+
+  it("applies read rules to import merge previews", async function() {
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddTable", "People", [{ id: "Name", type: "Text" }, { id: "Private", type: "Bool" }]],
+      ["BulkAddRecord", "People", [null, null], { Name: ["Ann", "Cyd"], Private: [false, true] }],
+      ["AddTable", "Secret", [{ id: "Name", type: "Text" }]],
+      ["AddRecord", "Secret", null, { Name: "Zed" }],
+      ["AddTable", "Open", [{ id: "Name", type: "Text" }]],
+      ["AddRecord", "Open", null, { Name: "Bob" }],
+      ["AddTable", "Open2", [{ id: "Name", type: "Text" }]],
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "Secret", colIds: "*" }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, aclFormula: "user.Access != OWNER", permissionsText: "none",
+      }],
+      ["AddRecord", "_grist_ACLResources", -2, { tableId: "People", colIds: "*" }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -2, aclFormula: "user.Access != OWNER and rec.Private", permissionsText: "none",
+      }],
+    ]);
+    // A merge preview compares two tables, returning values from both.
+    const diff = (cli: GristClient, srcTableId: string, destTableId: string, colId = "Name") =>
+      cli.send("generateImportDiff", 0, srcTableId,
+        { destTableId, destCols: [{ colId, formula: "$" + colId }], sourceCols: [] },
+        { mergeCols: [colId], mergeStrategy: { type: "replace-with-nonblank-source" } });
+    const denied = /Blocked by read access rules/;
+
+    // The owner can compare any two tables.
+    assert.deepEqual((await diff(cliOwner, "Secret", "People")).data.details.rightChanges.tableDeltas.Secret
+      .columnDeltas, { Name: { 1: [[""], ["Zed"]] } });
+
+    // The editor can compare tables that are fully readable.
+    assert.equal((await diff(cliEditor, "Open", "Open2")).error, undefined);
+
+    // The editor cannot involve a table that is hidden, or that has hidden rows.
+    assert.match((await diff(cliEditor, "Secret", "People")).error!, denied);
+    assert.match((await diff(cliEditor, "Secret", "Open")).error!, denied);
+    assert.match((await diff(cliEditor, "Open", "Secret")).error!, denied);
+    assert.match((await diff(cliEditor, "Open", "People")).error!, denied);
+    assert.match((await diff(cliEditor, "People", "Open")).error!, denied);
+
+    // Nobody can involve a table that isn't a user table.
+    assert.match((await diff(cliEditor, "_gristsys_ActionHistory", "Open", "id")).error!, denied);
+    assert.match((await diff(cliOwner, "_gristsys_ActionHistory", "Open", "id")).error!, denied);
+    assert.match((await diff(cliEditor, "Open", "_grist_Tables", "id")).error!, denied);
+    assert.match((await diff(cliOwner, "Open", "_grist_Tables", "id")).error!, denied);
   });
 
   it("handles fork ownership gracefully", async function() {
@@ -2687,7 +3100,7 @@ describe("GranularAccess", function() {
     // to accidentally edit/view through it at least.
   });
 
-  it("allows characteristic tables", async function() {
+  it("allows user attribute tables", async function() {
     await freshDoc();
 
     const editorProfile = await editor.getUserProfile();
@@ -2728,7 +3141,7 @@ describe("GranularAccess", function() {
     await assertDeniedFor(editor.getDocAPI(docId).getRows("Zones"), ["owner check"]);
   });
 
-  it("allows characteristic tables to control row access", async function() {
+  it("allows user attribute tables to control row access", async function() {
     await freshDoc();
 
     const ownerProfile = await owner.getUserProfile();
@@ -3335,8 +3748,7 @@ describe("GranularAccess", function() {
       await delay(100);
       assert.equal(cliEditor.isOpen(), false);
       assert.equal(cliOwner.isOpen(), false);
-    }
-    finally {
+    } finally {
       timeoutStub.restore();
     }
   });
@@ -3697,6 +4109,102 @@ describe("GranularAccess", function() {
       /Blocked by table read access rules/);
   });
 
+  it("asks for reload when user attribute table changes significantly", async function() {
+    await freshDoc();
+
+    // Add a user attribute table.
+    await owner.applyUserActions(docId, [
+      ["AddTable", "Leads", [{ id: "Name" }, { id: "Place" }]],
+      ["AddRecord", "Leads", null, { Name: "Yi Wen", Place: "Seattle" }],
+      ["AddRecord", "Leads", null, { Name: "Zeng Hua", Place: "Boston" }],
+      ["AddRecord", "Leads", null, { Name: "Tao Ping", Place: "Cambridge" }],
+      ["AddTable", "Zones", [{ id: "Email" }, { id: "City" }]],
+      ["AddRecord", "Zones", null, { Email: "chimpy@getgrist.com", City: "Seattle" }],
+      ["AddRecord", "Zones", null, { Email: "charon@getgrist.com", City: "Boston" }],
+      ["AddRecord", "_grist_ACLResources", -1, { tableId: "*", colIds: "*" }],
+      ["AddRecord", "_grist_ACLResources", -2, { tableId: "Leads", colIds: "*" }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -1, userAttributes: JSON.stringify({
+          name: "Zone",
+          tableId: "Zones",
+          charId: "Email",
+          lookupColId: "Email",
+        }),
+      }],
+      ["AddRecord", "_grist_ACLRules", null, {
+        resource: -2, aclFormula: "user.Zone.City and user.Zone.City != rec.Place", permissionsText: "none",
+      }],
+    ]);
+
+    // Check owner (chimpy) and editor (charon) see expected data.
+    assert.deepEqual(await owner.getDocAPI(docId).getRecords("Leads"),
+      [{ id: 1, fields: { Name: "Yi Wen", Place: "Seattle" } }]);
+
+    assert.deepEqual(await editor.getDocAPI(docId).getRecords("Leads"),
+      [{ id: 2, fields: { Name: "Zeng Hua", Place: "Boston" } }]);
+
+    // We'll be checking message types. Ignore somewhat unpredictable
+    // user presence messages which are not relevant to this test.
+    cliOwner.ignorePresenceUpdates();
+    cliEditor.ignorePresenceUpdates();
+
+    // Open fresh clients, then change owner's access via user attribute table.
+    await reopenClients();
+    await owner.applyUserActions(docId, [
+      ["UpdateRecord", "Zones", 1, { City: "Boston" }],
+    ]);
+    // Owner should see a shutdown request, editor just a change.
+    assert.equal((await cliOwner.read()).type, "docShutdown");
+    assert.equal((await cliEditor.read()).type, "docUserAction");
+    assert.deepEqual(await owner.getDocAPI(docId).getRecords("Leads"),
+      [{ id: 2, fields: { Name: "Zeng Hua", Place: "Boston" } }]);
+
+    // Start over, this time changing editor's access.
+    await reopenClients();
+    await owner.applyUserActions(docId, [
+      ["UpdateRecord", "Zones", 2, { City: "Seattle" }],
+    ]);
+    assert.equal((await cliOwner.read()).type, "docUserAction");
+    assert.equal((await cliEditor.read()).type, "docShutdown");
+    assert.deepEqual(await editor.getDocAPI(docId).getRecords("Leads"),
+      [{ id: 1, fields: { Name: "Yi Wen", Place: "Seattle" } }]);
+
+    // Start over, this time making a neutral change (adding a column).
+    await reopenClients();
+    await owner.applyUserActions(docId, [
+      ["AddColumn", "Zones", "NewCol", { type: "Int" }],
+    ]);
+    assert.equal((await cliOwner.read()).type, "docUserAction");
+    assert.equal((await cliEditor.read()).type, "docUserAction");
+  });
+
+  it("sends trigger monitor rows only to owners", async function() {
+    await freshDoc();
+    const tableRef = (await owner.applyUserActions(docId, [
+      ["AddTable", "Data1", [{ id: "Name", type: "Text" }]],
+    ])).retValues[0].id;
+    // A trigger with no actions still feeds the monitor, which is on by default.
+    await owner.applyUserActions(docId, [
+      ["AddRecord", "_grist_Triggers", null, {
+        tableRef, eventTypes: [GristObjCode.List, "add"], actions: "[]", enabled: true,
+      }],
+    ]);
+    const activeDoc = (await docManager.getActiveDoc(docId))!;
+    const broadcast = sandbox.spy(activeDoc.docClients, "broadcastDocMessage");
+    await owner.applyUserActions(docId, [["AddRecord", "Data1", null, { Name: "Ann" }]]);
+
+    // The monitor message isn't awaited by the action, so wait for it to go out to every session.
+    const monitorCalls = broadcast.getCalls().filter(call => call.args[1] === "docChatter");
+    assert.lengthOf(monitorCalls, 1);
+    await monitorCalls[0].returnValue;
+    await cliOwner.waitForServer();
+    await cliEditor.waitForServer();
+    const ownerChatter = cliOwner.messages.filter(m => m.type === "docChatter");
+    assert.deepEqual(ownerChatter.map(m => m.data.trigger.rows.map((r: any) => [r.rowId, r.data.Name])),
+      [[[1, "Ann"]]]);
+    assert.notInclude(cliEditor.messages.map(m => m.type), "docChatter");
+  });
+
   it("controls read and write access to attachment content", async function() {
     await freshDoc();
 
@@ -3947,8 +4455,7 @@ describe("GranularAccess", function() {
       // Test our new rule based on UserRef attribute.
       result = await anonym.send("applyUserActions", 0, [["AddRecord", "Data", null, {}]]);
       assert.equal(result.errorCode, "ACL_DENY");
-    }
-    finally {
+    } finally {
       anonym.flush();
       await closeClient(anonym);
     }
@@ -3973,10 +4480,84 @@ describe("GranularAccess", function() {
     // Try to modify _grist_Attachments by shady means.
     await assert.isRejected(owner.getDocAPI(docId).addRows("_grist_Attachments", { fileName: ["A", "B"] }),
       /_grist_Attachments modification is not allowed/);
-    await assert.isRejected(owner.getDocAPI(docId).updateRows("_grist_Attachments", { id: [1], fileName: ["A"] }),
+    // Renaming is allowed (see the test below), but nothing else about the row is.
+    await assert.isRejected(owner.getDocAPI(docId).updateRows("_grist_Attachments", { id: [1], fileIdent: ["A"] }),
       /_grist_Attachments modification is not allowed/);
     await assert.isRejected(owner.getDocAPI(docId).removeRows("_grist_Attachments", [1]),
       /_grist_Attachments modification is not allowed/);
+  });
+
+  // The attachment editor renames files by updating _grist_Attachments.fileName, so
+  // that update needs to survive the lockdown on this table. The lockdown only applies
+  // when there are rules, and a share counts as rules even if the owner wrote none.
+  const attachmentScenarios: { name: string, setup: UserAction[], rulesApply: boolean }[] = [
+    { name: "a plain document", setup: [], rulesApply: false },
+    {
+      name: "a document with rules",
+      rulesApply: true,
+      setup: [
+        ["AddRecord", "_grist_ACLResources", -1, { tableId: "*", colIds: "*" }],
+        ["AddRecord", "_grist_ACLRules", null, {
+          resource: -1, aclFormula: "user.Access in [OWNER]", permissionsText: "all",
+        }],
+      ],
+    },
+    {
+      name: "a document with an unpublished share",
+      rulesApply: true,
+      setup: [
+        // A link id distinct from the one the share tests below use, since
+        // getShareKeyForUrl looks shares up by link id across all documents.
+        ["AddRecord", "_grist_Shares", null, { linkId: "rename-att", options: '{"publish": false}' }],
+      ],
+    },
+  ];
+
+  for (const { name, setup, rulesApply } of attachmentScenarios) {
+    it(`can rename attachments in ${name}`, async function() {
+      await freshDoc();
+      await owner.applyUserActions(docId, [
+        ["AddTable", "Data1", [{ id: "Texts", type: "Attachments" }]],
+        ...setup,
+      ]);
+
+      const i1 = await owner.getDocAPI(docId).uploadAttachment("content1", "1.txt");
+      await owner.getDocAPI(docId).addRows("Data1", { Texts: [[GristObjCode.List, i1]] });
+
+      await assert.isFulfilled(
+        owner.getDocAPI(docId).updateRows("_grist_Attachments", { id: [i1], fileName: ["renamed.txt"] }));
+      const rows = await owner.getDocAPI(docId).getRows("_grist_Attachments");
+      assert.deepEqual(rows.fileName, ["renamed.txt"]);
+
+      if (rulesApply) {
+        // No smuggling another column along with the file name.
+        await assert.isRejected(
+          owner.getDocAPI(docId).updateRows("_grist_Attachments",
+            { id: [i1], fileName: ["other.txt"], fileIdent: ["bogus"] }),
+          /_grist_Attachments modification is not allowed/);
+      }
+
+      // The share tests below expect to find only their own shares in the home database.
+      await removeShares(docId, owner);
+    });
+  }
+
+  it("stops applying a share's rules once the share is gone", async function() {
+    await freshDoc();
+    await owner.applyUserActions(docId, [
+      ["AddRecord", "_grist_Shares", null, { linkId: "share-gone", options: '{"publish": false}' }],
+    ]);
+    const i1 = await owner.getDocAPI(docId).uploadAttachment("content1", "1.txt");
+
+    // A share brings rules with it, which switch on the lockdown of _grist_Attachments.
+    await assert.isRejected(
+      owner.getDocAPI(docId).updateRows("_grist_Attachments", { id: [i1], fileIdent: ["x"] }),
+      /_grist_Attachments modification is not allowed/);
+
+    // Removing the last share should take effect right away, without a reload.
+    await removeShares(docId, owner);
+    await assert.isFulfilled(
+      owner.getDocAPI(docId).updateRows("_grist_Attachments", { id: [i1], fileIdent: ["x"] }));
   });
 
   describe("shares", function() {
@@ -4493,8 +5074,19 @@ async function assertDeniedFor(check: Promise<any>, memos: string[], test = /acc
   try {
     await check;
     throw new Error("not denied");
+  } catch (e) {
+    assert.match(e?.details?.userError, test);
+    // Memos are now {kind, text}; compare on text so existing expectations keep working.
+    assert.deepEqual((e?.details?.memos ?? []).map((m: any) => m.text), memos);
   }
-  catch (e) {
+}
+
+// Like assertDeniedFor, but asserts the full tagged memos ({kind, text}).
+async function assertDeniedWithMemos(check: Promise<any>, memos: Memo[], test = /access rules/) {
+  try {
+    await check;
+    throw new Error("not denied");
+  } catch (e) {
     assert.match(e?.details?.userError, test);
     assert.deepEqual(e?.details?.memos ?? [], memos);
   }
@@ -4515,8 +5107,7 @@ async function assertFlux(check: Promise<any>) {
   try {
     await check;
     throw new Error("not denied");
-  }
-  catch (e) {
+  } catch (e) {
     assert.match(e?.details?.userError, /Document in flux/);
   }
 }

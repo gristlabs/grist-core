@@ -1,5 +1,6 @@
 import { colors, isNarrowScreenObs } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
+import { tokens } from "app/common/ThemePrefs";
 
 import { Disposable, dom, DomArg, DomElementArg, makeTestId, Observable, styled } from "grainjs";
 
@@ -130,20 +131,22 @@ const cssBanner = styled("div", `
   display: flex;
   padding: 10px;
   gap: 16px;
-  color: ${colors.light};
+  color: ${tokens.white};
+  background: #676767;
+  --icon-color: currentColor;
 
   & a {
-    color: ${colors.light};
+    color: inherit;
     text-decoration: underline;
   }
 
   &-info {
-    color: ${colors.dark};
-    --icon-color: ${colors.dark};
+    color: ${tokens.black};
     background: #FFFACD;
   }
 
   &-warning {
+    color: #4c2e00;
     background: #E6A117;
   }
 
@@ -173,7 +176,6 @@ const cssButton = styled(icon, `
   width: 16px;
   height: 16px;
   cursor: pointer;
-  background-color: white;
 `);
 
 const cssExpandButton = styled(cssButton, `
@@ -200,5 +202,4 @@ const cssIcon = styled(icon, `
   flex-shrink: 0;
   width: 16px;
   height: 16px;
-  background-color: white;
 `);

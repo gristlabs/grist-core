@@ -13,9 +13,10 @@ import { HomeDBManager, UserChange } from "app/gen-server/lib/homedb/HomeDBManag
 import { IAccessTokens } from "app/server/lib/AccessTokens";
 import { RequestWithLogin } from "app/server/lib/Authorizer";
 import { Comm } from "app/server/lib/Comm";
-import { IGristCoreConfig, loadGristCoreConfig } from "app/server/lib/configCore";
-import { create } from "app/server/lib/create";
+import { getCreate } from "app/server/lib/create";
+import { DocApiUsageTracker } from "app/server/lib/DocApiUsageTracker";
 import { DocManager } from "app/server/lib/DocManager";
+import { IDocWorkerMap } from "app/server/lib/DocWorkerMap";
 import { Hosts } from "app/server/lib/extractOrg";
 import { GristJobs } from "app/server/lib/GristJobs";
 import { IAssistant } from "app/server/lib/IAssistant";
@@ -26,6 +27,8 @@ import { IDocNotificationManager } from "app/server/lib/IDocNotificationManager"
 import { IDocStorageManager } from "app/server/lib/IDocStorageManager";
 import { INotifier } from "app/server/lib/INotifier";
 import { InstallAdmin } from "app/server/lib/InstallAdmin";
+import { IOAuthValidator } from "app/server/lib/IOAuthValidator";
+import { IWebSocketProxy } from "app/server/lib/IWebSocketProxy";
 import { IPermitStore } from "app/server/lib/Permit";
 import { IPubSubManager } from "app/server/lib/PubSubManager";
 import { ISendAppPageOptions } from "app/server/lib/sendAppPage";
@@ -38,6 +41,8 @@ import { IncomingMessage } from "http";
 
 import * as express from "express";
 
+import type { SiteMetricsSource } from "app/gen-server/lib/Housekeeper";
+
 /**
  *
  * Coordinate storage for documents across file systems,
@@ -48,13 +53,18 @@ export interface StorageCoordinator {
   hardDeleteDoc(docId: string): Promise<void>;
 }
 
+export interface ResourceUrlOptions {
+  purpose?: "api" | "html";
+  /** If set, use this as the document identifier in the URL instead of resource.urlId. */
+  effectiveUrlId?: string;
+}
+
 /**
  * Basic information about a Grist server.  Accessible in many
  * contexts, including request handlers and ActiveDoc methods.
  */
 export interface GristServer extends StorageCoordinator {
   readonly create: ICreate;
-  settings?: IGristCoreConfig;
   getHost(): string;
   getHomeUrl(req: express.Request, relPath?: string): string;
   getHomeInternalUrl(relPath?: string): string;
@@ -63,15 +73,17 @@ export interface GristServer extends StorageCoordinator {
   getOrgUrl(orgKey: string | number): Promise<string>;
   getMergedOrgUrl(req: RequestWithLogin, pathname?: string): string;
   getResourceUrl(resource: Organization | Workspace | Document,
-    purpose?: "api" | "html"): Promise<string>;
+    options?: ResourceUrlOptions): Promise<string>;
   getGristConfig(): GristLoadConfig;
   getPermitStore(): IPermitStore;
   getExternalPermitStore(): IPermitStore;
   getSessions(): Sessions;
   getComm(): Comm;
+  getSocketProxy(): IWebSocketProxy | undefined;
   getDeploymentType(): GristDeploymentType;
   getHosts(): Hosts;
   getActivations(): ActivationsManager;
+  getInstallationId(): string;
   getInstallAdmin(): InstallAdmin;
   getHomeDBManager(): HomeDBManager;
   getStorageManager(): IDocStorageManager;
@@ -81,6 +93,8 @@ export interface GristServer extends StorageCoordinator {
   hasNotifier(): boolean;
   getNotifier(): INotifier;
   getDocNotificationManager(): IDocNotificationManager | undefined;
+  getSiteMetricsSource(): SiteMetricsSource | undefined;
+  getOAuthValidator(): IOAuthValidator | undefined;
   getPubSubManager(): IPubSubManager;
   getAssistant(): IAssistant | undefined;
   getDocTemplate(): Promise<DocTemplate>;
@@ -92,7 +106,6 @@ export interface GristServer extends StorageCoordinator {
   getPlugins(): LocalPlugin[];
   servesPlugins(): boolean;
   getBundledWidgets(): ICustomWidget[];
-  getBootKey(): string | undefined;
   getSandboxInfo(): Promise<SandboxInfo>;
   getInfo(key: string): any;
   getJobs(): GristJobs;
@@ -103,6 +116,17 @@ export interface GristServer extends StorageCoordinator {
   publishLatestVersionAvailable(latestVersionAvailable: LatestVersionAvailable): Promise<void>;
   setRestrictedMode(restrictedMode?: boolean): void;
   getDocManager(): DocManager;
+  hasDocManager(): boolean;
+  getDocWorkerMap(): IDocWorkerMap | null;
+  // This server's doc-worker id, or null if it isn't a doc worker. Lets callers
+  // tell whether a given doc is hosted here (vs. needing to be forwarded).
+  getWorkerId(): string | null;
+  // Whether the url this server publishes for documents is only its own guess at one.
+  // See DocWorkerIdentity.
+  publicUrlIsGuessed(): boolean;
+  // Shared per-doc API usage tracker, present on servers that host docs. Used to
+  // charge in-process doc work (e.g. a local MCP tool call) against API limits.
+  getDocApiUsageTracker?(): DocApiUsageTracker | undefined;
   isRestrictedMode(): boolean;
   onUserChange(callback: (change: UserChange) => Promise<void>): void;
   onStreamingDestinationsChange(callback: (orgId?: number) => Promise<void>): void;
@@ -170,8 +194,7 @@ export interface DocTemplate {
  */
 export function createDummyGristServer(): GristServer {
   return {
-    create,
-    settings: loadGristCoreConfig(),
+    create: getCreate(),
     getHost() { return "localhost:4242"; },
     getHomeUrl() { return "http://localhost:4242"; },
     getHomeInternalUrl() { return "http://localhost:4242"; },
@@ -185,9 +208,11 @@ export function createDummyGristServer(): GristServer {
     getResourceUrl() { return Promise.resolve(""); },
     getSessions() { throw new Error("no sessions"); },
     getComm() { throw new Error("no comms"); },
+    getSocketProxy() { throw new Error("no proxy"); },
     getDeploymentType() { return "core"; },
     getHosts() { throw new Error("no hosts"); },
     getActivations() { throw new Error("no activations"); },
+    getInstallationId() { throw new Error("no installation id"); },
     getInstallAdmin() { throw new Error("no install admin"); },
     getHomeDBManager() { throw new Error("no db"); },
     getStorageManager() { throw new Error("no storage manager"); },
@@ -196,6 +221,8 @@ export function createDummyGristServer(): GristServer {
     getWidgetRepository() { throw new Error("no widget repository"); },
     getNotifier() { throw new Error("no notifier"); },
     getDocNotificationManager(): IDocNotificationManager | undefined { return undefined; },
+    getSiteMetricsSource(): SiteMetricsSource | undefined { return undefined; },
+    getOAuthValidator(): IOAuthValidator | undefined { return undefined; },
     getPubSubManager(): IPubSubManager { throw new Error("no PubSubManager"); },
     hasNotifier() { return false; },
     getAssistant() { return undefined; },
@@ -208,7 +235,6 @@ export function createDummyGristServer(): GristServer {
     servesPlugins() { return false; },
     getPlugins() { return []; },
     getBundledWidgets() { return []; },
-    getBootKey() { return undefined; },
     getSandboxInfo() { throw new Error("no sandbox"); },
     getInfo(key: string) { return undefined; },
     getJobs(): GristJobs { throw new Error("no job system"); },
@@ -219,6 +245,10 @@ export function createDummyGristServer(): GristServer {
     publishLatestVersionAvailable() { return Promise.resolve(); },
     setRestrictedMode() { /* do nothing */ },
     getDocManager() { throw new Error("no DocManager"); },
+    hasDocManager() { return false; },
+    getDocWorkerMap() { return null; },
+    getWorkerId() { return null; },
+    publicUrlIsGuessed() { return true; },
     isRestrictedMode() { return false; },
     onUserChange() { /* do nothing */ },
     onStreamingDestinationsChange() { /* do nothing */ },

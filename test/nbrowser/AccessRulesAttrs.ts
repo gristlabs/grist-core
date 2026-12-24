@@ -3,7 +3,7 @@
  * autocomplete suggestions and errors.
  */
 import { UserAPI } from "app/common/UserAPI";
-import { enterRulePart, findDefaultRuleSetWait, removeRules,
+import { enterRulePart, findDefaultRuleSetWait, removeRules, revertAccessRules,
   startEditingAccessRules, triggerAutoComplete } from "test/nbrowser/aclTestUtils";
 import * as gu from "test/nbrowser/gristUtils";
 import { setupTestSuite } from "test/nbrowser/testUtils";
@@ -47,12 +47,14 @@ describe("AccessRulesAttrs", function() {
     // Add rules for TableFoo.
     await driver.findContentWait("button", /Add table rules/, 2000).click();
     await gu.findOpenMenuItem("li", /TableFoo/, 3000).click();
+    await gu.waitForMenuAction();
     let ruleSet = findDefaultRuleSetWait(/TableFoo/);
 
     // Add a rule that only allows reading row with "foo" in it (all lowercase).
     await enterRulePart(ruleSet, 1, '$SomeText == "foo"', "Allow all");
     await ruleSet.find(".test-rule-extra-add .test-rule-add").click();
     await enterRulePart(ruleSet, 2, null, "Deny all");
+    await gu.waitForServer();
     await driver.find(".test-rules-save").click();
     await gu.waitForServer();
 
@@ -64,6 +66,7 @@ describe("AccessRulesAttrs", function() {
     // Now try a rule that lowercases the text value.
     ruleSet = findDefaultRuleSetWait(/TableFoo/);
     await enterRulePart(ruleSet, 1, '$SomeText.lower() == "foo"', "Allow all");
+    await gu.waitForServer();
     await driver.find(".test-rules-save").click();
     await gu.waitForServer();
     assert.deepEqual(await api.getDocAPI(docId).getRecords("TableFoo"), [
@@ -74,7 +77,8 @@ describe("AccessRulesAttrs", function() {
     // Try uppercase, with no matches.
     ruleSet = findDefaultRuleSetWait(/TableFoo/);
     await enterRulePart(ruleSet, 1, '$SomeText.upper() == "foo"', "Allow all");
-    await driver.findWait(".test-rules-save", 500).click();
+    await gu.waitForServer();
+    await driver.find(".test-rules-save").click();
     await gu.waitForServer();
     assert.deepEqual(await api.getDocAPI(docId).getRecords("TableFoo"), []);
   });
@@ -114,6 +118,8 @@ describe("AccessRulesAttrs", function() {
       await checkNoCompletions();
     });
     await driver.sendKeys(Key.ESCAPE);
+
+    await revertAccessRules();
   });
 
   it("should show errors for invalid attributes", async function() {
@@ -134,6 +140,8 @@ describe("AccessRulesAttrs", function() {
     // Valid
     await enterRulePart(ruleSet, 1, "$SomeText.lower() == user.Email.upper()", "Allow all");
     await checkError(ruleSet, 1, null);
+
+    await revertAccessRules();
   });
 
   it("should show toast on actions when rule does not apply", async function() {
@@ -155,11 +163,13 @@ describe("AccessRulesAttrs", function() {
     // While this column is Text, we can use "lower()" method, and everything works.
     await driver.findContentWait("button", /Add table rules/, 2000).click();
     await gu.findOpenMenuItem("li", /TableFoo/, 3000).click();
+    await gu.waitForMenuAction();
     ruleSet = findDefaultRuleSetWait(/TableFoo/);
     // This rule won't match anything, which is fine, we are only interested in its validity.
     await enterRulePart(ruleSet, 1, 'newRec.OtherText.lower() == "blah"', { U: "deny", C: "deny" });
     await ruleSet.find(".test-rule-extra-add .test-rule-add").click();
     await enterRulePart(ruleSet, 2, null, "Allow all");
+    await gu.waitForServer();
     await driver.find(".test-rules-save").click();
     await gu.waitForServer();
 
@@ -168,7 +178,7 @@ describe("AccessRulesAttrs", function() {
     assert.deepEqual(await gu.getVisibleGridCells({ cols: ["SomeText", "OtherText"], rowNums: [2] }), ["FoO", "FoO"]);
     // We can edit data (rule restricting edits is valid because type is Text, and doesn't match).
     await gu.getCell({ rowNum: 2, col: "SomeText" }).click();
-    await gu.enterCell(Key.DELETE);
+    await gu.pressKeysOnCell(Key.DELETE);
     assert.deepEqual(await gu.getVisibleGridCells({ cols: ["SomeText", "OtherText"], rowNums: [2] }), ["", "2"]);
     await gu.checkForErrors();
     await gu.undo();
@@ -182,7 +192,7 @@ describe("AccessRulesAttrs", function() {
     await gu.enterCell("ciao");
     assert.deepEqual(await gu.getVisibleGridCells({ cols: ["SomeText", "OtherText"], rowNums: [2] }), ["ciao", "ciao"]);
     await gu.checkForErrors();
-    await gu.enterCell(Key.DELETE);
+    await gu.pressKeysOnCell(Key.DELETE);
     assert.deepEqual(await gu.getVisibleGridCells({ cols: ["SomeText", "OtherText"], rowNums: [2] }), ["ciao", "ciao"]);
     assert.match((await gu.getToasts())[0], /Rule.*has an error: Not a function: 'newRec.OtherText.lower'/);
     await gu.undo();
@@ -211,8 +221,7 @@ async function checkError(ruleSet: WebElement, partNum: number, errorRegExp: Reg
   const elem = ruleSet.find(`.test-rule-part:nth-child(${partNum}) .test-rule-error`);
   if (errorRegExp) {
     assert.match(await elem.getText(), errorRegExp);
-  }
-  else {
+  } else {
     assert.equal(await elem.isPresent(), false);
   }
 }

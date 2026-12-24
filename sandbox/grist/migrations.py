@@ -1390,3 +1390,43 @@ def migration45(tdset):
     }))
 
   return tdset.apply_doc_actions(doc_actions)
+
+
+@migration(schema_version=46)
+def migration46(tdset):
+  """
+  Adds column to store trigger condition, a new way to define when triggers are invoked.
+  """
+  return tdset.apply_doc_actions([
+    add_column('_grist_Triggers', 'condition', 'Text'),
+  ])
+
+
+@migration(schema_version=47)
+def migration47(tdset):
+  """
+  Adds the "locked" flag to _grist_Tables. A locked table rejects user-provided
+  modifications of its data or schema; only a lock-bypassing (system) session may write it.
+  """
+  return tdset.apply_doc_actions([
+    add_column('_grist_Tables', 'locked', 'Bool'),
+  ])
+
+
+@migration(schema_version=48)
+def migration48(tdset):
+  """
+  Adds the table holding one-way table sync configuration, and the column marking a table as
+  mirrored from another document by pointing at the sync that owns it. Also adds the options
+  columns on tables and columns, which carry the rest of a sync's bookkeeping as JSON.
+  """
+  return tdset.apply_doc_actions([
+    actions.AddTable('_grist_Syncs', [
+      schema.make_column('syncId', 'Text'),
+      schema.make_column('options', 'Text'),
+      schema.make_column('status', 'Text'),
+    ]),
+    add_column('_grist_Tables', 'syncRef', 'Ref:_grist_Syncs'),
+    add_column('_grist_Tables', 'options', 'Text'),
+    add_column('_grist_Tables_column', 'options', 'Text'),
+  ])

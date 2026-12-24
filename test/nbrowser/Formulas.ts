@@ -3,6 +3,31 @@ import { setupTestSuite } from "test/nbrowser/testUtils";
 
 import { assert, driver, Key, WebElement } from "mocha-webdriver";
 
+// Completion links open the Help Center in a new tab. Loading the real site would tie the test to
+// the network, so replace window.open, for one call, with a stub that records the URL.
+async function recordNextWindowOpen() {
+  await driver.executeScript(`
+    const origOpen = window.open;
+    window.testOpenedUrl = null;
+    window.open = (url) => { window.open = origOpen; window.testOpenedUrl = String(url); return null; };
+  `);
+}
+
+async function checkOpenedUrl(url: string) {
+  assert.equal(await driver.executeScript("return window.testOpenedUrl"), url);
+}
+
+// When the completion popup's contents change, Ace schedules a background tokenizer pass (31ms
+// for the input event, then 700ms), which redraws the lines and replaces any elements a test has
+// just found. Wait for all of that to finish.
+async function waitForCompletionsToSettle() {
+  await driver.wait(() => driver.executeScript(`
+    const popup = ace.edit(document.querySelector(".test-formula-editor .ace_editor")).completer?.popup;
+    return Boolean(popup) && !popup._$emitInputEvent.isPending() && !popup.session.bgTokenizer.running &&
+      !popup.renderer.$loop.pending;
+  `), 2000, "Timed out waiting for completions to settle");
+}
+
 async function checkHasLinkStyle(elem: WebElement, yesNo: boolean) {
   assert.equal(await elem.getCssValue("text-decoration-line"), yesNo ? "underline" : "none");
 }
@@ -157,9 +182,11 @@ describe("Formulas", function() {
     assert.deepEqual(await gu.getVisibleGridCells("C", [1, 2, 3]), ["true", "false", "true"]);
 
     // ISERR considers exceptions but not AltText values.
+    const revert = await gu.begin();
     await gu.addColumn("D");
     await gu.enterFormula("(ISERR($B)");
     assert.deepEqual(await gu.getVisibleGridCells("D", [1, 2, 3]), ["false", "false", "true"]);
+    await revert();
   });
 
   it("should support formulas returning unmarshallable or weird values", async function() {
@@ -244,6 +271,7 @@ return [
     await gu.sendKeys(Key.ENTER);
     assert.equal(await gu.getFormulaText(), "  if $Budget > 50:\n    return 'Big'\n  return 'Small'");
     await gu.sendKeys(Key.ESCAPE);
+    await gu.waitAppFocus();
 
     assert.deepEqual(await gu.getVisibleGridCells("A", [1, 2, 3]), ["Small", "Big", "Small"]);
 
@@ -253,6 +281,7 @@ return [
   it("should support autocompletion from lowercase values", async function() {
     await gu.toggleSidePanel("right", "close");
     await gu.getCell({ rowNum: 1, col: "A" }).click();
+    await gu.waitAppFocus();
     await driver.sendKeys("=");
     await gu.waitAppFocus(false);
 
@@ -274,6 +303,7 @@ return [
 
     // Check that this works also for table names ("fri" finds "Friends")
     await driver.sendKeys("=");
+    await gu.waitForCellEditor();
     await gu.waitAppFocus(false);
     await driver.sendKeys("fri");
     await gu.waitToPass(async () => {
@@ -306,6 +336,7 @@ return [
     // Check that some built-in values are recognized in lowercase.
     async function testBuiltin(typedText: string, expectedCompletion: string) {
       await driver.sendKeys("=");
+      await gu.waitForCellEditor();
       await gu.waitAppFocus(false);
       await driver.sendKeys(typedText);
       await gu.waitToPass(async () =>
@@ -320,6 +351,7 @@ return [
 
   it("should link some suggested functions to their documentation", async function() {
     await gu.getCell({ rowNum: 1, col: "A" }).click();
+    await gu.waitAppFocus(true);
     await driver.sendKeys("=");
     await gu.waitAppFocus(false);
     await driver.sendKeys("me");
@@ -335,15 +367,11 @@ return [
       await checkHasLinkStyle(completions[0].findContent("span", /value/), false);
     });
 
+    await waitForCompletionsToSettle();
+    await recordNextWindowOpen();
     // Click the link part: it should open a new tab to a documentation URL.
     await driver.findContent(".ace_autocomplete .ace_line span", /DIAN/).click();
-    // Switch to the new tab, and wait for the page to load.
-    let handles = await driver.getAllWindowHandles();
-    await driver.switchTo().window(handles[1]);
-    await gu.waitForUrl("support.getgrist.com");
-    assert.equal(await driver.getCurrentUrl(), "https://support.getgrist.com/functions/#median");
-    await driver.close();
-    await driver.switchTo().window(handles[0]);
+    await checkOpenedUrl("https://support.getgrist.com/functions/#median");
 
     // Click now a part of the completion that's not the link. It should insert the suggestion.
     await driver.findContent(".ace_autocomplete .ace_line span", /value/).click();
@@ -378,19 +406,95 @@ return [
       await checkHasLinkStyle(completions[2].findContent("span", /lookupRecords/), true);
     }, 4000);
 
+    await waitForCompletionsToSettle();
+    await recordNextWindowOpen();
     // Again, click the link part.
     await driver.findContent(".ace_autocomplete .ace_line span", /lookupRecords/).click();
-    handles = await driver.getAllWindowHandles();
-    await driver.switchTo().window(handles[1]);
-    await gu.waitForUrl("support.getgrist.com");
-    assert.equal(await driver.getCurrentUrl(), "https://support.getgrist.com/functions/#lookuprecords");
-    await driver.close();
-    await driver.switchTo().window(handles[0]);
+    await checkOpenedUrl("https://support.getgrist.com/functions/#lookuprecords");
 
     // Now click the non-link part.
     await driver.findContent(".ace_autocomplete .ace_line", /lookupRecords/).findContent("span", /Friends/).click();
     await driver.findContentWait(".ace_content", /^Friends\.lookupRecords\($/, 1000);
     await driver.sendKeys(Key.ESCAPE, Key.ESCAPE);
     await gu.waitAppFocus();
+  });
+
+  it("should insert column id when clicking a cell in another table", async function() {
+    const revert = await gu.begin();
+    await gu.addNewSection("Table", "New Table");
+    const otherSection = await gu.getActiveSectionTitle();
+
+    await gu.getSection("Films").click();
+    await gu.addColumn("D");
+    await gu.getCell({ col: "D", rowNum: 1, section: "Films" }).click();
+    await gu.waitAppFocus();
+    await driver.sendKeys("=");
+    await gu.waitAppFocus(false);
+
+    // Another table has no "$" prefix, since it would not be a same-row reference.
+    const otherCell = gu.getCell({ col: "A", rowNum: 1, section: otherSection });
+    await driver.withActions(actions => actions.move({ origin: otherCell }));
+    assert.equal(await driver.find(".test-column-formula-tooltip").getText(), "Click to insert A");
+    await otherCell.click();
+
+    await driver.findContentWait(".ace_content", /^A$/, 1000);
+    assert.equal(await gu.getActiveSectionTitle(), "FILMS");
+
+    await driver.sendKeys(Key.ESCAPE);
+    await revert();
+  });
+
+  it("should insert $colId when clicking another section of the same table", async function() {
+    const revert = await gu.begin();
+    await gu.addNewSection("Table", "Films");
+    const otherSection = "Films copy";
+    await gu.renameActiveSection(otherSection);
+
+    await gu.getSection("FILMS").click();
+    await gu.addColumn("D");
+    await gu.getCell({ col: "D", rowNum: 1, section: "FILMS" }).click();
+    await gu.waitAppFocus();
+    await driver.sendKeys("=");
+    await gu.waitAppFocus(false);
+
+    const otherCell = gu.getCell({ col: "$Title", rowNum: 1, section: otherSection });
+    await driver.withActions(actions => actions.move({ origin: otherCell }));
+    assert.equal(await driver.find(".test-column-formula-tooltip").getText(), "Click to insert $Title");
+    await otherCell.click();
+
+    await driver.findContentWait(".ace_content", /^\$Title$/, 1000);
+
+    await driver.sendKeys(Key.ESCAPE);
+    await revert();
+  });
+
+  it("should save the formula on Enter after clicking a cell in another table", async function() {
+    const revert = await gu.begin();
+    await gu.addNewSection("Table", "New Table");
+    const otherSection = await gu.getActiveSectionTitle();
+
+    await gu.getSection("Films").click();
+    await gu.addColumn("E");
+    await gu.getCell({ col: "E", rowNum: 1, section: "Films" }).click();
+    await gu.waitAppFocus();
+    await driver.sendKeys("=");
+    await gu.waitAppFocus(false);
+
+    const otherCell = gu.getCell({ col: "A", rowNum: 1, section: otherSection });
+    await driver.withActions(actions => actions.move({ origin: otherCell }));
+    await otherCell.click();
+    await driver.findContentWait(".ace_content", /^A$/, 1000);
+
+    await driver.sendKeys(Key.ENTER);
+    await gu.waitForServer();
+
+    assert.equal(await driver.find(".ace_content").isPresent(), false);
+    const api = session.createHomeApi().getDocAPI(docId);
+    const columns = await api.getRecords("_grist_Tables_column");
+    const colE = columns.find(col => col.fields.colId === "E");
+    assert.equal(colE?.fields.isFormula, true);
+    assert.equal(colE?.fields.formula, "A");
+
+    await revert();
   });
 });

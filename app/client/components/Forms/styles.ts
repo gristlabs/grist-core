@@ -22,6 +22,9 @@ export const cssFormView = styled("div.flexauto.flexvbox", `
   overflow: auto;
   min-height: 100%;
   width: 100%;
+  &-readonly {
+    overflow: hidden;
+  }
 `);
 
 export const cssFormContainer = styled("div", `
@@ -604,6 +607,12 @@ export const cssFormEditBody = styled("div", `
   width: 100%;
   overflow: auto;
   padding: 20px;
+`);
+
+// Facilitates an overlay that covers the form editor.
+export const cssFormEditBodyWrapper = styled("div", `
+  position: relative;
+  width: 100%;
 `);
 
 export const cssRemoveButton = styled("div", `

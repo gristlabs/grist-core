@@ -20,6 +20,7 @@ import { MappedFieldsConfig } from "app/client/components/Forms/MappedFieldsConf
 import { GristDoc, IExtraTool, TabContent } from "app/client/components/GristDoc";
 import { EmptyFilterState } from "app/client/components/LinkingState";
 import { RefSelect } from "app/client/components/RefSelect";
+import { kbJumperAnchor } from "app/client/components/RegionFocusSwitcher";
 import ViewConfigTab from "app/client/components/ViewConfigTab";
 import { domAsync } from "app/client/lib/domAsync";
 import * as imports from "app/client/lib/imports";
@@ -41,6 +42,7 @@ import { buildConfigContainer, getFieldType } from "app/client/ui/RightPanelUtil
 import { rowHeightConfigTable } from "app/client/ui/RowHeightConfig";
 import { linkId, NoLink, selectBy } from "app/client/ui/selectBy";
 import { VisibleFieldsConfig } from "app/client/ui/VisibleFieldsConfig";
+import { WidgetCreatorSectionConfig } from "app/client/ui/WidgetCreatorSectionConfig";
 import { getTelemetryWidgetTypeFromVS, getWidgetTypes } from "app/client/ui/widgetTypesMap";
 import { ariaTabs } from "app/client/ui2018/ariaTabs";
 import { basicButton, primaryButton } from "app/client/ui2018/buttons";
@@ -56,7 +58,7 @@ import { isFullReferencingType } from "app/common/gristTypes";
 import { not } from "app/common/gutil";
 import { StringUnion } from "app/common/StringUnion";
 import { components } from "app/common/ThemePrefs";
-import { IWidgetType } from "app/common/widgetTypes";
+import { isPluginWidget, IWidgetType } from "app/common/widgetTypes";
 
 import {
   bundleChanges,
@@ -82,6 +84,17 @@ const BLACK_CIRCLE = "\u2022";
 const ELEMENTOF = "\u2208"; // 220A for small elementof
 
 const t = makeT("RightPanel");
+
+// Widget types whose creator panel shows the column-mapping config.
+function usesColumnMapping(widgetType: IWidgetType | null | undefined): boolean {
+  return isPluginWidget(widgetType) || usesPredefinedMapping(widgetType);
+}
+
+// Widget types configured through the predefined column-mapping panel (no widget selector), as
+// opposed to the generic "custom" URL widget which picks its widget first.
+function usesPredefinedMapping(widgetType: IWidgetType | null | undefined): boolean {
+  return widgetType === "calendar";
+}
 
 // Represents a top tab of the right side-pane.
 const TopTab = StringUnion("pageWidget", "field");
@@ -109,7 +122,7 @@ export class RightPanel extends Disposable {
   // icons in the top tab.
   private _pageWidgetType = Computed.create<IWidgetType | null>(this, (use) => {
     const section: ViewSectionRec = use(this._gristDoc.viewModel.activeSection);
-    return (use(section.parentKey) || null) as IWidgetType;
+    return (use(section.effectiveWidgetType) || null);
   });
 
   private _isForm = Computed.create(this, (use) => {
@@ -148,8 +161,7 @@ export class RightPanel extends Disposable {
     this.autoDispose(subscribe((use) => {
       if (!use(this._isForm) && use(this._subTab) === "submission") {
         setImmediate(() => !this._subTab.isDisposed() && this._subTab.set("sortAndFilter"));
-      }
-      else if (use(this._isForm) && use(this._subTab) === "sortAndFilter") {
+      } else if (use(this._isForm) && use(this._subTab) === "sortAndFilter") {
         setImmediate(() => !this._subTab.isDisposed() && this._subTab.set("submission"));
       }
     }));
@@ -484,8 +496,7 @@ export class RightPanel extends Disposable {
       // point to this being sometimes possible.
       if (activeSection.isDisposed()) { return false; }
       const widgetType = use(this._pageWidgetType);
-      const isCustom = widgetType === "custom" || widgetType?.startsWith("custom.");
-      return Boolean(isCustom && use(activeSection.columnsToMap));
+      return Boolean(usesColumnMapping(widgetType) && use(activeSection.columnsToMap));
     });
 
     // build cursor position observable
@@ -504,11 +515,11 @@ export class RightPanel extends Disposable {
           Computed.create(owner, use => use(activeSection.titleDef)),
           val => activeSection.titleDef.saveOnly(val),
           dom.boolAttr("disabled", (use) => {
-            const isRawTable = use(activeSection.isRaw);
-            const isSummaryTable = use(use(activeSection.table).summarySourceTable) !== 0;
-            return isRawTable && isSummaryTable;
+            // The engine turns a raw view section's title save into a table rename, so disable if renames are blocked.
+            return use(activeSection.isRaw) && use(use(activeSection.table).disableRenameTable);
           }),
           { id: "right-widget-title-input" },
+          kbJumperAnchor,
           testId("right-widget-title"),
         )),
 
@@ -544,7 +555,7 @@ export class RightPanel extends Disposable {
           cssGroupLabel(t("Row style"), { id: "row-style-label" }),
           dom.create(rowHeightConfigTable, activeSection.optionsObj),
           domAsync(imports.loadViewPane().then(ViewPane =>
-            dom.create(ViewPane.ConditionalStyle, t("Row style"), activeSection, this._gristDoc),
+            dom.create(ViewPane.ConditionalStyle, t("Row style"), activeSection, this._gristDoc, "row"),
           )),
         );
       }),
@@ -573,7 +584,13 @@ export class RightPanel extends Disposable {
             () => dom.create(CustomSectionConfig, activeSection, this._gristDoc)),
         ];
       }),
-      dom.maybe(use =>  use(this._pageWidgetType)?.startsWith("custom."), () => {
+      dom.maybe(use => use(this._pageWidgetType) === "creator", () => [
+        cssSeparator(),
+        dom.create(WidgetCreatorSectionConfig, activeSection, this._gristDoc),
+      ]),
+      // The native calendar and bundled custom widgets configure themselves through the predefined
+      // column-mapping panel (no widget selector).
+      dom.maybe(use => usesPredefinedMapping(use(this._pageWidgetType)), () => {
         return [
           dom.create(PredefinedCustomSectionConfig, activeSection, this._gristDoc),
         ];
@@ -655,13 +672,15 @@ export class RightPanel extends Disposable {
               // if [filter (reflist) <- ref], op="intersects", need to convey "list has value". symbol =":"
               // if [filter (ref) <- reflist], op="in", vals.length>1, need to convey "ref in list"
               // Sometimes operation will be 'empty', but in that case "=" still works fine, i.e. "list = []"
-              if (lfilter.operations[colId] == "intersects") { operationSymbol = ":"; }
-              else if (vals.length > 1) { operationSymbol = ELEMENTOF; }
+              if (lfilter.operations[colId] == "intersects") {
+                operationSymbol = ":";
+              } else if (vals.length > 1) {
+                operationSymbol = ELEMENTOF;
+              }
 
               if (colId == "id") {
                 return dom("div", `ERROR: ID FILTER: ${colId}[${vals}]`);
-              }
-              else {
+              } else {
                 return dom("tr",
                   dom("td", cssLinkInfoIcon("Filter"),
                     `${colId}`),
@@ -833,8 +852,7 @@ export class RightPanel extends Disposable {
       const widgetType = getTelemetryWidgetTypeFromVS(activeSection);
       if (val !== NoLink) {
         logTelemetryEvent("linkedWidget", { full: { docIdDigest: this._gristDoc.docId(), widgetType } });
-      }
-      else {
+      } else {
         logTelemetryEvent("unlinkedWidget", { full: { docIdDigest: this._gristDoc.docId(), widgetType } });
       }
 
@@ -1016,6 +1034,10 @@ export class RightPanel extends Disposable {
         ),
         dom.show(redirection),
       ),
+      cssHintRow(
+        t("You may use {{placeholder}} placeholder for the ID of the added record.", { placeholder: "{{ID}}" }),
+        dom.show(redirection),
+      ),
     ];
   }
 
@@ -1163,8 +1185,7 @@ function tabContentToDom(content: Observable<TabContent[]> | TabContent[] | IDom
           itemOrHeader.label ? dom("div.config_header", itemOrHeader.label) : null,
           dom.forEach(itemOrHeader.items, item => buildItemDom(item)),
         );
-      }
-      else {
+      } else {
         return buildItemDom(itemOrHeader);
       }
     }),
@@ -1203,6 +1224,11 @@ const cssRow = styled("div", `
   & .${cssCheckboxLabel.className} {
     flex-shrink: revert;  /* allow checkbox labels to wrap in right-panel rows */
   }
+`);
+
+const cssHintRow = styled("div", `
+  margin: -4px 16px 8px 16px;
+  color: ${theme.lightText};
 `);
 
 const cssButtonRow = styled(cssRow, `

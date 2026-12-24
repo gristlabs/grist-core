@@ -330,7 +330,7 @@ describe("SortFilterSectionOptions", function() {
 
     // Filter this column and apply.
     await gu.openColumnMenu("Name", "Filter");
-    await driver.findContent(".test-filter-menu-wrapper .test-filter-menu-value", /Apples/).click();
+    await driver.findContentWait(".test-filter-menu-wrapper .test-filter-menu-value", /Apples/, 200).click();
     await driver.find(".test-filter-menu-apply-btn").click();
 
     // The section-filter button should highlight, and menu should show the filtered column.
@@ -347,7 +347,7 @@ describe("SortFilterSectionOptions", function() {
   it("should not change filter state when a filtered column is hidden", async function() {
     // Filter a column and apply.
     await gu.openColumnMenu("Name", "Filter");
-    await driver.findContent(".test-filter-menu-wrapper .test-filter-menu-value", /Apples/).click();
+    await driver.findContentWait(".test-filter-menu-wrapper .test-filter-menu-value", /Apples/, 200).click();
     await driver.find(".test-filter-menu-apply-btn").click();
 
     // Check that the section-filter button is highlighted.
@@ -365,7 +365,7 @@ describe("SortFilterSectionOptions", function() {
     assert.equal(await menu.find(".test-filter-config-filter").getText(), "Name");
 
     // Close the menu.
-    await driver.sendKeys(Key.ESCAPE);
+    await gu.closeOpenMenu();
 
     // Undo to unhide the column.
     await gu.undo();
@@ -434,8 +434,8 @@ describe("SortFilterSectionOptions", function() {
     await menu.findContent(".test-filter-config-column", /Name/).click();
 
     // uncheck Bananas
-    const menu2 = await driver.find(".test-filter-menu-wrapper");
-    await menu2.findContent(".test-filter-menu-value", /Bananas/).click();
+    const menu2 = await driver.findWait(".test-filter-menu-wrapper", 2000);
+    await menu2.findContentWait(".test-filter-menu-value", /Bananas/, 500).click();
     await menu2.find(".test-filter-menu-apply-btn").click();
 
     // check the grid is filtered correclty
@@ -451,7 +451,7 @@ describe("SortFilterSectionOptions", function() {
     await driver.find(".test-section-menu-small-btn-revert").click();
 
     // check menu is closed
-    await gu.waitToPass(async () => assert.isFalse(await driver.find(".grist-floating-menu").isPresent()));
+    await gu.waitToPass(async () => assert.isFalse(await driver.find(".grist-floating-menu").isPresent()), 1000);
   });
 
   it("should allow to add filter", async () => {
@@ -470,32 +470,35 @@ describe("SortFilterSectionOptions", function() {
     await driver.find(".test-filter-config-add-filter-btn").click();
 
     // check all columns are listed
-    assert.deepEqual(
-      await driver.findAll(".test-sd-searchable-list-item", e => e.getText()),
-      ["Name", "Count", "Date"],
-    );
+    await gu.waitToPass(async () => {
+      assert.deepEqual(
+        await driver.findAll(".test-sd-searchable-list-item", e => e.getText()),
+        ["Name", "Count", "Date"],
+      );
+    }, 1000);
 
     // click Name
-    await driver.findContent(".grist-floating-menu li", /Name/).click();
+    await gu.findOpenMenuItem("li", /Name/).click();
 
-    // check the filter menu is shown
-    assert.isTrue(
-      await driver.find(".test-filter-menu-wrapper").isPresent(),
-    );
+    // check the filter menu is shown (wait for it to render after clicking Name)
+    await driver.findWait(".test-filter-menu-wrapper", 2000);
 
     // check a filter was added and pinned
     await assertPinnedFilters([{ name: "Name", hasUnsavedChanges: true }]);
 
     // click Apple
-    await driver.findContent(".test-filter-menu-list .test-filter-menu-value", /Apples/).click();
+    await driver.findContentWait(".test-filter-menu-list .test-filter-menu-value", /Apples/, 2000).click();
 
     // click Apply
     await driver.find(".test-filter-menu-apply-btn").click();
 
     // check filter list and pinned filters
-    assert.deepEqual(
-      await driver.findAll(".test-filter-config-filter", e => e.getText()),
-      ["Name"]);
+    await gu.waitToPass(async () => {
+      assert.deepEqual(
+        await driver.findAll(".test-filter-config-filter", e => e.getText()),
+        ["Name"],
+      );
+    }, 1000);
     await assertPinnedFilters([{ name: "Name", hasUnsavedChanges: true }]);
 
     // check data is correctly filtered
@@ -518,7 +521,7 @@ describe("SortFilterSectionOptions", function() {
 
     // add Name/Apples filter
     await driver.find(".test-filter-config-add-filter-btn").click();
-    await driver.findContent(".grist-floating-menu li", /Name/).click();
+    await driver.findContentWait(".grist-floating-menu li", /Name/, 1000).click();
     await driver.findContentWait(".test-filter-menu-list .test-filter-menu-value", /Apples/, 100).click();
 
     // click apply
@@ -544,8 +547,8 @@ describe("SortFilterSectionOptions", function() {
 
     // add a filter and check that it's pinned by default
     await driver.find(".test-filter-config-add-filter-btn").click();
-    await driver.findContent(".grist-floating-menu li", /Name/).click();
-    await driver.findContent(".test-filter-menu-list .test-filter-menu-value", /Apples/).click();
+    await driver.findContentWait(".grist-floating-menu li", /Name/, 2000).click();
+    await driver.findContentWait(".test-filter-menu-list .test-filter-menu-value", /Apples/, 2000).click();
     await driver.find(".test-filter-menu-apply-btn").click();
     await assertPinnedFilters([{ name: "Name", hasUnsavedChanges: true }]);
 

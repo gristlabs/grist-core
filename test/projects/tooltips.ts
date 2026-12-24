@@ -1,5 +1,5 @@
 import * as gu from "test/nbrowser/gristUtils";
-import { server, setupTestSuite } from "test/projects/testUtils";
+import { openFixture, setupTestSuite } from "test/projects/testUtils";
 
 import { assert, driver, Key, Origin } from "mocha-webdriver";
 
@@ -16,15 +16,21 @@ describe("tooltips", function() {
   this.timeout(20000);      // Set a longer default timeout.
 
   before(async function() {
-    await driver.get(`${server.getHost()}/tooltips`);
+    await openFixture("tooltips");
   });
 
   it("should select text from the tooltip", async function() {
     await driver.find(".test-visible .test-prefix-info-tooltip").click();
     await driver.find(".test-tooltip-origin").mouseMove();
+    const tooltip = await driver.find(".test-tooltip");
+    const { width, height } = await tooltip.getRect();
     await driver.withActions((actions) => {
-      // Move way beyond the tooltip.
-      actions.press().move({ origin: Origin.POINTER, x: 200, y: 50 }).release();
+      // Drag past the end of the text inside the tooltip, then way beyond it. Since Chrome 148,
+      // moves outside the tooltip don't extend the selection.
+      actions.press()
+        .move({ origin: tooltip, x: Math.floor(width / 2) - 3, y: Math.floor(height / 2) - 3 })
+        .move({ origin: Origin.POINTER, x: 200, y: 50 })
+        .release();
     });
     assert.equal(
       await driver.executeScript(`return window.getSelection().toString()`),

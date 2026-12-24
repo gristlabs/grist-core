@@ -52,15 +52,20 @@ function ViewConfigTab(options) {
     return ["detail", "single"].includes(this.viewModel.activeSection().parentKey());
   }, this));
   this.isChart = this.autoDispose(ko.computed(function() {
-    return this.viewModel.activeSection().parentKey() === "chart";}, this));
+    return this.viewModel.activeSection().parentKey() === "chart";
+  }, this));
   this.isGrid = this.autoDispose(ko.computed(function() {
-    return this.viewModel.activeSection().parentKey() === "record";}, this));
+    return this.viewModel.activeSection().parentKey() === "record";
+  }, this));
   this.isCustom = this.autoDispose(ko.computed(function() {
-    return this.viewModel.activeSection().parentKey() === "custom";}, this));
+    return this.viewModel.activeSection().parentKey() === "custom";
+  }, this));
   this.isRaw = this.autoDispose(ko.computed(function() {
-    return this.viewModel.activeSection().isRaw();}, this));
+    return this.viewModel.activeSection().isRaw();
+  }, this));
   this.isRecordCard = this.autoDispose(ko.computed(function() {
-    return this.viewModel.activeSection().isRecordCard();}, this));
+    return this.viewModel.activeSection().isRecordCard();
+  }, this));
 
   this.activeRawOrRecordCardSectionData = this.autoDispose(ko.computed(function() {
     return self.isRaw() || self.isRecordCard()
@@ -148,7 +153,8 @@ ViewConfigTab.prototype._buildAdvancedSettingsDom = function() {
         dom("div", primaryButton(
           kd.text(() => table.onDemand() ? t("Unmark On-Demand") : t("Make On-Demand")),
           kd.style("margin-top", "1rem"),
-          dom.on("click", () => this._makeOnDemand(table)),
+          dom.on("click", () => table.locked() || this._makeOnDemand(table)),
+          kd.boolAttr("disabled", () => Boolean(table.locked())),
           dom.testId("ViewConfig_onDemandBtn"),
         )),
       ),

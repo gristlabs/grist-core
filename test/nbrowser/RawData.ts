@@ -65,7 +65,7 @@ describe("RawData", function() {
     // Test that overlay is showed.
     assert.isTrue(await driver.findWait(".test-raw-data-overlay", 100).isDisplayed());
     // Test proper table is selected.
-    assert.equal(await gu.getSectionTitle(), "Country");
+    assert.equal(await gu.getSectionTitle(3_000), "Country");
     // Test we have some data.
     assert.deepEqual(await gu.getVisibleGridCells("Code", [1, 2], "Country"), ["ABW", "AFG"]);
     // Test we can close by button.
@@ -97,6 +97,22 @@ describe("RawData", function() {
     assert.isFalse(await driver.find(".test-raw-data-overlay").isPresent());
   });
 
+  it("hides or disables inapplicable menu items on raw view sections", async function() {
+    await openRawData();
+    await driver.findContent(".test-raw-data-table-title", "Country").click();
+    await gu.waitForServer();
+    await gu.openSectionMenu("viewLayout");
+    await gu.findOpenMenu();
+    assert.equal(await gu.findOpenMenuItem("li", /Widget options/).isDisplayed(), true);
+    assert.equal(await gu.findOpenMenuItem("li", /Create a form/).isDisplayed(), false);
+    assert.equal(await gu.findOpenMenuItem("li", /Collapse widget/).matches('[aria-disabled="true"]'), true);
+    assert.equal(await gu.findOpenMenuItem("li", /Duplicate widget/).matches('[aria-disabled="true"]'), true);
+    assert.equal(await gu.findOpenMenuItem("li", /Delete widget/).matches('[aria-disabled="true"]'), true);
+    await gu.closeOpenMenu();    // Close the menu
+    await driver.sendKeys(Key.ESCAPE);    // Close the preview popup
+    await driver.wait(async () => !await driver.find(".test-raw-data-overlay").isPresent());
+  });
+
   it("should rename table from modal window", async function() {
     // Open Country table.
     await driver.findContent(".test-raw-data-table-title", "Country").click();
@@ -121,7 +137,7 @@ describe("RawData", function() {
 
     // Check that a description icon tooltip is shown next to the title.
     await driver.findContent(".test-raw-data-table-title", "Empire")
-      .find(".test-widget-info-tooltip")
+      .findWait(".test-widget-info-tooltip", 100)
       .click();
     await gu.waitToPass(async () => {
       assert.isTrue(await driver.find(".test-widget-info-tooltip-popup").isDisplayed());
@@ -179,7 +195,7 @@ describe("RawData", function() {
     await clickConfirm();
     await gu.waitForServer();
     assert.isTrue(await driver.findWait(".test-raw-data-overlay", 100).isDisplayed());
-    assert.equal(await gu.getSectionTitle(), "Empire Copy");
+    assert.equal(await gu.getSectionTitle(3_000), "Empire Copy");
     assert.deepEqual(await gu.getVisibleGridCells("Code", [1, 2], "Empire Copy"), ["ABW", "AFG"]);
 
     await driver.sendKeys(Key.ESCAPE);
@@ -207,6 +223,7 @@ describe("RawData", function() {
     await driver.findContent(".test-raw-data-table-title", "Empire").click();
     await gu.waitForServer();
     await gu.getCell(2, 9).click();
+    await gu.waitAppFocus();
     await driver.sendKeys("123456789");
     await gu.refreshDismiss();
     await gu.waitForDocToLoad();
@@ -306,7 +323,7 @@ describe("RawData", function() {
     assert.isTrue(await driver.findWait(".test-raw-data-overlay", 100).isDisplayed());
 
     // Check that the right section title is shown.
-    assert.equal(await gu.getSectionTitle(), "COUNTRYLANGUAGE [by Country]");
+    assert.equal(await gu.getSectionTitle(3_000), "COUNTRYLANGUAGE [by Country]");
 
     // Make sure the data looks correct.
     assert.deepEqual(
@@ -431,9 +448,7 @@ describe("RawData", function() {
     assert.deepEqual(await getRawTableIds(), allTables);
 
     // The last table should have disabled remove button.
-    await openMenu(allTables[0]);
-    assert.isTrue(await driver.find(".test-raw-data-menu-remove-table.disabled").isDisplayed());
-    await gu.sendKeys(Key.ESCAPE);
+    assert.isFalse(await isRemovable(allTables[0]));
   });
 
   it("should allow removing GristHidden* pages", async () => {
@@ -506,18 +521,22 @@ describe("RawData", function() {
   });
 
   it("should open raw data as a popup", async () => {
-    // We are at City table, in first row/first cell.
+    // Navigate to City table, first row/first cell.
     // Send some keys, to make sure we have focus on active section.
     // RawData popup is manipulating what section has focus, so we need to make sure that
     // focus is properly restored.
+    await gu.openPage("City");
+    await gu.waitForServer();
     assert.deepEqual(await gu.getCursorPosition(), { rowNum: 1, col: 0 });
     await gu.getCell(0, 2).click();
+    await gu.waitAppFocus();
     await gu.sendKeys("abc");
     await gu.checkTextEditor("abc");
     await gu.sendKeys(Key.ESCAPE);
     await gu.showRawData();
-    assert.equal(await gu.getActiveSectionTitle(), "City");
+    assert.equal(await gu.getActiveSectionTitle(3_000), "City");
     assert.deepEqual(await gu.getCursorPosition(), { rowNum: 20, col: 0 }); // raw popup is not sorted
+    await gu.waitAppFocus();
     await gu.sendKeys("abc");
     await gu.checkTextEditor("abc");
     await gu.sendKeys(Key.ESCAPE);
@@ -530,7 +549,7 @@ describe("RawData", function() {
     await gu.sendKeys(Key.ESCAPE);
     await assertNoPopup();
     // Make sure we see CITY, and everything is where it should be.
-    assert.equal(await gu.getActiveSectionTitle(), "CITY");
+    assert.equal(await gu.getActiveSectionTitle(3_000), "CITY");
     assert.deepEqual(await gu.getCursorPosition(), { rowNum: 2, col: 0 });
     await gu.sendKeys("abc");
     await gu.checkTextEditor("abc");
@@ -540,7 +559,7 @@ describe("RawData", function() {
     await gu.showRawData();
     await gu.closeRawTable();
     await assertNoPopup();
-    assert.equal(await gu.getActiveSectionTitle(), "CITY");
+    assert.equal(await gu.getActiveSectionTitle(3_000), "CITY");
     assert.deepEqual(await gu.getCursorPosition(), { rowNum: 2, col: 0 });
     await gu.sendKeys("abc");
     await gu.checkTextEditor("abc");
@@ -550,7 +569,7 @@ describe("RawData", function() {
     await gu.showRawData();
     await gu.getPageItem("Country").click();
     await assertNoPopup();
-    assert.equal(await gu.getActiveSectionTitle(), "COUNTRY");
+    assert.equal(await gu.getActiveSectionTitle(3_000), "COUNTRY");
     assert.deepEqual(await gu.getCursorPosition(), { rowNum: 1, col: 0 });
     await gu.sendKeys("abc");
     await gu.checkTextEditor("abc");
@@ -558,9 +577,9 @@ describe("RawData", function() {
 
     // Now make sure that raw data is available for card view.
     await gu.selectSectionByTitle("COUNTRY Card List");
-    assert.equal(await gu.getActiveSectionTitle(), "COUNTRY Card List");
+    assert.equal(await gu.getActiveSectionTitle(3_000), "COUNTRY Card List");
     await gu.showRawData();
-    assert.equal(await gu.getActiveSectionTitle(), "Country");
+    assert.equal(await gu.getActiveSectionTitle(3_000), "Country");
     assert.deepEqual(await gu.getCursorPosition(), { rowNum: 1, col: 1 });
     await gu.sendKeys("abc");
     await gu.checkTextEditor("abc");
@@ -578,7 +597,7 @@ describe("RawData", function() {
     let anchorLink = replaceAnchor(await gu.getAnchor(), { a: "2" });
     const testResult = async () => {
       await waitForAnchorPopup(anchorLink);
-      assert.equal(await gu.getActiveSectionTitle(), "COUNTRY Card List");
+      assert.equal(await gu.getActiveSectionTitle(3_000), "COUNTRY Card List");
       assert.deepEqual(await gu.getCursorPosition(), { rowNum: 1, col: "Code" });
       await gu.sendKeys("abc");
       await gu.checkTextEditor("abc");
@@ -618,7 +637,8 @@ describe("RawData", function() {
     anchorLink = (await driver.getCurrentUrl()) + "#" + anchorLink.split("#")[1];
     await waitForAnchorPopup(anchorLink);
 
-    assert.equal(await gu.getActiveSectionTitle(), "COUNTRY Card List");
+    // FIXME: The test sometimes hangs here.
+    assert.equal(await gu.getActiveSectionTitle(3_000), "COUNTRY Card List");
     // Now remove the section using api, popup should be closed.
     const sectionId = parseInt(getAnchorParams(anchorLink).s);
     await api.applyUserActions(doc, [[
@@ -629,9 +649,9 @@ describe("RawData", function() {
     await assertNoPopup();
     // Now open plain raw data for City table.
     await gu.selectSectionByTitle("CITY");
-    assert.equal(await gu.getActiveSectionTitle(), "CITY"); // CITY is viewSection title
+    assert.equal(await gu.getActiveSectionTitle(3_000), "CITY"); // CITY is viewSection title
     await gu.showRawData();
-    assert.equal(await gu.getActiveSectionTitle(), "City"); // City is now a table title
+    assert.equal(await gu.getActiveSectionTitle(3_000), "City"); // City is now a table title
     // Now remove the table.
     await api.applyUserActions(doc, [[
       "RemoveTable", "City",
@@ -654,7 +674,7 @@ describe("RawData", function() {
 
     // Check that the title is correct. Note that it's initially obscured by the layout
     // editing buttons; it becomes visible after the layout is saved.
-    assert.equal(await gu.getSectionTitle(), "COUNTRY Card");
+    assert.equal(await gu.getSectionTitle(3_000), "COUNTRY Card");
 
     // Modify the layout and theme.
     await gu.openWidgetPanel("widget");
@@ -718,7 +738,7 @@ describe("RawData", function() {
     await openMenu("Country");
     await driver.find(".test-raw-data-menu-edit-record-card").click();
     assert.isTrue(await driver.findWait(".test-raw-data-overlay", 100).isDisplayed());
-    assert.equal(await gu.getSectionTitle(), "COUNTRY Card");
+    assert.equal(await gu.getSectionTitle(3_000), "COUNTRY Card");
 
     // Stop editing the layout and close the overlay.
     await gu.sendKeys(Key.ESCAPE, Key.ESCAPE);
@@ -726,7 +746,8 @@ describe("RawData", function() {
     // Check that it's no longer possible to open a Record Card from outside
     // the Raw Data page, even with the keyboard shortcut.
     await gu.openPage("Country");
-    await (await gu.openRowMenu(1)).findContent("li.disabled", /View as card/);
+    await (await gu.openRowMenu(1)).findContent('li[aria-disabled="true"]', /View as card/);
+    await gu.waitForMenuFocus();
     await gu.sendKeys(Key.ESCAPE, Key.SPACE);
     assert.isFalse(await driver.find(".test-record-card-popup-overlay").isPresent());
 
@@ -750,7 +771,7 @@ describe("RawData", function() {
     assert.isTrue(await isRecordCardEnabled("Country"));
     await editRecordCard("Country");
     assert.isTrue(await driver.findWait(".test-raw-data-overlay", 100).isDisplayed());
-    assert.equal(await gu.getSectionTitle(), "COUNTRY Card");
+    assert.equal(await gu.getSectionTitle(3_000), "COUNTRY Card");
 
     // Check that it's possible again to open the Record Card from outside
     // the Raw Data page.
@@ -826,9 +847,9 @@ async function convertToSummary(...groupByColumns: string[]) {
   // Tab [Data]
   await driver.find(".test-config-data").click();
   // Edit Data Selection
-  await driver.find(".test-pwc-editDataSelection").click();
+  await driver.findWait(".test-pwc-editDataSelection", 500).click();
   // Σ
-  await driver.find(".test-wselect-pivot").click();
+  await driver.findWait(".test-wselect-pivot", 500).click();
   // Select Group-By Columns
   for (const c of groupByColumns) {
     await driver.findContent(".test-wselect-column", c).click();
@@ -869,6 +890,7 @@ async function openMenu(tableId: string) {
   const menus = await driver.findAll(".test-raw-data-table .test-raw-data-table-menu");
   assert.equal(menus.length, allTables.length);
   await menus[tableIndex].click();
+  await driver.wait(async () => await driver.find(".grist-floating-menu").isPresent());
 }
 
 async function waitForRawData() {
@@ -878,8 +900,9 @@ async function waitForRawData() {
 
 async function isRemovable(tableId: string) {
   await openMenu(tableId);
-  const disabledItems = await driver.findAll(".test-raw-data-menu-remove-table.disabled");
+  const disabledItems = await driver.findAll('.test-raw-data-menu-remove-table[aria-disabled="true"]');
   await gu.sendKeys(Key.ESCAPE);
+  await driver.wait(async () => !await driver.find(".grist-floating-menu").isPresent());
   return disabledItems.length === 0;
 }
 
@@ -896,12 +919,14 @@ async function editRecordCard(tableId: string, wait = true) {
 async function disableRecordCard(tableId: string) {
   await openMenu(tableId);
   await driver.find(".test-raw-data-menu-disable-record-card").click();
+  await gu.waitForMenuAction();
   await gu.waitForServer();
 }
 
 async function enableRecordCard(tableId: string) {
   await openMenu(tableId);
   await driver.find(".test-raw-data-menu-enable-record-card").click();
+  await gu.waitForMenuAction();
   await gu.waitForServer();
 }
 

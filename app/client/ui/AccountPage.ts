@@ -1,29 +1,34 @@
 import { detectCurrentLang, makeT } from "app/client/lib/localization";
+import { inlineMarkdown, markdown } from "app/client/lib/markdown";
 import { checkName } from "app/client/lib/nameUtils";
 import { AppModel, reportError } from "app/client/models/AppModel";
 import { urlState } from "app/client/models/gristUrlState";
+import { buildAccountLeftPanel, getAccountSettingsName, getPageName } from "app/client/ui/AccountLeftPanel";
+import { areOAuthAppsAvailable } from "app/client/ui/AccountLeftPanel";
 import * as css from "app/client/ui/AccountPageCss";
+import { buildAiAssistantSettingsControl, createAiAssistantConfigObs } from "app/client/ui/AiAssistantSettings";
 import { ApiKey } from "app/client/ui/ApiKey";
 import { App } from "app/client/ui/App";
-import { AppHeader } from "app/client/ui/AppHeader";
 import { buildChangePasswordDialog } from "app/client/ui/ChangePasswordDialog";
 import { DeleteAccountDialog } from "app/client/ui/DeleteAccountDialog";
 import { translateLocale } from "app/client/ui/LanguageMenu";
-import { leftPanelBasic } from "app/client/ui/LeftPanelCommon";
 import { MFAConfig } from "app/client/ui/MFAConfig";
+import { OAuthAppsUI } from "app/client/ui/OAuthApps";
 import { pagePanels } from "app/client/ui/PagePanels";
+import { ScreenReaderConfig } from "app/client/ui/ScreenReaderConfig";
+import { cssSectionTag, SectionCard, SettingsPage } from "app/client/ui/SettingsLayout";
 import { ThemeConfig } from "app/client/ui/ThemeConfig";
 import { createTopBarHome } from "app/client/ui/TopBar";
 import { transientInput } from "app/client/ui/transientInput";
-import { cssBreadcrumbs, separator } from "app/client/ui2018/breadcrumbs";
+import { fullBreadcrumbs } from "app/client/ui2018/breadcrumbs";
 import { labeledSquareCheckbox } from "app/client/ui2018/checkbox";
-import { cssLink } from "app/client/ui2018/links";
+import { cssLink, cssNestedLinks } from "app/client/ui2018/links";
 import { select } from "app/client/ui2018/menus";
-import { getPageTitleSuffix, isFeatureEnabled } from "app/common/gristUrls";
+import { commonUrls, getPageTitleSuffix, isFeatureEnabled } from "app/common/gristUrls";
 import { getGristConfig } from "app/common/urlUtils";
-import { FullUser } from "app/common/UserAPI";
+import { AccountInfo } from "app/common/UserAPI";
 
-import { Computed, Disposable, dom, domComputed, makeTestId, Observable, styled, subscribe } from "grainjs";
+import { Computed, Disposable, dom, makeTestId, Observable, styled, subscribe } from "grainjs";
 
 const testId = makeTestId("test-account-page-");
 const t = makeT("AccountPage");
@@ -32,9 +37,14 @@ const t = makeT("AccountPage");
  * Creates the account page where a user can manage their profile settings.
  */
 export class AccountPage extends Disposable {
-  private readonly _currentPage = Computed.create(this, urlState().state, (_use, s) => s.account);
+  private readonly _currentPage = Computed.create(this, urlState().state,
+    (_use, s) => (s.account || "account"),
+  );
+
   private _apiKey = Observable.create<string>(this, "");
-  private _userObs = Observable.create<FullUser | null>(this, null);
+  private _userObs = Observable.create<AccountInfo | null>(this, null);
+  // Usage of the personal site, whichever site the page was opened from.
+  private _personalUsage = Computed.create(this, use => use(this._userObs)?.personalSite ?? null);
   private _isEditingName = Observable.create(this, false);
   private _nameEdit = Observable.create<string>(this, "");
   private _isNameValid = Computed.create(this, this._nameEdit, (_use, val) => checkName(val));
@@ -48,15 +58,8 @@ export class AccountPage extends Disposable {
   }
 
   public buildDom() {
-    const panelOpen = Observable.create(this, false);
     return pagePanels({
-      leftPanel: {
-        panelWidth: Observable.create(this, 240),
-        panelOpen,
-        hideOpener: true,
-        header: dom.create(AppHeader, this._appModel),
-        content: leftPanelBasic(this._appModel, panelOpen),
-      },
+      leftPanel: buildAccountLeftPanel(this, this._appModel),
       headerMain: this._buildHeaderMain(),
       contentMain: this._buildContentMain(),
       testId,
@@ -65,6 +68,20 @@ export class AccountPage extends Disposable {
   }
 
   private _buildContentMain() {
+    return dom.domComputed(this._currentPage, (page) => {
+      switch (page) {
+        case "developer":
+          return dom.create(OAuthAppsUI.developerPageOverride, this._appModel, () => this._buildDeveloperContent());
+        case "authorized-apps":
+          return dom.create(OAuthAppsUI.authorizedAppsPageContent, this._appModel);
+        case "personal-site":
+          return dom.maybe(this._userObs, () => this._buildPersonalSiteContent());
+        default: return this._buildProfileContent();
+      }
+    });
+  }
+
+  private _buildProfileContent() {
     const supportedLngs = getGristConfig().supportedLngs ?? ["en"];
     const languageOptions = supportedLngs
       .map(lng => ({ value: lng, label: translateLocale(lng)! }))
@@ -81,16 +98,15 @@ export class AccountPage extends Disposable {
       window.location.reload();
     });
 
-    return domComputed(this._userObs, user => user && (
-      css.container(css.accountPage(
-        css.header(t("Account settings")),
+    return dom.maybe(this._userObs, user => SettingsPage(t("Profile"), [
+      SectionCard(t("Basic info"), [
         css.dataRow(
           css.inlineSubHeader(t("Email")),
           css.email(user.email),
         ),
         css.dataRow(
           css.inlineSubHeader(t("Name")),
-          domComputed(this._isEditingName, isEditing => (
+          dom.domComputed(this._isEditingName, isEditing => (
             isEditing ? [
               transientInput(
                 {
@@ -122,7 +138,8 @@ export class AccountPage extends Disposable {
         ),
         // show warning for invalid name but not for the empty string
         dom.maybe(use => use(this._nameEdit) && !use(this._isNameValid), this._buildNameWarningsDom.bind(this)),
-        css.header(t("Password & security")),
+      ]),
+      SectionCard(t("Password & security"), [
         css.dataRow(
           css.inlineSubHeader(t("Login method")),
           css.loginMethod(user.loginMethod),
@@ -147,7 +164,8 @@ designed to ensure that you're the only person who can access your account, even
           ),
           dom.create(MFAConfig, user),
         ),
-        css.header(t("Theme")),
+      ]),
+      SectionCard(t("Theme"), [
         isFeatureEnabled("themes") ? dom.create(ThemeConfig, this._appModel) : null,
         css.subHeader(t("Language")),
         css.dataRow({ style: "width: 300px" },
@@ -158,8 +176,21 @@ designed to ensure that you're the only person who can access your account, even
           }),
           testId("language"),
         ),
-        css.header(t("API")),
-        css.dataRow(css.inlineSubHeader(t("API Key")), css.content(
+      ]),
+      SectionCard(t("Accessibility"), [
+        dom.create(ScreenReaderConfig, this._appModel),
+      ]),
+      !getGristConfig().canCloseAccount ? null : [
+        dom.create(DeleteAccountDialog, user),
+      ],
+      testId("body"),
+    ]));
+  }
+
+  private _buildDeveloperContent() {
+    return SettingsPage(t("Developer"), [
+      SectionCard(t("API Key"), [
+        css.dataRow(css.content(
           dom.create(ApiKey, {
             apiKey: this._apiKey,
             onCreate: () => this._createApiKey(),
@@ -168,31 +199,77 @@ designed to ensure that you're the only person who can access your account, even
             inputArgs: [{ size: "5" }], // Lower size so that input can shrink below ~152px.
           }),
         )),
-        !getGristConfig().canCloseAccount ? null : [
-          dom.create(DeleteAccountDialog, user),
-        ],
+      ]),
+      (areOAuthAppsAvailable() === "hidden" ? null :
+        dom.create(owner =>
+          OAuthAppsUI.oauthAppsSection(owner, this._appModel) ||
+          SectionCard([t("OAuth apps"), cssSectionTag(t("Enterprise"))], [
+            css.description(cssNestedLinks(
+              markdown(t(`\
+OAuth apps let you connect external integrations to this Grist server with more security and \
+convenience than when using API keys.
+
+OAuth apps are available with the [full version of Grist]({{fullGrist}}).`,
+              { fullGrist: commonUrls.helpEnterpriseOptIn },
+              )),
+            )),
+          ]))
       ),
-      testId("body"),
-      )));
+    ]);
+  }
+
+  private _buildPersonalSiteContent() {
+    return SettingsPage(t("Personal site"), [
+      SectionCard(t("Usage summary"), [
+        dom.domComputed(this._personalUsage, (usage) => {
+          const api = usage?.apiCalls;
+          const ai = usage?.assistant;
+          if (!api && !ai) {
+            return css.description(t("No usage data to show."),
+              testId("usage-none"));
+          }
+          // Whole sentences, so that a translation can put the words in any order.
+          return css.summaryFeatures(
+            !api ? null : line("api", api.used === 0 ?
+              t("You have **{{limit}}** monthly **API** calls", { limit: api.limit }) :
+              t("You have **{{left}} of {{limit}}** monthly **API** calls left",
+                { left: Math.max(0, api.limit - api.used), limit: api.limit }),
+            api.used >= api.limit),
+            !ai ? null : line("assistant", ai.used === 0 ?
+              t("You have **{{limit}}** one time **AI Assistant** credits", { limit: ai.limit }) :
+              t("You have **{{left}} of {{limit}}** one time **AI Assistant** credits left",
+                { left: Math.max(0, ai.limit - ai.used), limit: ai.limit }),
+            ai.used >= ai.limit),
+          );
+        }),
+      ]),
+      // These are merged orgs: the one with an owner is the viewer's own personal site, so
+      // ownership needs no check.
+      dom.domComputed(this._appModel.topAppModel.orgs, (orgs) => {
+        const personalOrg = orgs.find(o => Boolean(o.owner));
+        if (!personalOrg || !getGristConfig().assistant) { return null; }
+
+        return SectionCard(t("AI Assistant"), [
+          dom.create(owner => buildAiAssistantSettingsControl(owner, createAiAssistantConfigObs(owner, personalOrg))),
+        ]);
+      }),
+    ]);
   }
 
   private _buildHeaderMain() {
-    return dom.frag(
-      cssBreadcrumbs({ style: "margin-left: 16px;" },
-        cssLink(
-          urlState().setLinkUrl({}),
-          "Home",
-          testId("home"),
-        ),
-        separator(" / "),
-        dom("span", "Account"),
+    return [
+      fullBreadcrumbs(
+        cssLink(urlState().setLinkUrl({}), t("Home"), testId("home")),
+        getAccountSettingsName(),
+        dom.domComputed(this._currentPage, page => getPageName(page)),
       ),
       createTopBarHome(this._appModel),
-    );
+    ];
   }
 
   private async _fetchApiKey() {
-    this._apiKey.set(await this._appModel.api.fetchApiKey());
+    const apiKey = await this._appModel.api.fetchApiKey();
+    if (!this.isDisposed()) { this._apiKey.set(apiKey); }
   }
 
   private async _createApiKey() {
@@ -205,7 +282,8 @@ designed to ensure that you're the only person who can access your account, even
   }
 
   private async _fetchUserProfile() {
-    this._userObs.set(await this._appModel.api.getUserProfile());
+    const user = await this._appModel.api.getUserProfile();
+    if (!this.isDisposed()) { this._userObs.set(user); }
   }
 
   private async _fetchAll() {
@@ -233,7 +311,7 @@ designed to ensure that you're the only person who can access your account, even
   }
 
   /**
-  * Builds dom to show marning messages to the user.
+  * Builds dom to show warning messages to the user.
   */
   private _buildNameWarningsDom() {
     return cssWarnings(
@@ -243,14 +321,9 @@ designed to ensure that you're the only person who can access your account, even
   }
 
   private _setPageTitle() {
-    this.autoDispose(subscribe(this._currentPage, (_use, page): string => {
+    this.autoDispose(subscribe(this._currentPage, (_use, page): void => {
       const suffix = getPageTitleSuffix(getGristConfig());
-      switch (page) {
-        case undefined:
-        case "account": {
-          return document.title = `Account${suffix}`;
-        }
-      }
+      document.title = `${getPageName(page)} - ${getAccountSettingsName()}${suffix}`;
     }));
   }
 }
@@ -258,6 +331,15 @@ designed to ensure that you're the only person who can access your account, even
 const cssWarnings = styled(css.warning, `
   margin: -8px 0 0 110px;
 `);
+
+// One line of the usage summary, with a tick and bold parts from markdown.
+function line(name: string, text: string, isUsedUp?: boolean) {
+  return css.summaryFeature(
+    isUsedUp ? css.badIcon("CrossBig") : css.tickIcon("Tick"),
+    css.summaryText(inlineMarkdown(text)),
+    testId(`usage-${name}`),
+  );
+}
 
 const cssFirstUpper = styled("div", `
   & > div::first-letter {

@@ -33,8 +33,7 @@ function testParse(
   // so it has to fallback to another format.
   if (fallback) {
     assert.isEmpty(strict);
-  }
-  else if (dateFormat) {
+  } else if (dateFormat) {
     assert.equal(strict.size, 1);
   }
 
@@ -335,6 +334,20 @@ describe("parseDate", function() {
     }
   });
 
+  it("should parse long whitespace runs in linear rather than quadratic time", function() {
+    const time = (n: number) => {
+      // Interior whitespace once took time quadratic in its length (see TIME_REGEX).
+      const input = "x" + " ".repeat(n) + "x";
+      const start = performance.now();
+      assert.isUndefined(parseDateTime(input, { dateFormat: "YYYY-MM-DD", timezone: "UTC" }));
+      return performance.now() - start;
+    };
+    // Best of a few runs keeps GC pauses and JIT warmup out of the ratio.
+    const best = (n: number) => Math.min(time(n), time(n), time(n));
+    // Observed for 8x the input: ~1.5x (fixed per-call costs dominate) vs ~60x with the quadratic regex.
+    assert.isBelow(best(40_000) / best(5_000), 10);
+  });
+
   it("should handle datetimes as formatted by moment", function() {
     this.timeout(10000);  // there may be a LOT of timezone names.
     for (const date of ["2020-02-03", "2020-06-07", "2020-10-11"]) {  // different months for daylight savings
@@ -355,10 +368,12 @@ describe("parseDate", function() {
   });
 
   it("should be flexible in parsing the preferred format", function() {
-    for (const format of ["DD-MM-YYYY", "DD-MM-YY", "DD-MMM-YYYY", "DD-MMM-YY"]) {
+    for (const format of ["DD-MM-YYYY", "DD-MM-YY", "DD-MMM-YYYY", "DD-MMM-YY", "DD.MM.YYYY", "DD/MM/YYYY"]) {
       testParse(format, "1/2/21",     "2021-02-01");
       testParse(format, "01/02/2021", "2021-02-01");
       testParse(format, "1-02-21",    "2021-02-01");
+      testParse(format, "01/02/2021", "2021-02-01");
+      testParse(format, "01.02.2021", "2021-02-01");
     }
 
     for (const format of ["MM-DD-YYYY", "MM-DD-YY", "MMM-DD-YYYY", "MMM-DD-YY"]) {
@@ -460,6 +475,7 @@ describe("parseDate", function() {
       assert.deepEqual(guessDateFormats(["01/02/03"]), ["DD/MM/YY", "MM/DD/YY", "YY/MM/DD"]);
       assert.deepEqual(guessDateFormats(["01-01-2020"]), ["DD-MM-YYYY", "MM-DD-YYYY"]);
       assert.deepEqual(guessDateFormats(["01-02-03"]), ["DD-MM-YY", "MM-DD-YY", "YY-MM-DD"]);
+      assert.deepEqual(guessDateFormats(["01.02.2023"]), ["DD.MM.YYYY", "MM.DD.YYYY"]);
       assert.deepEqual(guessDateFormat(["01/01/2020"]), "MM/DD/YYYY");
       assert.deepEqual(guessDateFormat(["01/02/03"]), "YY/MM/DD");
       assert.deepEqual(guessDateFormat(["01-01-2020"]), "MM-DD-YYYY");
@@ -474,6 +490,15 @@ describe("parseDate", function() {
       assert.deepEqual(guessDateFormats(["01/01/2020", "01/20/2020"]), ["MM/DD/YYYY"]);
       assert.deepEqual(guessDateFormat(["01/01/2020", "20/01/2020"]), "DD/MM/YYYY");
       assert.deepEqual(guessDateFormat(["01/01/2020", "01/20/2020"]), "MM/DD/YYYY");
+
+      // A format without leading zeros covers dates that have them, so the last date here
+      // still settles the order of day and month.
+      assert.deepEqual(guessDateFormats(["01/02/2020", "02/03/2020", "25/1/2020"]), ["DD/M/YYYY"]);
+      // The same goes when a single date has leading zeros in some places and not others.
+      assert.deepEqual(
+        guessDateFormats(["13/1/2020 9:30", "1/5/2020 09:30", "3/5/2020 09:30", "2/6/2020 9:30"]),
+        ["D/M/YYYY H:mm"],
+      );
 
       // Not a date at all, guess YYYY-MM-DD as the default.
       assert.deepEqual(guessDateFormats(["foo bar"]), null);

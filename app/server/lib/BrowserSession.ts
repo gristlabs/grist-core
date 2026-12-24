@@ -1,6 +1,7 @@
 import { normalizeEmail } from "app/common/emails";
 import { UserProfile } from "app/common/LoginSessionAPI";
 import { SessionStore } from "app/server/lib/gristSessions";
+import { makeId } from "app/server/lib/idUtils";
 import log from "app/server/lib/log";
 import { fromCallback } from "app/server/lib/serverUtils";
 
@@ -87,7 +88,23 @@ export interface SessionOIDCInfo {
   idToken?: string;
 }
 
-// Make an artificial change to a session to encourage express-session to set a cookie.
+/**
+ * Create a default alternative session id for use in documents.
+ *
+ * This sessionID is also used client side on formulas (`user.SessionID`) when the user is anonymous
+ *
+ * Also force express-session to persist the sessionin the store.
+ */
+export function generateAltSessionID(session: SessionObj) {
+  session.altSessionId = makeId();
+  forceSessionChange(session);
+}
+
+/**
+ * Make an artificial change to a session to encourage express-session to set a cookie.
+ *
+ * This way, express-session will persist the session in the store.
+ */
 export function forceSessionChange(session: SessionObj) {
   session.alive = Number(session.alive || 0) + 1;
 }
@@ -202,6 +219,13 @@ export class ScopedSession {
     return (await this.getScopedSession(prev)).profile || null;
   }
 
+  /**
+   * Get all user entries from the current session.
+   */
+  public async getSessionUsers(): Promise<SessionUserObj[]> {
+    return (await this._getSession()).users || [];
+  }
+
   // Updates a user profile. The session may have multiple profiles associated with different
   // email addresses. This will update the one with a matching email address, or add a new one.
   // This is mainly used to know which emails are logged in in this session; fields like name and
@@ -209,8 +233,7 @@ export class ScopedSession {
   public async updateUserProfile(req: Request, profile: UserProfile | null): Promise<void> {
     if (profile) {
       await this.updateUser(req, { profile });
-    }
-    else {
+    } else {
       await this.clearScopedSession(req);
     }
   }
@@ -244,8 +267,7 @@ export class ScopedSession {
     const newUser = await op(JSON.parse(JSON.stringify(user)));  // Modify a scratch version.
     if (Object.keys(newUser).length === 0) {
       await this.clearScopedSession(req, session);
-    }
-    else {
+    } else {
       await this._updateScopedSession(req, newUser, session);
     }
     return [oldUser, newUser];
@@ -288,8 +310,7 @@ export class ScopedSession {
       if (reqSession?.reload) {
         await fromCallback(cb => reqSession.reload(cb));
       }
-    }
-    catch (e) {
+    } catch (e) {
       // (I've copied this from old code, not sure if continuing after a session save error is
       // something existing code depends on?)
       // Report and keep going. This ensures that the session matches what's in the sessionStore.

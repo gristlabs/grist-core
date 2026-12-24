@@ -1,4 +1,5 @@
 import { hooks } from "app/client/Hooks";
+import { ariaDisabled } from "app/client/lib/domUtils";
 import { loadUserManager } from "app/client/lib/imports";
 import { makeT } from "app/client/lib/localization";
 import { getLoginOrSignupUrl } from "app/client/lib/urlUtils";
@@ -6,6 +7,7 @@ import { AppModel, reportError } from "app/client/models/AppModel";
 import { DocInfo, DocPageModel } from "app/client/models/DocPageModel";
 import { reportWarning } from "app/client/models/errors";
 import { docUrl, urlState } from "app/client/models/gristUrlState";
+import { cssChangeDot } from "app/client/ui/LeftPanelCommon";
 import {
   downloadAttachmentsModal,
   downloadDocModal,
@@ -19,13 +21,13 @@ import { primaryButton } from "app/client/ui2018/buttons";
 import { mediaXSmall, testId, theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import {
+  bareMenuText,
   menu,
   menuDivider,
   menuIcon,
   menuItem,
   menuItemLink,
   menuItemSubmenu,
-  menuText,
 } from "app/client/ui2018/menus";
 import { buildUrlId, isFeatureEnabled, parseUrlId } from "app/common/gristUrls";
 import * as roles from "app/common/roles";
@@ -60,31 +62,28 @@ export function buildShareMenuButton(pageModel: DocPageModel): DomContents {
         menuOriginal(doc, pageModel, { isSnapshot: true }),
         menuExports(doc, pageModel),
       ], { buttonAction: backToCurrent });
-    }
-    else if (doc.isTutorialFork) {
+    } else if (doc.isTutorialFork) {
       return shareButton(t("Save copy"), () => [
         menuSaveCopy({ pageModel, doc, saveActionTitle: t("Save copy") }),
         menuOriginal(doc, pageModel, { isTutorialFork: true }),
         menuExports(doc, pageModel),
       ], { buttonAction: saveCopy });
-    }
-    else if ((doc.isPreFork || doc.isBareFork) && !isProposable) {
+    } else if ((doc.isPreFork || doc.isBareFork) && !isProposable) {
       // A new unsaved document, or a fiddle, or a public example.
       const saveActionTitle =
         doc.isBareFork ? t("Save Document") :
-          isProposable ? t("Suggest Changes") : t("Save copy");
+          isProposable ? t("Suggest changes") : t("Save copy");
       return shareButton(saveActionTitle, () => [
         menuManageUsers(doc, pageModel),
         menuSaveCopy({ pageModel, doc, saveActionTitle }),
         menuExports(doc, pageModel),
       ], { buttonAction: saveCopy });
-    }
-    else if (doc.isFork) {
+    } else if (doc.isFork) {
       if (isProposable) {
         return shareButton([
-          t("Suggest Changes"),
+          t("Suggest changes"),
           dom.maybe(pageModel.proposalNewChangesCount,
-            changes => cssChangeCount(` (${changes})`)),
+            () => cssChangeDot(testId("share-button-dot"))),
         ], () => [
           menuManageUsers(doc, pageModel),
           menuSaveCopy({ pageModel, doc, saveActionTitle: t("Save copy") }),
@@ -107,8 +106,7 @@ export function buildShareMenuButton(pageModel: DocPageModel): DomContents {
           menuOriginal(doc, pageModel),
           menuExports(doc, pageModel),
         ], { buttonAction: saveCopy });
-      }
-      else {
+      } else {
         return shareButton(t("Unsaved"), () => [
           menuManageUsers(doc, pageModel),
           menuSaveCopy({ pageModel, doc, saveActionTitle: t("Save copy") }),
@@ -116,8 +114,7 @@ export function buildShareMenuButton(pageModel: DocPageModel): DomContents {
           menuExports(doc, pageModel),
         ]);
       }
-    }
-    else {
+    } else {
       return shareButton(null, () => [
         menuManageUsers(doc, pageModel),
         menuSaveCopy({ pageModel, doc, saveActionTitle: t("Duplicate document") }),
@@ -144,8 +141,7 @@ function shareButton(buttonText: DomContents | null, menuCreateFunc: MenuCreateF
       hoverTooltip(t("Share"), { key: "topBarBtnTooltip" }),
       testId("tb-share"),
     );
-  }
-  else if (options.buttonAction) {
+  } else if (options.buttonAction) {
     // Split button: the left text part calls `buttonAction`, and the circular icon opens menu.
     return cssShareButton(
       cssShareAction(buttonText,
@@ -159,8 +155,7 @@ function shareButton(buttonText: DomContents | null, menuCreateFunc: MenuCreateF
         testId("tb-share"),
       ),
     );
-  }
-  else {
+  } else {
     // Combined button: the left text part and circular icon open the menu as a single button.
     return cssShareButton(
       cssShareButton.cls("-combined"),
@@ -196,7 +191,7 @@ function menuManageUsers(doc: DocInfo, pageModel: DocPageModel) {
   return [
     menuItem(() => manageUsers(doc, pageModel),
       roles.canEditAccess(doc.access) ? t("Manage users") : t("Access Details"),
-      dom.cls("disabled", doc.isFork),
+      ariaDisabled(doc.isFork),
       testId("tb-share-option"),
     ),
     menuDivider(),
@@ -234,7 +229,7 @@ function menuOriginal(doc: Document, pageModel: DocPageModel, options: MenuOrigi
   // Preserve the current state in order to stay on the selected page. TODO: Should auto-switch to
   // first page when the requested page is not in the document.
   const compareHref = dom.attr("href", use => urlState().makeUrl({
-    ...use(urlState().state), doc: leftDocId, params: { compare: rightDocId } }));
+    ...use(urlState().state), doc: rightDocId, params: { compare: leftDocId, compareEmphasis: "local" } }));
 
   const compareUrlId = urlState().state.get().params?.compare;
   const comparingSnapshots: boolean = isSnapshot && Boolean(compareUrlId && parseUrlId(compareUrlId).snapshotId);
@@ -243,19 +238,31 @@ function menuOriginal(doc: Document, pageModel: DocPageModel, options: MenuOrigi
     replaceTrunkWithFork(doc, pageModel, origUrlId).catch(reportError);
   }
   return [
-    isTutorialFork ? null : cssMenuSplitLink({ href: originalUrl },
-      cssMenuSplitLinkText(t("Return to {{termToUse}}", { termToUse })),
-      cssMenuIconLink({ href: originalUrl, target: "_blank" },
+    isTutorialFork ? null : cssMenuSplitRow(
+      menuItemLink(
+        dom.cls(cssMenuSplitLink.className),
+        { href: originalUrl },
+        cssMenuSplitLinkText(t("Return to {{termToUse}}", { termToUse })),
+        dom.on("click", () => { pageModel.clearUnsavedChanges(); }),
+        testId("return-to-original"),
+      ),
+      menuItemLink(
+        // Note: this is only used to apply the class to a weasel menuItem, the element is not directly used
+        dom.cls(cssMenuIconLink.className),
+        {
+          "href": originalUrl,
+          "target": "_blank",
+          "aria-label": t("Return to {{termToUse}} (new tab)", { termToUse }),
+        },
         cssMenuIcon("FieldLink"),
+        dom.on("click", () => { pageModel.clearUnsavedChanges(); }),
         testId("open-original"),
       ),
-      dom.on("click", () => { pageModel.clearUnsavedChanges(); }),
-      testId("return-to-original"),
     ),
     menuItem(replaceOriginal, t("Replace {{termToUse}}...", { termToUse }),
       // Disable if original is not writable, and also when comparing snapshots (since it's
       // unclear which of the versions to use).
-      dom.cls("disabled", !roles.canEdit(doc.trunkAccess || null) || comparingSnapshots),
+      ariaDisabled(!roles.canEdit(doc.trunkAccess || null) || comparingSnapshots),
       testId("replace-original"),
     ),
     isTutorialFork ?
@@ -294,10 +301,11 @@ function menuWorkOnCopy(pageModel: DocPageModel, options?: {
     await urlState().pushUrl({ doc: urlId });
   };
 
-  const label = options?.suggestChanges ? t("Suggest Changes") : t("Work on a copy");
+  const label = options?.suggestChanges ? t("Suggest changes") : t("Work on a copy");
   return [
-    menuItem(makeUnsavedCopy, label, testId("work-on-copy")),
-    menuText(
+    menuItem(makeUnsavedCopy, label, testId("work-on-copy"), { "aria-describedby": "sharemenu-work-on-copy-help" }),
+    bareMenuText(
+      { id: "sharemenu-work-on-copy-help" },
       withInfoTooltip(
         t("Edit without affecting the original"),
         "workOnACopy",
@@ -365,7 +373,10 @@ function menuExports(doc: Document, pageModel: DocPageModel) {
         menuItemLink(
           onClick,
           hooks.maybeModifyLinkAttrs({
-            href: pageModel.appModel.api.getDocAPI(doc.id).getDownloadXlsxUrl(),
+            // View-as-aware so a whole-doc export respects ACLs, like the CSV/TSV/DSV links above.
+            href: pageModel.appModel.api
+              .getDocAPI(doc.id, { propagateViewAs: true })
+              .getDownloadXlsxUrl(),
             target: "_blank", download: "",
           }), t("Microsoft Excel (.xlsx)"), testId("tb-share-option")),
       ],
@@ -453,9 +464,16 @@ const cssShareIcon = styled(cssTopBarBtn, `
   width: 30px;
 `);
 
-const cssMenuSplitLink = styled(menuItemLink, `
+const cssMenuSplitRow = styled("div", `
+  display: flex;
+  align-items: stretch;
+`);
+
+// This is only used to apply the class to a weasel menuItem, the element is not directly used
+const cssMenuSplitLink = styled("span", `
   padding: 0;
   align-items: stretch;
+  flex: auto;
 `);
 
 const cssMenuSplitLinkText = styled("div", `
@@ -465,27 +483,29 @@ const cssMenuSplitLinkText = styled("div", `
     background-color: ${theme.menuBg};
     color: ${theme.menuItemFg};
   }
+
+  .${cssMenuItem.className}-sel & {
+    background-color: ${theme.menuItemSelectedBg};
+    color: ${theme.menuItemSelectedFg};
+  }
 `);
 
-const cssMenuIconLink = styled("a", `
+// This is only used to apply the class to a weasel menuItem, the element is not directly used
+const cssMenuIconLink = styled("span", `
   display: block;
   flex: none;
   padding: 8px 24px;
   --icon-color: ${theme.controlFg};
 
-  .${cssMenuItem.className}-sel > & {
+  &.${cssMenuItem.className}-sel {
     --icon-color: ${theme.menuItemIconSelectedFg};
   }
 
-  .${cssMenuItem.className}.disabled & {
+  &.${cssMenuItem.className}[aria-disabled="true"] {
     --icon-color: ${theme.menuItemDisabledFg};
   }
 `);
 
 const cssMenuIcon = styled(icon, `
   display: block;
-`);
-
-const cssChangeCount = styled("span", `
-  font-weight: bold;
 `);

@@ -53,6 +53,39 @@ describe("ViewLayoutCollapse", function() {
     await revert();
   });
 
+  it("creator panel shows active widget after duplicating page with collapsed widgets", async function() {
+    // After duplicating a page that has collapsed widgets, the active widget is the first visible
+    // one (correct), but the creator panel used to show configuration for a collapsed widget.
+    const revert = await gu.begin();
+
+    // Add a new page with two widgets.
+    await gu.addNewPage("Table", "New Table", { tableName: "PanelTest" });
+    // Rename first section, then select it to make it active.
+    await gu.renameActiveSection("Left");
+    await gu.addNewSection("Table", "PanelTest");
+    await gu.renameActiveSection("Right");
+
+    // Collapse "Left" (currently active) — this makes "Right" the active section.
+    await collapseByMenu("Left");
+    assert.deepEqual(await mainSectionTitles(), ["Right"]);
+    assert.deepEqual(await collapsedSectionTitles(), ["Left"]);
+
+    // Open the creator panel — it should show "Right" (the visible widget).
+    await gu.openWidgetPanel("widget");
+    assert.equal(await driver.find(".test-right-widget-title").value(), "Right");
+
+    // Duplicate the page.
+    await gu.duplicatePage("PanelTest");
+
+    // After duplication, "Right" should still be the active visible widget,
+    // and the creator panel should show it — not the collapsed "Left".
+    assert.equal(await gu.getActiveSectionTitle(), "Right");
+    assert.equal(await driver.find(".test-right-widget-title").value(), "Right");
+
+    await gu.checkForErrors();
+    await revert();
+  });
+
   it("fix:copies collapsed sections properly", async function() {
     // When one of 2 widget was collapsed, the resulting widget can become a root section. Then,
     // when a page was duplicated, the layout was duplicated incorrectly (with wrong collapsed
@@ -689,7 +722,7 @@ describe("ViewLayoutCollapse", function() {
 
     // The last section is INVESTMENTS, which can't be collapsed.
     await gu.openSectionMenu("viewLayout", INVESTMENTS);
-    assert.equal(await driver.find(".test-section-collapse").matches("[class*=disabled]"), true);
+    assert.equal(await driver.find(".test-section-collapse").matches('[aria-disabled="true"]'), true);
     await driver.sendKeys(Key.ESCAPE);
 
     // Now expand them one by one and test.
@@ -917,9 +950,9 @@ describe("ViewLayoutCollapse", function() {
     // Make sure we see proper items in the menu.
     await gu.openSectionMenu("viewLayout", COMPANIES);
     // Collapse widget menu item is disabled.
-    assert.equal(await driver.find(".test-section-collapse").matches("[class*=disabled]"), true);
+    assert.equal(await driver.find(".test-section-collapse").matches('[aria-disabled="true"]'), true);
     // Delete widget is enabled.
-    assert.equal(await driver.find(".test-section-delete").matches("[class*=disabled]"), false);
+    assert.equal(await driver.find(".test-section-delete").matches('[aria-disabled="true"]'), false);
     await driver.sendKeys(Key.ESCAPE);
     // Expand button is not visible
     assert.lengthOf(await driver.findAll(".active_section .test-section-menu-expandSection"), 0);

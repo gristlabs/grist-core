@@ -21,6 +21,9 @@
 .readonly_editor::before {
   content: "";
   position: absolute;
+  /* The formula editor's content is a flex item with z-index 10 and an opaque background, which
+   * would otherwise paint over this lock icon. */
+  z-index: 11;
   top: 0;
   left: 0;
   margin: 4px 3px 0 3px;
@@ -79,6 +82,7 @@
   display: block;
   outline: none;
   padding: 0px;
+  margin: 0px;
   border: none;
   resize: none;
   z-index: 10;
@@ -124,6 +128,7 @@
 
 .error_details {
   background-color: #F8EAD5;  /* 20% of color-warning-bg */
+  color: black;
   font-family: 'Monaco', 'Menlo', monospace;
   font-size: 12px;
   white-space: pre-wrap;

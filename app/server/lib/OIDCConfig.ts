@@ -67,12 +67,12 @@
 
 import { OIDC_PROVIDER_KEY } from "app/common/loginProviders";
 import { UserProfile } from "app/common/LoginSessionAPI";
-import { OIDC_CALLBACK_ENDPOINT } from "app/common/OIDCCommon";
 import { StringUnionError } from "app/common/StringUnion";
 import { appSettings, AppSettings } from "app/server/lib/AppSettings";
 import { RequestWithLogin } from "app/server/lib/Authorizer";
 import { SessionObj } from "app/server/lib/BrowserSession";
 import { GristLoginSystem, GristServer } from "app/server/lib/GristServer";
+import { getHomeUrl } from "app/server/lib/gristSettings";
 import log from "app/server/lib/log";
 import { createLoginProviderFactory, NotConfiguredError } from "app/server/lib/loginSystemHelpers";
 import { EnabledProtection, EnabledProtectionString, ProtectionsManager } from "app/server/lib/oidc/Protections";
@@ -86,6 +86,9 @@ import pick from "lodash/pick";
 import {
   Client, ClientMetadata, custom, errors as OIDCError, Issuer, TokenSet, UserinfoResponse,
 } from "openid-client";
+
+// OIDC callback endpoint path.
+const OIDC_CALLBACK_ENDPOINT = "/oauth2/callback";
 
 function formatTokenForLogs(token: TokenSet) {
   const showValueInClear = ["token_type", "expires_in", "expires_at", "scope"];
@@ -108,8 +111,12 @@ class ErrorWithUserFriendlyMessage extends Error {
  * Interface for OIDC configuration.
  */
 export interface OIDCConfig {
-  /** Host at which our /oauth2 endpoint will live (e.g., https://your-domain.com). */
-  readonly spHost: string;
+  /**
+   * Host at which our /oauth2 endpoint will live (e.g., https://your-domain.com).
+   * Notice: that the configuration reader actually requires this to be set explicitly,
+   * but the OIDCConfig interface allows it to be optional for other providers (like e.g., getgrist.com).
+   */
+  spHost?: string;
   /** The issuer URL for the IdP (Identity Provider). */
   readonly issuerUrl: string;
   /** The client ID for the application, as registered with the IdP. */
@@ -150,14 +157,13 @@ export function readOIDCConfigFromSettings(settings: AppSettings): OIDCConfig {
     issuerUrl = section.flag("issuer").requireString({
       envVar: "GRIST_OIDC_IDP_ISSUER",
     });
-  }
-  catch (e) {
+  } catch (e) {
     throw new NotConfiguredError((e as Error).message);
   }
 
   const spHost = section.flag("spHost").requireString({
     envVar: "GRIST_OIDC_SP_HOST",
-    defaultValue: process.env.APP_HOME_URL,
+    defaultValue: getHomeUrl(),
   });
 
   const clientId = section.flag("clientId").requireString({
@@ -240,8 +246,7 @@ function buildEnabledProtections(section: AppSettings): Set<EnabledProtectionStr
   }
   try {
     return new Set(EnabledProtection.checkAll(enabledProtections));
-  }
-  catch (e) {
+  } catch (e) {
     if (e instanceof StringUnionError) {
       throw new TypeError(`OIDC: Invalid protection in GRIST_OIDC_IDP_ENABLED_PROTECTIONS: ${e.actual}.` +
         ` Expected at least one of these values: "${e.values.join(",")}"`,
@@ -266,7 +271,7 @@ export class OIDCBuilder {
 
   protected _client: Client;
   private _config: OIDCConfig;
-  private _redirectUrl: string;
+  private _redirectUrl: string | null;
   private _protectionManager: ProtectionsManager;
 
   constructor(
@@ -280,7 +285,7 @@ export class OIDCBuilder {
   public async initOIDC(): Promise<void> {
     this._protectionManager = new ProtectionsManager(this._config.enabledProtections);
 
-    this._redirectUrl = new URL(OIDC_CALLBACK_ENDPOINT, this._config.spHost).href;
+    this._redirectUrl = this._config.spHost ? new URL(OIDC_CALLBACK_ENDPOINT, this._config.spHost).href : null;
     custom.setHttpOptionsDefaults({
       ...(agents.trusted !== undefined ? { agent: agents.trusted } : {}),
       ...(this._config.httpTimeout !== undefined ? { timeout: this._config.httpTimeout } : {}),
@@ -309,8 +314,7 @@ export class OIDCBuilder {
     let mreq;
     try {
       mreq = this._getRequestWithSession(req);
-    }
-    catch (err) {
+    } catch (err) {
       log.warn("OIDCConfig callback:", err.message);
       return this._sendErrorPage(req, res);
     }
@@ -329,7 +333,7 @@ export class OIDCBuilder {
 
       // The callback function will compare the protections present in the params and the ones we retrieved
       // from the session. If they don't match, it will throw an error.
-      const tokenSet = await this._client.callback(this._redirectUrl, params, checks);
+      const tokenSet = await this._client.callback(this._redirectUrl ?? undefined, params, checks);
       log.debug("Got tokenSet: %o", formatTokenForLogs(tokenSet));
 
       const userInfo = await this._client.userinfo(tokenSet);
@@ -357,8 +361,7 @@ export class OIDCBuilder {
         idToken: tokenSet.id_token,
       };
       res.redirect(targetUrl ?? "/");
-    }
-    catch (err) {
+    } catch (err) {
       log.error(`OIDC callback failed: ${err.stack}`);
       const maybeResponse = this._maybeExtractDetailsFromError(err);
       if (maybeResponse) {
@@ -420,12 +423,11 @@ export class OIDCBuilder {
       this._client = new issuer.Client({
         client_id: clientId,
         client_secret: clientSecret,
-        redirect_uris: [this._redirectUrl],
+        redirect_uris: this._redirectUrl ? [this._redirectUrl] : undefined,
         response_types: ["code"],
         ...extraMetadata,
       });
-    }
-    catch (err) {
+    } catch (err) {
       log.error(`Failed to initialize OIDC client for issuer ${issuerUrl}: ${(err as Error).stack}`, err);
       throw new Error(
         `Failed to initialize OIDC client for issuer ${issuerUrl}: ${(err as Error).message}`,

@@ -63,8 +63,7 @@ describe("FormulaAutocomplete", function() {
       ["AddRecord", "LongNames", null, {}],
     ]);
     await gu.getCell({ rowNum: 1, col: "C" }).click();
-    await driver.sendKeys("=");
-    await gu.waitAppFocus(false);
+    await gu.enterCell(["="], { validate: false });
     await driver.sendKeys(`$V`);
 
     // Make sure that `ace_` element has some width.
@@ -197,8 +196,8 @@ describe("FormulaAutocomplete", function() {
     // Add a new column 'T' of type Text
     await gu.addColumn("T");
     await gu.getCell({ rowNum: 1, col: "T" }).click();
-    await driver.sendKeys("abc");
-    await driver.sendKeys(Key.ENTER);
+    await gu.waitAppFocus();
+    await gu.enterCell("abc");
 
     // Write a new formula starting with `$Title.` and check that the autocomplete options are correct
     await gu.addColumn("A");
@@ -225,18 +224,53 @@ describe("FormulaAutocomplete", function() {
     await driver.find(".test-notifier-toast-close").click();
   });
 
+  it("shows suggestions when answers come after more is typed", async function() {
+    // Hold the server's answers until everything is typed.
+    await driver.executeScript(() => {
+      const docComm = (window as any).gristDocPageModel.gristDoc.get().docComm;
+      const autocomplete = docComm.autocomplete;
+      const held: (() => void)[] = [];
+      docComm.autocomplete = async (...args: unknown[]) => {
+        const suggestions = await autocomplete.apply(docComm, args);
+        await new Promise<void>(resolve => held.push(resolve));
+        return suggestions;
+      };
+      (window as any).answerAutocomplete = () => {
+        docComm.autocomplete = autocomplete;
+        held.forEach(resolve => resolve());
+        return held.length;
+      };
+    });
+    let heldCount: number;
+    try {
+      await gu.getCell({ rowNum: 1, col: "A" }).click();
+      await startFormulaAutocomplete("$Title.");
+      await gu.waitForServer();
+    } finally {
+      heldCount = await driver.executeScript(() => (window as any).answerAutocomplete());
+    }
+    // Several answers must be late for this to test anything.
+    assert.isAtLeast(heldCount, 2);
+    await waitForAutocomplete();
+    assert.match((await getCompletionLines())[0], /^\$Title\./);
+    await driver.sendKeys(Key.ESCAPE, Key.ESCAPE);
+  });
+
   it("handles references and visible columns correctly", async function() {
     // Make 'A' a Reference column to use in a new formula in 'B'
     await gu.setType(/Reference/);
     await gu.addColumn("B");
     await gu.getCell({ rowNum: 1, col: "B" }).click();
     await startFormulaAutocomplete("$A");
+    await gu.waitForServer();
     await gu.waitToPass(async () => {
       const completions = await getCompletionLines();
       assert.lengthOf(completions, 3);
       // Initially 'A' has no visible column, so these are the only options
       assert.isTrue(completions[0].startsWith("$A"));
       assert.isTrue(completions[1].startsWith("$Release_Date"));
+      // $T appears because ACE fuzzy-matches "$A" against captions including example
+      // values, and $T's example 'abc' (set above) contains 'a'.
       assert.isTrue(completions[2].startsWith("$T"));
     });
     await driver.sendKeys(".");
@@ -428,6 +462,7 @@ describe("FormulaAutocomplete", function() {
 async function startFormulaAutocomplete(formula: string) {
   await gu.waitAppFocus();
   await driver.sendKeys("=");
+  await gu.waitForCellEditor();
   await gu.waitAppFocus(false);
   // Send the keys separately. (Sending them together seems to cause the
   // autocomplete to not show up from time to time.)

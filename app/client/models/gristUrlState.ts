@@ -26,6 +26,7 @@ import { unsavedChanges } from "app/client/components/UnsavedChanges";
 import { hooks } from "app/client/Hooks";
 import { UrlState } from "app/client/lib/UrlState";
 import { decodeUrl, encodeUrl, getSlugIfNeeded, GristLoadConfig, IGristUrlState } from "app/common/gristUrls";
+import { tryParseUrl } from "app/common/gutil";
 import { Document } from "app/common/UserAPI";
 import { CellValue } from "app/plugin/GristData";
 
@@ -111,8 +112,10 @@ export class UrlStateImpl {
       newState.billing ||
       newState.activation ||
       newState.auditLogs ||
+      newState.siteSettings ||
       newState.welcome ||
-      newState.adminPanel ?
+      newState.adminPanel ||
+      newState.boot ?
         prevState.org ?
           { org: prevState.org } :
           {} :
@@ -142,26 +145,32 @@ export class UrlStateImpl {
     const activationReload = Boolean(prevState.activation) !== Boolean(newState.activation);
     // Reload when moving to/from the audit logs page.
     const auditLogsReload = Boolean(prevState.auditLogs) !== Boolean(newState.auditLogs);
+    // Reload when moving to/from the site settings page.
+    const siteSettingsReload = Boolean(prevState.siteSettings) !== Boolean(newState.siteSettings);
     // Reload when moving to/from a welcome page.
     const welcomeReload = Boolean(prevState.welcome) !== Boolean(newState.welcome);
     // Reload when link keys change, which changes what the user can access
     const linkKeysReload = !isEqual(prevState.params?.linkParameters, newState.params?.linkParameters);
     // Always reload on login pages.
     const loginReload = prevState.login || newState.login;
-    // Reload when moving to/from the support Grist page.
+    // Reload when moving to/from the Admin Panel.
     const adminPanelReload = Boolean(prevState.adminPanel) !== Boolean(newState.adminPanel);
+    // Reload when moving to/from the boot page.
+    const bootReload = Boolean(prevState.boot) !== Boolean(newState.boot);
     return Boolean(
       orgReload ||
       accountReload ||
       billingReload ||
       activationReload ||
       auditLogsReload ||
+      siteSettingsReload ||
       gristConfig.errPage ||
       docReload ||
       welcomeReload ||
       linkKeysReload ||
       loginReload ||
-      adminPanelReload,
+      adminPanelReload ||
+      bootReload,
     );
   }
 
@@ -169,10 +178,15 @@ export class UrlStateImpl {
    * Complete outstanding work before changes that would destroy page state, e.g. if there are
    * edits to be saved.
    */
-  public async delayPushUrl(prevState: IGristUrlState, newState: IGristUrlState): Promise<void> {
+  public async delayPushUrl(prevState: IGristUrlState, newState: IGristUrlState): Promise<boolean> {
     if (newState.docPage !== prevState.docPage) {
-      return unsavedChanges.saveChanges();
+      if (!await unsavedChanges.canLeavePage()) {
+        return false;
+      }
+      await unsavedChanges.saveChanges();
+      return true;
     }
+    return true;
   }
 }
 
@@ -188,8 +202,7 @@ export function constructUrl(value: CellValue): string {
   try {
     // Try to construct a valid URL
     return (new URL(url)).toString();
-  }
-  catch (e) {
+  } catch (e) {
     // Not a valid URL, so try to prefix it with https
     return "https://" + url;
   }
@@ -201,14 +214,8 @@ export function constructUrl(value: CellValue): string {
  * Otherwise, returns null.
  */
 export function sameDocumentUrlState(urlValue: CellValue): IGristUrlState | null {
-  const urlString = constructUrl(urlValue);
-  let url: URL;
-  try {
-    url = new URL(urlString);
-  }
-  catch {
-    return null;
-  }
+  const url = tryParseUrl(constructUrl(urlValue));
+  if (!url) { return null; }
   const oldOrigin = window.location.origin;
   const newOrigin = url.origin;
   if (oldOrigin !== newOrigin) {
@@ -219,8 +226,7 @@ export function sameDocumentUrlState(urlValue: CellValue): IGristUrlState | null
   const result = urlStateImpl.decodeUrl(url);
   if (urlStateImpl.needPageLoad(urlState().state.get(), result)) {
     return null;
-  }
-  else {
+  } else {
     return result;
   }
 }

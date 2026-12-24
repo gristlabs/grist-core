@@ -63,13 +63,15 @@ describe("RecordCards", function() {
     it("hides option to open popup if more than 1 row is selected", async function() {
       await gu.sendKeys(Key.chord(Key.SHIFT, Key.DOWN));
       assert.isFalse(await (await gu.openRowMenu(1)).findContent("li", /View as card/).isPresent());
+      await gu.waitForMenuFocus();
       await gu.sendKeys(Key.ESCAPE, Key.SPACE);
       assert.isFalse(await driver.find(".test-record-card-popup-overlay").isPresent());
     });
 
     it('disables option to open popup in "add new" row', async function() {
       await gu.sendKeys(Key.chord(await gu.modKey(), Key.DOWN));
-      assert.isTrue(await (await gu.openRowMenu(120)).findContent("li.disabled", /View as card/).isPresent());
+      assert.isTrue(await (await gu.openRowMenu(120)).findContent('li[aria-disabled="true"]', /View as card/).isPresent());
+      await gu.waitForMenuFocus();
       await gu.sendKeys(Key.ESCAPE, Key.SPACE);
       assert.isFalse(await driver.find(".test-record-card-popup-overlay").isPresent());
     });
@@ -94,6 +96,7 @@ describe("RecordCards", function() {
 
     it("updates popup when reference icon is clicked within Record Card popup", async function() {
       await gu.getCell(0, 4).find(".test-ref-text").click();
+      await gu.waitAppFocus();
       await gu.sendKeys(Key.SPACE);
       assert.isTrue(await driver.findWait(".test-record-card-popup-overlay", 100).isDisplayed());
       assert.equal(
@@ -112,6 +115,7 @@ describe("RecordCards", function() {
 
     it("does not open popup if cell is empty", async function() {
       await gu.getCell(0, 4).find(".test-ref-text").click();
+      await gu.waitAppFocus();
       await driver.sendKeys(Key.DELETE);
       await gu.waitForServer();
       await gu.getCell(0, 4).find(".test-ref-link-icon").click();
@@ -169,6 +173,7 @@ describe("RecordCards", function() {
 
     it("updates popup when reference icon is clicked within Record Card popup", async function() {
       await gu.getCell(0, 4).click();
+      await gu.waitAppFocus();
       await gu.sendKeys(Key.SPACE);
       assert.isTrue(await driver.findWait(".test-record-card-popup-overlay", 100).isDisplayed());
       assert.equal(

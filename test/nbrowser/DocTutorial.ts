@@ -38,8 +38,10 @@ describe("DocTutorial", function() {
 
     it("shows a tutorial card", async function() {
       await viewerSession.loadDocMenu("/");
-      assert.isTrue(await driver.find(".test-intro-tutorial").isDisplayed());
-      assert.equal(await driver.find(".test-intro-tutorial-percent-complete").getText(), "0%");
+      await gu.waitToPass(async () => {
+        assert.isTrue(await driver.find(".test-intro-tutorial").isDisplayed());
+      }, 2000);
+      assert.isFalse(await driver.find(".test-intro-tutorial-percent-complete").isPresent());
     });
 
     it("shows a link to tutorial", async function() {
@@ -67,7 +69,7 @@ describe("DocTutorial", function() {
     it("shows a tutorial card", async function() {
       assert.isTrue(await driver.find(".test-intro-tutorial").isDisplayed());
       await gu.waitToPass(async () =>
-        assert.equal(await driver.find(".test-intro-tutorial-percent-complete").getText(), "0%"),
+        assert.isFalse(await driver.find(".test-intro-tutorial-percent-complete").isPresent()),
       2000,
       );
     });
@@ -259,13 +261,13 @@ describe("DocTutorial", function() {
       // started a tutorial, and wanted to leave via the browser's back button, you
       // couldn't.
       for (const page of ["code", "data", "acl"]) {
-        await driver.navigate().back();
+        await gu.goBack();
         const currentUrl = await driver.getCurrentUrl();
         assert.match(currentUrl, new RegExp(`/p/${page}$`));
       }
 
-      await driver.navigate().back();
-      await driver.navigate().back();
+      await gu.goBack();
+      await gu.goBack();
       await driver.findWait(".test-dm-doclist", 2000);
 
       await driver.navigate().forward();
@@ -449,7 +451,7 @@ describe("DocTutorial", function() {
     it("always opens the same fork whenever the document is opened", async function() {
       assert.deepEqual(await gu.getVisibleGridCells({ cols: [0], rowNums: [1] }), ["Zane Rails"]);
       await gu.getCell(0, 1).click();
-      await gu.sendKeys("Redacted", Key.ENTER);
+      await gu.enterCell("Redacted");
       await gu.waitForServer();
       await editorSession.loadDoc(`/doc/grist-basics`);
       let currentUrl: string;
@@ -533,14 +535,12 @@ describe("DocTutorial", function() {
       // Make an edit to one of the tutorial slides.
       await gu.openPage("GristDocTutorial");
       await gu.getCell(1, 1).click();
-      await gu.sendKeys(
+      await gu.enterCell(
         "# Intro",
         Key.chord(Key.SHIFT, Key.ENTER),
         Key.chord(Key.SHIFT, Key.ENTER),
         "Welcome to the Grist Basics tutorial V2.",
-        Key.ENTER,
       );
-      await gu.waitForServer();
 
       // Check that the update is immediately reflected in the tutorial popup.
       assert.equal(
@@ -550,7 +550,7 @@ describe("DocTutorial", function() {
 
       // Replace the original via the Share menu.
       await driver.find(".test-tb-share").click();
-      await driver.find(".test-replace-original").click();
+      await driver.findWait(".test-replace-original", 1000).click();
       await driver.findWait(".test-modal-confirm", 3000).click();
       await gu.waitForServer();
 
@@ -578,7 +578,7 @@ describe("DocTutorial", function() {
       await gu.waitForDocMenuToLoad();
       assert.match(await driver.getCurrentUrl(), /o\/docs\/$/);
       await gu.waitToPass(async () =>
-        assert.equal(await driver.find(".test-intro-tutorial-percent-complete").getText(), "0%"),
+        assert.isFalse(await driver.find(".test-intro-tutorial-percent-complete").isPresent()),
       2000,
       );
       await ownerSession.loadDocMenu("/");

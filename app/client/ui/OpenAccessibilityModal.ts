@@ -4,6 +4,7 @@ import { inlineMarkdown, markdown } from "app/client/lib/markdown";
 import { AppModel } from "app/client/models/AppModel";
 import { urlState } from "app/client/models/gristUrlState";
 import { bigPrimaryButton, cssButton } from "app/client/ui2018/buttons";
+import { labeledSquareCheckbox } from "app/client/ui2018/checkbox";
 import { cssLink, cssNestedLinks } from "app/client/ui2018/links";
 import { cssModalBody,
   cssModalButtons,
@@ -16,7 +17,7 @@ import { cssModalBody,
 import { commonUrls, isFeatureEnabled } from "app/common/gristUrls";
 import { tokens } from "app/common/ThemePrefs";
 
-import { dom, makeTestId, Observable, styled } from "grainjs";
+import { Computed, dom, makeTestId, Observable, styled } from "grainjs";
 
 const t = makeT("OpenAccessibilityModal");
 
@@ -40,6 +41,7 @@ export function openAccessibilityModal(appObs: Observable<AppModel | null>) {
         cssModalBody(
           showHighContrastTheme ? highContrastThemeSection(appObs, ctl) : null,
           keyboardSection(),
+          screenReaderSection(appObs),
         ),
         cssModalButtons(
           bigPrimaryButton(t(`Close`),
@@ -111,13 +113,14 @@ const keyboardSection = () => {
   const nextRegionShortcut = dom("span", getCssKeys(allCommands.nextRegion.humanKeys));
   const prevRegionShortcut = dom("span", getCssKeys(allCommands.prevRegion.humanKeys));
   const creatorPanelShortcut = dom("span", getCssKeys(allCommands.creatorPanel.humanKeys));
+  const nextJumpTargetShortcut = dom("span", getCssKeys(allCommands.nextJumpTarget.humanKeys));
   const shortcutsModal = dom("span", getCssKeys(allCommands.shortcuts.humanKeys));
   const accessibilityModal = dom("span", getCssKeys(allCommands.accessibility.humanKeys));
   return cssSection(
     cssModalSubheading(t("Keyboard navigation"), { "role": "heading", "aria-level": 2 }),
     dom("p", t("On a document page, keyboard navigation is first locked on the current widget.")),
     dom("p", t("Focus on other parts of the user interface using the following shortcuts:")),
-    dom("ul",
+    cssShortcutList(
       cssShortcutRow(t("{{nextRegionShortcut}} Focus on the next region", { nextRegionShortcut })),
       cssShortcutRow(t("{{prevRegionShortcut}} Focus on the previous region", { prevRegionShortcut })),
       cssShortcutRow(t("{{creatorPanelShortcut}} Focus to and from the creator panel", { creatorPanelShortcut })),
@@ -134,10 +137,45 @@ const keyboardSection = () => {
       dom("li", t("Finally, the right panel – or the creator panel – is only available \
 through its own shortcut and is not included in the next and previous region cycle.")),
     ),
-    cssModalSubheading(t("Other important keyboard shortcuts"), { "role": "heading", "aria-level": 2 }),
-    dom("ul",
+    dom("p", t("When focus is on a widget, {{nextJumpTargetShortcut}} toggles focus between the widget and its \
+header.", { nextJumpTargetShortcut })),
+    dom("p", t("When focus is on a panel, the same shortcut lets you jump between predefined landmarks, making \
+it easier to quickly navigate inside that panel.")),
+    cssModalSubheading(t("Other important keyboard shortcuts"), { "role": "heading", "aria-level": 3 }),
+    cssShortcutList(
       cssShortcutRow(t("{{shortcutsModal}} Show the complete list of keyboard shortcuts", { shortcutsModal })),
       cssShortcutRow(t("{{accessibilityModal}} Show the accessibility options (this modal)", { accessibilityModal })),
+    ),
+  );
+};
+
+const screenReaderSection = (appObs: Observable<AppModel | null>) => {
+  const appModel = appObs.get();
+  const screenReaderMode = appModel?.screenReaderMode;
+  const checked = Computed.create(null,
+    use => screenReaderMode ? use(screenReaderMode) : false,
+  ).onWrite(val => screenReaderMode?.set(val));
+
+  return cssSection(
+    cssModalSubheading(t("Screen reader navigation"), { "role": "heading", "aria-level": 2 }),
+    dom("p", t("Please first read the \"Keyboard navigation\" section above to understand how to navigate \
+across the interface's regions: specific keyboard shortcuts need to be used.")),
+    dom("p", t("We recommend using Firefox, Chrome or Edge in order to use Grist with a screen reader.")),
+    dom("p", t("Use your screen reader's focus mode, or disable Quick Nav if you use VoiceOver.")),
+    dom("p", t("While not mandatory, you can enable screen reader improvements for a better \
+navigation experience:")),
+    dom("p",
+      labeledSquareCheckbox(
+        checked,
+        t("Enable screen reader improvements (keyboard shortcut: {{shortcut}})", {
+          shortcut: allCommands.toggleScreenReaderMode.humanKeys,
+        }),
+        testId("screen-reader-checkbox"),
+      ),
+      dom.autoDispose(checked),
+    ),
+    dom("p", t("Warning: screen reader support is a work-in-progress in Grist and is improving over time. \
+Feedback is greatly appreciated!"),
     ),
   );
 };
@@ -163,6 +201,10 @@ const cssKey = styled("span", `
   padding: 0.2em 0.4em;
   border-radius: 0.2em;
   line-height: 1.3;
+`);
+
+const cssShortcutList = styled("ul", `
+  padding-left: 0;
 `);
 
 const cssShortcutRow = styled("li", `

@@ -9,10 +9,12 @@
 import { ACIndexImpl, normalizeText } from "app/client/lib/ACIndex";
 import { ACUserItem, buildACMemberEmail } from "app/client/lib/ACUserManager";
 import { copyToClipboard } from "app/client/lib/clipboardUtils";
+import { ariaDisabled } from "app/client/lib/domUtils";
 import { makeT } from "app/client/lib/localization";
+import { markdown } from "app/client/lib/markdown";
 import { buildMultiUserManagerModal } from "app/client/lib/MultiUserManager";
 import { setTestState } from "app/client/lib/testState";
-import { AppModel } from "app/client/models/AppModel";
+import { AppModel, getHomeUrl } from "app/client/models/AppModel";
 import { DocPageModel } from "app/client/models/DocPageModel";
 import { reportError } from "app/client/models/errors";
 import { urlState } from "app/client/models/gristUrlState";
@@ -20,8 +22,12 @@ import { IEditableMember, IMemberSelectOption, IOrgMemberSelectOption,
   Resource } from "app/client/models/UserManagerModel";
 import { UserManagerModel, UserManagerModelImpl } from "app/client/models/UserManagerModel";
 import { getResourceParent, ResourceType } from "app/client/models/UserManagerModel";
+import { buildAskTheAdmin } from "app/client/ui/AskTheAdmin";
+import { getAutomationsStatus } from "app/client/ui/FeatureStatus";
+import { computeSetupSteps, setupFeatureNeeds, SetupStep } from "app/client/ui/SetupSteps";
 import { shadowScroll } from "app/client/ui/shadowScroll";
-import { hoverTooltip, ITooltipControl, showTransientTooltip, withInfoTooltip } from "app/client/ui/tooltips";
+import { hoverTooltip, infoTooltip, ITooltipControl, showTransientTooltip,
+  withInfoTooltip } from "app/client/ui/tooltips";
 import { createUserImage } from "app/client/ui/UserImage";
 import { cssMemberBtn, cssMemberImage, cssMemberListItem,
   cssMemberPrimary, cssMemberSecondary, cssMemberText, cssMemberType, cssMemberTypeProblem,
@@ -34,18 +40,25 @@ import { loadingSpinner } from "app/client/ui2018/loaders";
 import { menu, menuItem, menuText } from "app/client/ui2018/menus";
 import { confirmModal, cssAnimatedModal, cssModalBody, cssModalButtons, cssModalTitle,
   IModalControl, modal } from "app/client/ui2018/modals";
+import { ACLRuleCollection, getAclFacts } from "app/common/ACLRuleCollection";
+import { editorsBypassRules } from "app/common/DocUsage";
 import { normalizeEmail } from "app/common/emails";
 import { commonUrls, isOrgInPathOnly } from "app/common/gristUrls";
-import { capitalizeFirstWord, isLongerThan } from "app/common/gutil";
+import { capitalizeFirstWord, isAffirmative, isLongerThan } from "app/common/gutil";
 import { FullUser } from "app/common/LoginSessionAPI";
 import * as roles from "app/common/roles";
+import { SetupRequestsSummary } from "app/common/SetupRequests";
+import { SetupRequestsAPIImpl } from "app/common/SetupRequestsAPI";
 import { getGristConfig } from "app/common/urlUtils";
 import { Organization, PermissionData, UserAPI } from "app/common/UserAPI";
 
-import { Computed, Disposable, dom, DomElementArg, IDomArgs, Observable, observable, styled } from "grainjs";
+import { Computed, Disposable, dom, DomElementArg, IDisposableOwner, IDomArgs,
+  Observable, observable, styled } from "grainjs";
 import pick from "lodash/pick";
 
 const t = makeT("UserManager");
+
+type ACCEPTED_WARNINGS = "self-removal" | "public-sharing";
 
 export interface IUserManagerOptions {
   permissionData: Promise<PermissionData>;
@@ -82,8 +95,9 @@ async function getModel(options: IUserManagerOptions): Promise<UserManagerModelI
 export function showUserManagerModal(userApi: UserAPI, options: IUserManagerOptions) {
   const modelObs: Observable<UserManagerModel | null | "slow"> = observable(null);
 
-  async function onConfirm(ctl: IModalControl) {
+  async function onConfirm(ctl: IModalControl, acceptedWarnings = new Set<ACCEPTED_WARNINGS>()) {
     const model = modelObs.get();
+    const config = getGristConfig();
     if (!model || model === "slow") {
       ctl.close();
       return;
@@ -102,28 +116,45 @@ export function showUserManagerModal(userApi: UserAPI, options: IUserManagerOpti
           // remove themselves - so reload.
           window.location.reload();
         }
-      }
-      catch (err) {
+      } catch (err) {
         reportError(err);
       }
     };
-    if (model.isSelfRemoved.get()) {
+    const resourceType = resourceName(model.resourceType);
+    if (model.isSelfRemoved.get() && !acceptedWarnings.has("self-removal")) {
       const resourceType = resourceName(model.resourceType);
       confirmModal(
         t(`You are about to remove your own access to this {{resourceType}}`, { resourceType }),
-        t("Remove my access"), tryToSaveChanges,
+        t("Remove my access"),
+        () => onConfirm(ctl, new Set([...acceptedWarnings, "self-removal"])),
         {
           explanation: (
-            t(`Once you have removed your own access, \
+            t("Once you have removed your own access, \
 you will not be able to get it back without assistance \
-from someone else with sufficient access to the {{resourceType}}.`, { resourceType })
+from someone else with sufficient access to the {{resourceType}}.", { resourceType })
           ),
+          defaultCancel: true,
         },
       );
+      return;
     }
-    else {
-      tryToSaveChanges().catch(reportError);
+    if (isAffirmative(config.warnBeforeSharingPublicly) && model.goingToSharePublicly() &&
+      !acceptedWarnings.has("public-sharing")) {
+      confirmModal(
+        t("Verify your sensitive data before sharing publicly"),
+        t("Share it publicly"),
+        () => onConfirm(ctl, new Set([...acceptedWarnings, "public-sharing"])),
+        {
+          explanation: (
+            markdown(t("Your {{resourceType}} will be accessible to anyone with the link, \
+whether shared directly or found through a search engine. \n \
+Ensure that your {{resourceType}} does not contain sensitive data before sharing.",
+            { resourceType }))),
+        },
+      );
+      return;
     }
+    tryToSaveChanges().catch(reportError);
   }
 
   // Get the model and assign it to the observable. Report errors to the app.
@@ -167,6 +198,7 @@ function buildUserManagerModal(
             ).buildDom(),
           ),
         ),
+        buildNoInviteEmailNudge(model, options),
         cssModalButtons(
           { style: "margin: 32px 64px; display: flex;" },
           (model.isPublicMember || options.isReadonly ? null :
@@ -216,6 +248,9 @@ function buildUserManagerModal(
 export class UserManager extends Disposable {
   private _dom: HTMLDivElement;
 
+  // Whether Editors can bypass this document's access rules on data, as Owners can.
+  private _editorsBypassRules = Observable.create(this, false);
+
   constructor(
     private _model: UserManagerModel,
     private _options: {
@@ -227,6 +262,7 @@ export class UserManager extends Disposable {
       isReadonly?: boolean,
     }) {
     super();
+    this._checkEditorsBypassRules().catch(reportError);
   }
 
   public buildDom() {
@@ -266,8 +302,7 @@ export class UserManager extends Disposable {
     const maybeMember = members.find(m => normalizeEmail(m.email) === email);
     if (maybeMember) {
       maybeMember.access.set(role);
-    }
-    else {
+    } else {
       this._onAdd(email, role);
     }
   }
@@ -312,7 +347,7 @@ export class UserManager extends Disposable {
                 menuItem(() => publicMember.access.set(roles.VIEWER), t("On"), testId(`um-public-option`)),
                 menuItem(() => publicMember.access.set(null), t("Off"),
                   // Disable null access if anonymous access is inherited.
-                  dom.cls("disabled", use => use(publicMember.inheritedAccess) !== null),
+                  ariaDisabled(use => use(publicMember.inheritedAccess) !== null),
                   testId(`um-public-option`),
                 ),
                 // If the 'Off' setting is disabled, show an explanation.
@@ -411,8 +446,7 @@ export class UserManager extends Disposable {
         elements.push(cssMemberType(
           t(`{{limitAt}} of {{limitTop}} {{collaborator}}s`, { limitAt: limit.at, limitTop: limit.top, collaborator })),
         );
-      }
-      else {
+      } else {
         elements.push(cssMemberTypeProblem(
           t(`{{collaborator}} limit exceeded`, { collaborator: capitalizeFirstWord(collaborator) })),
         );
@@ -432,8 +466,7 @@ export class UserManager extends Disposable {
             }
           }),
           t(`Add {{member}} to your team`, { member: member.name || t("member") })));
-      }
-      else if (limit.at >= limit.top) {
+      } else if (limit.at >= limit.top) {
         elements.push(cssLink({ href: commonUrls.plans, target: "_blank" },
           t("Create a team to share with more people")));
       }
@@ -450,14 +483,11 @@ export class UserManager extends Disposable {
       let memberType: string;
       if (annotation.isSupport) {
         memberType = t("Grist support");
-      }
-      else if (annotation.isMember && annotations.hasTeam) {
+      } else if (annotation.isMember && annotations.hasTeam) {
         memberType = t("Team member");
-      }
-      else if (annotations.hasTeam) {
+      } else if (annotations.hasTeam) {
         memberType = t("Outside collaborator");
-      }
-      else {
+      } else {
         memberType = t("Collaborator");
       }
 
@@ -565,12 +595,14 @@ export class UserManager extends Disposable {
       this._model.isPersonal ? null : menu(() => [
         dom.forEach(allRoles, _role =>
           // The active user should be prevented from changing their own role.
-          menuItem(() => isActiveUser || role.set(_role.value), _role.label,
-            // Indicate which option is inherited, if any.
-            dom.text(use => use(inherited) && (use(inherited) === _role.value) &&
-              !isActiveUser ? " (inherited)" : ""),
+          menuItem(() => isActiveUser || role.set(_role.value),
+            this._buildRoleLabel(_role,
+              // Indicate which option is inherited, if any.
+              () => dom.text(use => use(inherited) && (use(inherited) === _role.value) &&
+                !isActiveUser ? " (inherited)" : ""),
+            ),
             // Disable everything providing less access than the inherited access
-            dom.cls("disabled", use =>
+            ariaDisabled(use =>
               roles.getStrongestRole(_role.value, use(inherited)) !== _role.value),
             testId(`um-role-option`),
           ),
@@ -598,6 +630,40 @@ granted to individual documents or workspaces, rather than the full team site.`)
       cssCollapseIcon("Collapse"),
       this._options.isReadonly || this._model.isPersonal ? dom.cls("disabled") : null,
       testId("um-member-role"),
+    );
+  }
+
+  private async _checkEditorsBypassRules() {
+    if (this._model.resourceType !== "document") { return; }
+    const gristDoc = this._model.gristDoc;
+    if (!gristDoc) {
+      // Without the document open, use what the doc worker last cached, if anything.
+      this._editorsBypassRules.set(Boolean(this._model.initData.editorsBypassRules));
+      return;
+    }
+    const rules = new ACLRuleCollection();
+    await rules.update(gristDoc.docData, { log: console, pullOutSchemaEdit: true });
+    if (!this.isDisposed()) { this._editorsBypassRules.set(editorsBypassRules(getAclFacts(rules))); }
+  }
+
+  // Builds the label for a role in the role menu. Editors get a note under the label when they
+  // can bypass access rules on data, as Owners can.
+  private _buildRoleLabel(role: IOrgMemberSelectOption, buildSuffix: () => DomElementArg) {
+    if (role.value !== roles.EDITOR) { return [role.label, buildSuffix()]; }
+    // domComputed needs an element here, and the note goes under it.
+    const buildLabel = () => dom("span", role.label, buildSuffix());
+    return dom.domComputed(this._editorsBypassRules, bypass => !bypass ? buildLabel() :
+      cssRoleLabel(
+        buildLabel(),
+        cssRoleNote(
+          t("Owner-like data access"),
+          infoTooltip("editorsOwnerLikeDataAccess", { variant: "hover" }),
+          // Clicking the note shouldn't pick the role, since on touch screens tapping its icon is
+          // how the tip opens.
+          dom.on("click", ev => ev.stopPropagation()),
+          testId("um-editor-owner-like-data-access"),
+        ),
+      ),
     );
   }
 
@@ -764,10 +830,23 @@ const cssOptionRow = styled("div", `
   margin: 0 63px 23px 63px;
 `);
 
+const cssNoInviteEmailNudge = styled("div", `
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  box-sizing: border-box;
+  max-width: 600px;
+  padding: 0 64px;
+  margin: 24px 0 -16px 0;
+  color: ${theme.lightText};
+`);
+
 const cssOptionRowMultiple = styled("div", `
   margin: 0 63px 12px 63px;
   font-size: ${vars.mediumFontSize};
   display: flex;
+  width: fit-content;
   cursor: pointer;
   color: ${theme.controlFg};
   --icon-color: ${theme.controlFg};
@@ -823,6 +902,18 @@ const cssRoleBtn = styled("div", `
     opacity: 0.5;
     cursor: default;
   }
+`);
+
+const cssRoleLabel = styled("div", `
+  display: flex;
+  flex-direction: column;
+`);
+
+const cssRoleNote = styled("div", `
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: ${vars.smallFontSize};
 `);
 
 const cssCollapseIcon = styled(icon, `
@@ -907,4 +998,47 @@ function renderTitle(resourceType: ResourceType, resource?: Resource, personal?:
 // Rename organization to team site.
 function resourceName(resourceType: ResourceType): string {
   return resourceType === "organization" ? t("team site") : resourceType;
+}
+
+// Build a nudge to set up email notifications, if available and not configured.
+function buildNoInviteEmailNudge(model: UserManagerModel, options: IUserManagerOptions) {
+  const { appModel } = options;
+  if (!appModel || model.isPersonal || model.isPublicMember || options.isReadonly) { return null; }
+  if (getAutomationsStatus(appModel) === "hidden") { return null; }
+
+  const steps = computeSetupSteps(appModel);
+  const missing = setupFeatureNeeds.invites
+    .map(id => steps.find(step => step.id === id)!)
+    .find(step => !step.done);
+  if (!missing) { return null; }
+
+  return cssNoInviteEmailNudge(
+    dom("span", missing.id === "full-grist" ?
+      t("Invitation emails are not sent on Grist Community edition.") :
+      t("Invitation emails are not enabled on this installation.")),
+    appModel.isInstallAdmin() ?
+      buildInviteSetupLink(missing) :
+      dom.create(buildAskTheAdminForInvites, missing),
+    testId("um-no-invite-email"),
+  );
+}
+
+// Build an ask the admin widget for setting up email notifications.
+function buildAskTheAdminForInvites(owner: IDisposableOwner, step: SetupStep) {
+  const summary = Observable.create<SetupRequestsSummary | null>(owner, null);
+  const requestsApi = new SetupRequestsAPIImpl(getHomeUrl());
+  requestsApi.getSummary()
+    .then(s => summary.isDisposed() || summary.set(s))
+    .catch(() => {});
+  return buildAskTheAdmin(owner, step, ["invites"], summary, requestsApi);
+}
+
+// Build where an install admin goes to take `step`. Switching to the full edition
+// links to the edition section in the admin panel. Setting up email delivery links
+// to the Help Center.
+function buildInviteSetupLink(step: SetupStep) {
+  const [label, href] = step.id === "full-grist" ?
+    [step.label, urlState().makeUrl({ adminPanel: "admin" }) + "#" + step.adminItem] :
+    [t("Configure notifications"), commonUrls.helpEmailNotifications];
+  return cssLink(label, { href, target: "_blank" }, testId("um-no-invite-email-action"));
 }

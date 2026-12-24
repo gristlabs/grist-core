@@ -51,6 +51,18 @@ import toPairs from "lodash/toPairs";
  *   - columnDeltas: a dictionary of changes within a column.
  *   - updateRows, removeRows, addRows: lists of affected rows.
  *
+ * A rowId is a slot, not a row: the engine may free one and later reuse it for an
+ * unrelated row.  The lists a rowId appears in say what occupied that slot before the
+ * period and what occupies it after:
+ *   - addRows only: empty before, a new row after.
+ *   - removeRows only: a row before, empty after.
+ *   - both: one row before, a different row after.  The first was removed and its
+ *     freed rowId reused for the second.  Two distinct rows share the slot; this is
+ *     not one row that was added and then removed again.
+ *   - updateRows only: the same row before and after, with changed contents.
+ *   - no list: the summary says nothing here.  Either the same row sat there
+ *     untouched, or the slot was empty at both ends.  Neither is a net change.
+ *
  * The columnRenames/columnDeltas pair work just like tableRenames/tableDeltas, just
  * on the scope of columns within a table rather than tables within a document.
  *
@@ -86,12 +98,27 @@ export interface ActionSummary {
  * A collection of changes related to rows and columns of a single table.
  */
 export interface TableDelta {
+  /**
+   * Read these three lists together, not separately.  A rowId in both `removeRows`
+   * and `addRows` is recycled: two different rows sharing one slot.
+   */
   updateRows: number[];  /** rowIds of rows that exist before+after and were changed during */
   removeRows: number[];  /** rowIds of rows that existed before but were removed during */
   addRows: number[];     /** rowIds of rows that were added during, and exist after */
   /** Partial record of cell-level changes - large bulk changes not included. */
   columnDeltas: { [colId: string]: ColumnDelta };
   columnRenames: LabelDelta[];  /** a list of column renames/additions/removals */
+  /**
+   * Set if any bulk action on this table dropped per-cell values to stay
+   * under `maximumInlineRows`. When unset (the default), a row in
+   * `updateRows` with no matching `columnDeltas` entry can be relied on
+   * to mean "column untouched for this row." When set, that interpretation
+   * is no longer safe: the missing entry might be an untouched column or
+   * might be a deliberately dropped value, and consumers (including
+   * composition) should treat the cell as unknown rather than recover a
+   * value from elsewhere.
+   */
+  mayBeIncomplete?: true;
 }
 
 /**
@@ -109,7 +136,9 @@ export interface ColumnDelta {
 
 /** Create an ActionSummary for a period with no action */
 export function createEmptyActionSummary(): ActionSummary {
-  return { tableRenames: [], tableDeltas: {} };
+  // Keyed by arbitrary table and column ids: use null-prototype maps so an id cannot
+  // clash with a name inherited from Object.prototype.
+  return { tableRenames: [], tableDeltas: Object.create(null) };
 }
 
 /** Create a TableDelta for a period with no action */
@@ -118,7 +147,7 @@ export function createEmptyTableDelta(): TableDelta {
     updateRows: [],
     removeRows: [],
     addRows: [],
-    columnDeltas: {},
+    columnDeltas: Object.create(null),
     columnRenames: [],
   };
 }
@@ -207,8 +236,7 @@ export function asTabularDiffs(summary: ActionSummary, options: {
       if (addedRows.has(rowId) && removedRows.has(rowId)) {
         versions.push(["-", diff => [diff[0], null]]);
         versions.push(["+", diff => [null, diff[1]]]);
-      }
-      else {
+      } else {
         let code: string = "...";
         if (updatedRows.has(rowId)) {
           code = "→";
@@ -228,8 +256,7 @@ export function asTabularDiffs(summary: ActionSummary, options: {
           const diff = perCol ? perCol[col] : null;
           if (!diff) {
             acc.push([null, null]);
-          }
-          else {
+          } else {
             acc.push(transform(diff));
           }
         });
@@ -261,10 +288,14 @@ export function rootTableName(id: string): string {
  * schema or data changes.  Tables are identified by their post-action name.
  * Deleted tables are identified by their pre-action name, with "-" prepended.
  */
-export function getAffectedTables(summary: ActionSummary): string[] {
+export function getAffectedTables(summary: ActionSummary, options?: { noDefunctPrefix?: boolean }): string[] {
+  const formatDefunctTableName: (name: string) => string = options?.noDefunctPrefix ?
+    name => name :
+    name => defunctTableName(name);
+
   return [
     // Tables added, renamed, or removed in this action.
-    ...summary.tableRenames.map(pair => pair[1] || defunctTableName(pair[0] || "")),
+    ...summary.tableRenames.map(pair => pair[1] || formatDefunctTableName(pair[0] || "")),
     // Tables modified in this action.
     ...Object.keys(summary.tableDeltas),
   ];

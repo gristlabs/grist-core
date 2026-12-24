@@ -13,9 +13,9 @@ import { basicButton } from "app/client/ui2018/buttons";
 import { labeledSquareCheckbox } from "app/client/ui2018/checkbox";
 import { theme } from "app/client/ui2018/cssVars";
 import { ActionGroup } from "app/common/ActionGroup";
-import { concatenateSummaryPair } from "app/common/ActionSummarizer";
+import { concatenateSummaries } from "app/common/ActionSummarizer";
 import {
-  ActionSummary, asTabularDiffs, createEmptyActionSummary, defunctTableName, getAffectedTables,
+  ActionSummary, asTabularDiffs, defunctTableName, getAffectedTables,
   LabelDelta,
 } from "app/common/ActionSummary";
 import { CellDelta, TabularDiff, TabularDiffs } from "app/common/TabularDiff";
@@ -110,8 +110,13 @@ export class ActionLog extends dispose.Disposable implements IDomComponent {
    */
   public async getChangesSince(actionNum: number): Promise<ActionSummary> {
     await this._loadActionSummaries();
-    return takeWhile(this.displayStack.all(), item => item.actionNum > actionNum)
-      .reduce((summary, item) => concatenateSummaryPair(item.actionSummary, summary), createEmptyActionSummary());
+    // displayStack is newest-first; reverse to oldest-first so we combine the
+    // changes in the order they happened. concatenateSummaries drops the changes
+    // that cancel out, leaving what display should show.
+    const summaries = takeWhile(this.displayStack.all(), item => item.actionNum > actionNum)
+      .map(item => item.actionSummary)
+      .reverse();
+    return concatenateSummaries(summaries);
   }
 
   /**
@@ -133,8 +138,7 @@ export class ActionLog extends dispose.Disposable implements IDomComponent {
       if (otherAg.state) {
         otherAg.state(ag.isUndo ? state.UNDONE : state.DEFAULT);
       }
-    }
-    else {
+    } else {
       // Any (non-link) action.
       if (ag.fromSelf) {
         // Bury all undos immediately preceding this action since they can no longer
@@ -147,8 +151,7 @@ export class ActionLog extends dispose.Disposable implements IDomComponent {
           if (prevAction.fromSelf && prevState === state.DEFAULT) {
             // When a normal action is found, stop looking to bury previous actions.
             break;
-          }
-          else if (prevAction.fromSelf && prevState === state.UNDONE) {
+          } else if (prevAction.fromSelf && prevState === state.UNDONE) {
             // The previous action was undone, so now it has become buried.
             prevAction.state(state.BURIED);
           }
@@ -194,13 +197,11 @@ export class ActionLog extends dispose.Disposable implements IDomComponent {
       for (const name of Object.keys(prev.tableFilters!)) {
         if (name.startsWith("-")) {
           // skip
-        }
-        else if (renames.has(name)) {
+        } else if (renames.has(name)) {
           const newName = renames.get(name) || defunctTableName(name);
           filt[newName] = prev.tableFilters![name];
           filt[newName](newName);   // Update the observable with the new name.
-        }
-        else {
+        } else {
           filt[name] = prev.tableFilters![name];
         }
       }
@@ -383,8 +384,7 @@ export abstract class ActionLogPart extends Disposable {
     const context = contextObs.peek();
     if (context[table]) {
       await this._resetContext(contextObs, table, context);
-    }
-    else {
+    } else {
       await this._setContext(contextObs, table, context);
     }
   }
@@ -414,16 +414,13 @@ export abstract class ActionLogPart extends Disposable {
     if (!pre && !post) {
       // very boring before + after values :-)
       return "";
-    }
-    else if (pre && !post) {
+    } else if (pre && !post) {
       // this is a cell that was removed
       return dom("span.action_log_cell_remove", pre[0]);
-    }
-    else if (post && (pre === null || (pre[0] === null || pre[0] === ""))) {
+    } else if (post && (pre === null || (pre[0] === null || pre[0] === ""))) {
       // this is a cell that was added, or modified from a previously empty value
       return dom("span.action_log_cell_add", post[0]);
-    }
-    else if (pre && post) {
+    } else if (pre && post) {
       // a modified cell
       return dom("div",
         dom("span.action_log_cell_remove.action_log_cell_pre", pre[0]),

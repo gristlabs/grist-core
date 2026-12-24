@@ -1,11 +1,13 @@
+import "app/server/lib/lockdown";
 import { ApiError } from "app/common/ApiError";
 import { ICustomWidget } from "app/common/CustomWidget";
 import { delay } from "app/common/delay";
-import { encodeUrl, getSlugIfNeeded, GristDeploymentType, GristDeploymentTypes,
-  GristLoadConfig, IGristUrlState, isOrgInPathOnly, LatestVersionAvailable, parseSubdomain,
-  sanitizePathTail } from "app/common/gristUrls";
-import { getOrgUrlInfo } from "app/common/gristUrls";
-import { isAffirmative } from "app/common/gutil";
+import {
+  encodeUrl, getSlugIfNeeded, GristDeploymentType, GristDeploymentTypes,
+  GristLoadConfig, IGristUrlState, isOrgInPathOnly, LatestVersionAvailable, parseFirstUrlPart, parseSubdomain,
+} from "app/common/gristUrls";
+import { extractOrgParts, getOrgUrlInfo, getSingleOrg } from "app/common/gristUrls";
+import { isAffirmative, tryParseUrl } from "app/common/gutil";
 import { UserProfile } from "app/common/LoginSessionAPI";
 import { SandboxInfo } from "app/common/SandboxInfo";
 import { tbind } from "app/common/tbind";
@@ -16,14 +18,13 @@ import { Organization } from "app/gen-server/entity/Organization";
 import { User } from "app/gen-server/entity/User";
 import { Workspace } from "app/gen-server/entity/Workspace";
 import { ActivationsManager } from "app/gen-server/lib/ActivationsManager";
-import { DocApiForwarder } from "app/gen-server/lib/DocApiForwarder";
+import { DocApiProxy } from "app/gen-server/lib/DocApiProxy";
 import { getDocWorkerMap } from "app/gen-server/lib/DocWorkerMap";
 import { Doom } from "app/gen-server/lib/Doom";
 import { HomeDBManager, UserChange } from "app/gen-server/lib/homedb/HomeDBManager";
 import { Housekeeper } from "app/gen-server/lib/Housekeeper";
 import { Usage } from "app/gen-server/lib/Usage";
 import { AccessTokens, IAccessTokens } from "app/server/lib/AccessTokens";
-import { createSandbox } from "app/server/lib/ActiveDoc";
 import { attachAppEndpoint } from "app/server/lib/AppEndpoint";
 import { appSettings } from "app/server/lib/AppSettings";
 import { attachEarlyEndpoints } from "app/server/lib/attachEarlyEndpoints";
@@ -36,27 +37,33 @@ import {
 import { addRequestUser, getUser, getUserId, isAnonymousUser,
   isSingleUserMode, redirectToLoginUnconditionally } from "app/server/lib/Authorizer";
 import { redirectToLogin, RequestWithLogin, signInStatusMiddleware } from "app/server/lib/Authorizer";
+import { BootKeyLoginMiddleware } from "app/server/lib/Boot";
 import { forceSessionChange } from "app/server/lib/BrowserSession";
-import { Comm } from "app/server/lib/Comm";
+import { Comm, verifyCommHttpRequest } from "app/server/lib/Comm";
 import { ConfigBackendAPI } from "app/server/lib/ConfigBackendAPI";
-import { IGristCoreConfig } from "app/server/lib/configCore";
 import { getAndClearSignupStateCookie } from "app/server/lib/cookieUtils";
-import { create } from "app/server/lib/create";
+import { getCreate } from "app/server/lib/create";
 import { createSavedDoc } from "app/server/lib/createSavedDoc";
 import { addDiscourseConnectEndpoints } from "app/server/lib/DiscourseConnect";
 import { addDocApiRoutes } from "app/server/lib/DocApi";
+import { DocApiUsageTracker } from "app/server/lib/DocApiUsageTracker";
 import { DocManager } from "app/server/lib/DocManager";
 import { getSqliteMode } from "app/server/lib/DocStorage";
 import { DocWorker } from "app/server/lib/DocWorker";
+import {
+  DEFAULT_HOST, deriveDocWorkerIdentity, DocWorkerIdentity, getRedisLocalAddress,
+} from "app/server/lib/DocWorkerIdentity";
 import { DocWorkerLoadTracker, getDocWorkerLoadTracker } from "app/server/lib/DocWorkerLoadTracker";
 import { DocWorkerInfo, IDocWorkerMap } from "app/server/lib/DocWorkerMap";
 import { expressWrap, jsonErrorHandler, secureJsonErrorHandler } from "app/server/lib/expressWrap";
 import { Hosts, RequestWithOrg } from "app/server/lib/extractOrg";
 import { addGoogleAuthEndpoint } from "app/server/lib/GoogleAuth";
 import { createGristJobs, GristJobs } from "app/server/lib/GristJobs";
-import { DocTemplate, GristLoginMiddleware, GristLoginSystem, GristServer,
-  RequestWithGrist } from "app/server/lib/GristServer";
+import { DocTemplate, GristLoginMiddleware, GristLoginSystem, GristServer, RequestWithGrist,
+  ResourceUrlOptions } from "app/server/lib/GristServer";
 import { initGristSessions, SessionStore } from "app/server/lib/gristSessions";
+import { getBootKey, getForceLogin, getHomeUrl, getInService,
+  getPersonalOrgsEnabled } from "app/server/lib/gristSettings";
 import { IAssistant } from "app/server/lib/IAssistant";
 import { IAuditLogger } from "app/server/lib/IAuditLogger";
 import { IBilling } from "app/server/lib/IBilling";
@@ -64,17 +71,21 @@ import { IDocNotificationManager } from "app/server/lib/IDocNotificationManager"
 import { IDocStorageManager } from "app/server/lib/IDocStorageManager";
 import { EmitNotifier, INotifier } from "app/server/lib/INotifier";
 import { InstallAdmin } from "app/server/lib/InstallAdmin";
-import log, { logAsJson } from "app/server/lib/log";
+import { IOAuthValidator } from "app/server/lib/IOAuthValidator";
+import { IWebSocketProxy } from "app/server/lib/IWebSocketProxy";
+import log, { logAsJson, metaField } from "app/server/lib/log";
 import { disableCache, noop } from "app/server/lib/middleware";
-import { ErrorInLoginMiddleware } from "app/server/lib/MinimalLogin";
+import { testSandboxFlavor } from "app/server/lib/NSandbox";
+import { OAuth2Clients } from "app/server/lib/OAuth2Clients";
 import { IPermitStore } from "app/server/lib/Permit";
 import { getAppPathTo, getAppRoot, getInstanceRoot, getUnpackedAppRoot } from "app/server/lib/places";
 import { addPluginEndpoints, limitToPlugins } from "app/server/lib/PluginEndpoint";
 import { PluginManager } from "app/server/lib/PluginManager";
+import { getEgressAllowedInternalIpsConfig, getProxyAgentConfiguration } from "app/server/lib/ProxyAgent";
 import { createPubSubManager, IPubSubManager } from "app/server/lib/PubSubManager";
 import { adaptServerUrl, getOrgUrl, getOriginUrl, getScope, integerParam, isParameterOn, optIntegerParam,
-  optStringParam, RequestWithGristInfo, stringArrayParam, stringParam, TEST_HTTPS_OFFSET,
-  trustOrigin } from "app/server/lib/requestUtils";
+  optStringParam, RequestWithGristInfo, stringArrayParam, stringParam,
+  terminateSocketWithHttpResponse, TEST_HTTPS_OFFSET, trustOrigin } from "app/server/lib/requestUtils";
 import { buildScimRouter } from "app/server/lib/scim";
 import { ISendAppPageOptions, makeGristConfig, makeMessagePage, makeSendAppPage } from "app/server/lib/sendAppPage";
 import { getDatabaseUrl, listenPromise, timeoutReached } from "app/server/lib/serverUtils";
@@ -91,10 +102,12 @@ import { setupLocale } from "app/server/localization";
 
 import * as http from "http";
 import * as https from "https";
-import { AddressInfo } from "net";
+import net, { AddressInfo } from "net";
+import * as os from "os";
 import * as path from "path";
 
 import axios from "axios";
+import boxen from "boxen";
 import express from "express";
 import * as fse from "fs-extra";
 import { i18n } from "i18next";
@@ -104,6 +117,7 @@ import pick from "lodash/pick";
 import morganLogger from "morgan";
 import fetch from "node-fetch";
 import * as serveStatic from "serve-static";
+import { v4 as uuidv4 } from "uuid";
 
 // Health checks are a little noisy in the logs, so we don't show them all.
 // We show the first N health checks:
@@ -118,6 +132,10 @@ const DOC_ID_NEW_USER_INFO = process.env.DOC_ID_NEW_USER_INFO;
 // PubSub channel we use to inform all servers when a new available Grist version is detected.
 const latestVersionChannel = "latestVersionAvailable";
 
+// Host that the HTTP server binds to. Shared with RestartShell so
+// shell and child agree on the same value.
+export function getGristHost() { return process.env.GRIST_HOST || DEFAULT_HOST; }
+
 export interface FlexServerOptions {
   dataDir?: string;
 
@@ -126,12 +144,12 @@ export interface FlexServerOptions {
   // Base URL for plugins, if permitted. Defaults to APP_UNTRUSTED_URL.
   pluginUrl?: string;
 
-  // Global grist config options
-  settings?: IGristCoreConfig;
+  // An existing http.Server to use instead of creating a new one.
+  server?: http.Server;
 }
 
 export class FlexServer implements GristServer {
-  public readonly create = create;
+  public readonly create = getCreate();
   public tagChecker: TagChecker;
   public app: express.Express;
   public deps = new Set<string>();
@@ -143,13 +161,18 @@ export class FlexServer implements GristServer {
   public housekeeper: Housekeeper;
   public server: http.Server;
   public httpsServer?: https.Server;
-  public settings?: IGristCoreConfig;
   public worker: DocWorkerInfo;
   public electronServerMethods: ElectronServerMethods;
   public readonly docsRoot: string;
   public readonly i18Instance: i18n;
+  // True until an identity is derived. Only a server holding a document is asked, and by
+  // then it has one.
+  private _publicUrlIsGuessed: boolean = true;
   private _activations: ActivationsManager;
+  private _installationId: string;
   private _comm: Comm;
+  private _apiProxy?: DocApiProxy;
+  private _socketProxy?: IWebSocketProxy;
   private _deploymentType: GristDeploymentType;
   private _dbManager: HomeDBManager;
   private _defaultBaseDomain: string | undefined;
@@ -171,10 +194,13 @@ export class FlexServer implements GristServer {
   private _auditLogger: IAuditLogger;
   private _telemetry: ITelemetry;
   private _processMonitorStop?: () => void;    // Callback to stop the ProcessMonitor
+  private _uncaughtHandlerStop?: () => void;   // Callback to stop handling uncaught exceptions
   private _docWorkerMap: IDocWorkerMap;
   private _docWorkerLoadTracker?: DocWorkerLoadTracker;
+  private _docApiUsageTracker?: DocApiUsageTracker;
   private _widgetRepository: IWidgetRepository;
   private _docNotificationManager: IDocNotificationManager | undefined | false = false;
+  private _oauthValidator: IOAuthValidator | undefined | false = false;
   private _pubSubManager: IPubSubManager = createPubSubManager(process.env.REDIS_URL);
   private _assistant?: IAssistant;
   private _accessTokens: IAccessTokens;
@@ -212,20 +238,20 @@ export class FlexServer implements GristServer {
   private _jobs?: GristJobs;
   private _emitNotifier: EmitNotifier = new EmitNotifier();
   private _latestVersionAvailable?: LatestVersionAvailable;
+  private _oauth2Clients?: OAuth2Clients;
 
   constructor(public port: number, public name: string = "flexServer",
     public readonly options: FlexServerOptions = {}) {
-    this._getLoginSystem = create.getLoginSystem.bind(create);
-    this.settings = options.settings;
+    this._getLoginSystem = this.create.getLoginSystem.bind(this.create);
     this.app = express();
     this.app.set("port", port);
 
     this.appRoot = getAppRoot();
-    this.host = process.env.GRIST_HOST || "localhost";
+    this.host = getGristHost();
     log.info(`== Grist version is ${version.version} (commit ${version.gitcommit})`);
     this.info.push(["appRoot", this.appRoot]);
     // Initialize locales files.
-    this.i18Instance = setupLocale(this.appRoot);
+    this.i18Instance = setupLocale(this.create.getLocaleDirs());
     if (Array.isArray(this.i18Instance.options.preload)) {
       this.info.push(["i18:locale", this.i18Instance.options.preload.join(",")]);
     }
@@ -256,12 +282,11 @@ export class FlexServer implements GristServer {
       this._deploymentType = GristDeploymentTypes.check(process.env.GRIST_TEST_SERVER_DEPLOYMENT_TYPE);
     }
 
-    const homeUrl = process.env.APP_HOME_URL;
+    const homeUrl = getHomeUrl();
     // The "base domain" is only a thing if orgs are encoded as a subdomain.
     if (process.env.GRIST_ORG_IN_PATH === "true" || process.env.GRIST_SINGLE_ORG) {
       this._defaultBaseDomain = options.baseDomain || (homeUrl && new URL(homeUrl).hostname);
-    }
-    else {
+    } else {
       this._defaultBaseDomain = options.baseDomain || (homeUrl && parseSubdomain(new URL(homeUrl).hostname).base);
     }
     this.info.push(["defaultBaseDomain", this._defaultBaseDomain]);
@@ -292,7 +317,7 @@ export class FlexServer implements GristServer {
         userConfig = obj;
       },
       onBackupMade() {
-        log.info("backup skipped");
+        log.debug("backup skipped");
       },
     };
 
@@ -322,7 +347,7 @@ export class FlexServer implements GristServer {
    * via Notifier are incompatible for this reason).
    */
   public getDefaultHomeUrl(): string {
-    const homeUrl = process.env.APP_HOME_URL || (this._has("api") && this.getOwnUrl());
+    const homeUrl = getHomeUrl() || (this._has("api") && this.getOwnUrl());
     if (!homeUrl) { throw new Error("need APP_HOME_URL"); }
     return homeUrl;
   }
@@ -369,8 +394,20 @@ export class FlexServer implements GristServer {
   // Get the port number the server listens on.  This may be different from the port
   // number the client expects when communicating with the server if there are intermediaries.
   public getOwnPort(): number {
-    // Get the port from the server in case it was started with port 0.
-    return this.server ? (this.server.address() as AddressInfo).port : this.port;
+    // Prefer server.address() in case we were started with port 0.
+    // Under RestartShell the worker's server never listens, so
+    // address() returns null and this.port is authoritative.
+    const addr = this.server?.address();
+    return (addr && typeof addr === "object") ? addr.port : this.port;
+  }
+
+  // The address the listening socket ended up bound to, with the bind's own resolution of
+  // GRIST_HOST already applied. As with the port, under RestartShell the socket belongs to the
+  // shell, which passes down what it bound. Undefined where there is no listening socket, or
+  // where it is a pipe.
+  public getBoundAddress(): string | undefined {
+    const addr = this.server?.address();
+    return (addr && typeof addr === "object") ? addr.address : process.env.GRIST_BOUND_ADDRESS;
   }
 
   /**
@@ -408,6 +445,10 @@ export class FlexServer implements GristServer {
     return this._comm;
   }
 
+  public getSocketProxy(): IWebSocketProxy | undefined {
+    return this._socketProxy;
+  }
+
   public getDeploymentType(): GristDeploymentType {
     return this._deploymentType;
   }
@@ -420,6 +461,11 @@ export class FlexServer implements GristServer {
   public getActivations(): ActivationsManager {
     if (!this._activations) { throw new Error("no activations available"); }
     return this._activations;
+  }
+
+  public getInstallationId(): string {
+    if (!this._installationId) { throw new Error("no installation id available"); }
+    return this._installationId;
   }
 
   public getHomeDBManager(): HomeDBManager {
@@ -440,6 +486,26 @@ export class FlexServer implements GristServer {
   public getDocManager(): DocManager {
     if (!this._docManager) { throw new Error("no document manager available"); }
     return this._docManager;
+  }
+
+  public hasDocManager(): boolean {
+    return Boolean(this._docManager);
+  }
+
+  public getDocWorkerMap(): IDocWorkerMap | null {
+    return this._docWorkerMap ?? null;
+  }
+
+  public getWorkerId(): string | null {
+    return this.worker?.id ?? null;
+  }
+
+  public publicUrlIsGuessed(): boolean {
+    return this._publicUrlIsGuessed;
+  }
+
+  public getDocApiUsageTracker(): DocApiUsageTracker | undefined {
+    return this._docApiUsageTracker;
   }
 
   public getTelemetry(): ITelemetry {
@@ -471,6 +537,19 @@ export class FlexServer implements GristServer {
       this._docNotificationManager = this.create.createDocNotificationManager(this);
     }
     return this._docNotificationManager;
+  }
+
+  public getSiteMetricsSource() {
+    return this.create.getSiteMetricsSource();
+  }
+
+  public getOAuthValidator(): IOAuthValidator | undefined {
+    if (this._oauthValidator === false) {
+      // The special value of 'false' is used to create only on first call. Afterwards,
+      // the value may be undefined, but no longer false.
+      this._oauthValidator = this.create.createOAuthValidator(this);
+    }
+    return this._oauthValidator;
   }
 
   public getPubSubManager(): IPubSubManager {
@@ -625,8 +704,7 @@ export class FlexServer implements GristServer {
       if (overallOk) {
         this._healthCheckCounter++;
         res.status(200).send(`Grist ${this.name} is alive${extra}.`);
-      }
-      else {
+      } else {
         this._healthCheckCounter = 0;  // reset counter if we ever go internally unhealthy.
         res.status(500).send(`Grist ${this.name} is unhealthy${extra}.`);
       }
@@ -634,44 +712,81 @@ export class FlexServer implements GristServer {
   }
 
   /**
-   *
-   * Adds a /boot/$GRIST_BOOT_KEY page that shows diagnostics.
-   * Accepts any /boot/... URL in order to let the front end
-   * give some guidance if the user is stumbling around trying
-   * to find the boot page, but won't actually provide diagnostics
-   * unless GRIST_BOOT_KEY is set in the environment, and is present
-   * in the URL.
-   *
-   * We take some steps to make the boot page available even when
-   * things are going wrong, and should take more in future.
-   *
-   * When rendering the page a hardcoded 'boot' tag is used, which
-   * is used to ensure that static assets are served locally and
-   * we aren't relying on APP_STATIC_URL being set correctly.
-   *
-   * We use a boot key so that it is more acceptable to have this
-   * boot page living outside of the authentication system, which
-   * could be broken.
-   *
-   * TODO: there are some configuration problems that currently
-   * result in Grist not running at all. ideally they would result in
-   * Grist running in a limited mode that is enough to bring up the boot
-   * page.
-   *
+   * Add a setup gate that limits access to a Grist installation to administrators until service
+   * is restored.
    */
-  public addBootPage() {
-    if (this._check("boot")) { return; }
-    this.app.get("/boot(/*)?", async (req, res) => {
-      // Doing a good redirect is actually pretty subtle and we might
-      // get it wrong, so just say /boot got moved.
-      res.send("The /boot/KEY page is now /admin?boot-key=KEY");
-    });
-  }
+  public async addSetupGate() {
+    const bootKey = getBootKey().value;
+    if (bootKey) {
+      console.log(boxen(`BOOT KEY: ${bootKey}\n\nUse this key at /boot to sign in.`, {
+        padding: 1,
+      }));
+    }
 
-  public getBootKey(): string | undefined {
-    return appSettings.section("boot").flag("key").readString({
-      envVar: "GRIST_BOOT_KEY",
+    // Ensure BootKeyLoginMiddleware endpoints exist even if it isn't the active
+    // login system. The gate redirects browser requests here for authentication.
+    // If BootKeyLoginMiddleware later registers its own routes, Express will use
+    // whichever is registered first (this one), which is fine since they're identical.
+    const middleware = new BootKeyLoginMiddleware(this);
+    await middleware.addEndpoints(this.app);
+
+    // Paths that are always allowed, even when service is unavailable.
+    const allowedPaths = [
+      // The admin and boot landing pages, and all /boot API endpoints.
+      /^\/admin(?:\/.*)?(?:\?.*)?$/,
+      /^\/boot(?:\/.*)?(?:\?.*)?$/,
+
+      // The client logging endpoint.
+      /^\/api\/log(?:\/.*)?(?:\?.*)?$/,
+
+      // The session endpoints. Used on /admin to list users in user switcher.
+      /^\/api\/session(?:\/.*)?(?:\?.*)?$/,
+
+      // The healthcheck endpoint.
+      /^\/status(?:\/.*)?(?:\?.*)?$/,
+    ];
+
+    // Use a router so we can skip the user ID middleware (and the rest of the gate)
+    // with next("router") when gating isn't needed.
+    const gateRouter = express.Router();
+
+    gateRouter.use((req, _res, next) => {
+      if (getInService().value) {
+        return next("router");
+      }
+
+      // Allow whitelisted paths through the gate.
+      const rawPath = req.originalUrl.split("?")[0];
+      const path = extractOrgParts(req.hostname, rawPath).pathRemainder;
+      if (allowedPaths.some(allowedPath => allowedPath.test(path))) {
+        return next("router");
+      }
+
+      return next();
     });
+
+    // Identify the user so we can check if they're an admin.
+    gateRouter.use(this._userIdMiddleware);
+
+    gateRouter.use(expressWrap(async (req, res, next) => {
+      // Allow admin users through the gate.
+      if (await this._installAdmin.isAdminReq(req)) {
+        return next();
+      }
+
+      // For API requests, return a 503 response.
+      const rawPath = req.originalUrl.split("?")[0];
+      const path = extractOrgParts(req.hostname, rawPath).pathRemainder;
+      const isApi = path.startsWith("/api/") || req.headers.accept?.includes("application/json");
+      if (isApi) {
+        throw new ApiError("Grist is not yet configured. Visit /boot to set up this installation.", 503);
+      }
+
+      // For browser requests, redirect to the boot page.
+      return res.redirect(getOrgUrl(req, "/boot"));
+    }));
+
+    this.app.use(gateRouter);
   }
 
   public denyRequestsIfNotReady() {
@@ -719,7 +834,7 @@ export class FlexServer implements GristServer {
 
     // Note that this event catches also 'unhandledRejection' (origin should be either
     // 'uncaughtException' or 'unhandledRejection').
-    process.on("uncaughtException", (err, origin) => {
+    const onUncaughtException: NodeJS.UncaughtExceptionListener = (err, origin) => {
       log.error(`UNHANDLED ERROR ${origin} (${counter}):`, err);
       if (counter === 0) {
         // Only call shutdown once. It's async and could in theory fail, in which case it would be
@@ -727,7 +842,9 @@ export class FlexServer implements GristServer {
         void (shutdown.exit(1));
       }
       counter++;
-    });
+    };
+    process.on("uncaughtException", onUncaughtException);
+    this._uncaughtHandlerStop = () => process.off("uncaughtException", onUncaughtException);
   }
 
   public addTagChecker() {
@@ -748,8 +865,7 @@ export class FlexServer implements GristServer {
   public stripDocWorkerIdPathPrefixIfPresent() {
     if (this._check("strip_dw", "!tag", "!org")) { return; }
     this.app.use((req, resp, next) => {
-      const match = req.url.match(/^\/dw\/([-a-zA-Z0-9]+)([/?].*)?$/);
-      if (match) { req.url = sanitizePathTail(match[2]); }
+      req.url = parseFirstUrlPart("dw", req.url).path;
       next();
     });
   }
@@ -782,18 +898,26 @@ export class FlexServer implements GristServer {
     this.app.use(/^\/help\//, expressWrap(async (req, res) => {
       res.redirect("https://support.getgrist.com");
     }));
-    // If there is a directory called "static_ext", serve material from there
-    // as well. This isn't used in grist-core but is handy for extensions such
-    // as an Electron app.
-    const staticExtDir = getAppPathTo(this.appRoot, "static") + "_ext";
+    // If there is a static ext directory, serve material from there as well.
+    // This is used to run Grist with full edition extensions downloaded at
+    // runtime, and is also handy for extensions such as an Electron app.
+    const staticExtDir = process.env.GRIST_STATIC_EXT_DIR || getAppPathTo(this.appRoot, "static") + "_ext";
     const staticExtApp = fse.existsSync(staticExtDir) ?
       express.static(staticExtDir, serveAnyOrigin) : null;
     const staticApp = express.static(getAppPathTo(this.appRoot, "static"), serveAnyOrigin);
     const bowerApp = express.static(getAppPathTo(this.appRoot, "bower_components"), serveAnyOrigin);
-    if (process.env.GRIST_LOCALES_DIR) {
-      const locales = express.static(process.env.GRIST_LOCALES_DIR, serveAnyOrigin);
-      this.app.use("/locales", this.tagChecker.withTag(locales));
-    }
+    // Serve the merged resources the server holds in memory, rather than the files on disk.
+    // A resource is merged from several files (see app/server/localization), so no single
+    // file holds everything the client needs.
+    this.app.use("/locales/:file", this.tagChecker.withTag(expressWrap(async (req, res) => {
+      const [lng, ns] = req.params.file.replace(/\.json$/, "").split(".");
+      const bundle = lng && ns && this.i18Instance.getResourceBundle(lng.replace(/_/g, "-"), ns);
+      if (!bundle) {
+        throw new ApiError(`Unknown resource file ${req.params.file}`, 404);
+      }
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      res.json(bundle);
+    })));
     if (staticExtApp) { this.app.use(this.tagChecker.withTag(staticExtApp)); }
     this.app.use(this.tagChecker.withTag(staticApp));
     this.app.use(this.tagChecker.withTag(bowerApp));
@@ -828,13 +952,13 @@ export class FlexServer implements GristServer {
     this.addOrg();
     addPluginEndpoints(this, await this._addPluginManager());
 
-    // Serve bundled custom widgets on the plugin endpoint.
+    // Serve custom widgets from plugins on the plugin endpoint.
     const places = getWidgetsInPlugins(this, "");
     if (places.length > 0) {
       // For all widgets served in place, replace any copies of
       // grist-plugin-api.js with this app's version of it.
       // This is perhaps a bit rude, but beats the alternative
-      // of either using inconsistent bundled versions, or
+      // of either using inconsistent versions, or
       // requiring network access.
       this.app.use(/^\/widgets\/.*\/(grist-plugin-api.js)$/, expressWrap(async (req, res) =>
         res.sendFile(req.params[0], { root: getAppPathTo(this.appRoot, "static") })));
@@ -876,8 +1000,7 @@ export class FlexServer implements GristServer {
       if (result.status !== 200) {
         throw new ApiError((await result.json()).error, result.status);
       }
-    }
-    finally {
+    } finally {
       await this._internalPermitStore.removePermit(permitKey);
     }
   }
@@ -890,10 +1013,8 @@ export class FlexServer implements GristServer {
     await this._dbManager.initializeSpecialIds();
     // Report which database we are using, without sensitive credentials.
     this.info.push(["database", getDatabaseUrl(this._dbManager.connection.options, false)]);
-    // If the installation appears to be new, give it an id and a creation date.
     this._activations = new ActivationsManager(this._dbManager);
-    appSettings.setEnvVars((await this._activations.current()).prefs?.envVars || {});
-    await this._activations.current();
+    this._installationId = (await this._activations.current()).id;
     this._installAdmin = await this.create.createInstallAdmin(this._dbManager);
   }
 
@@ -940,8 +1061,7 @@ export class FlexServer implements GristServer {
       this._redirectToLoginUnconditionally = redirectToLoginUnconditionally(this._getLoginRedirectUrl,
         this._getSignUpRedirectUrl);
       this._redirectToOrgMiddleware = tbind(this._redirectToOrg, this);
-    }
-    else {
+    } else {
       this._userIdMiddleware = noop;
       this._trustOriginsMiddleware = noop;
       // For standalone single-user Grist, documents are stored on-disk
@@ -1031,11 +1151,24 @@ export class FlexServer implements GristServer {
 
     this.app.post("/api/log", async (req, resp) => {
       const mreq = req as RequestWithLogin;
+      // The body comes from logError() in client's errors.ts. Coerce to fixed types to ensure that
+      // JSON log stays indexable.
+      const { event, docId, page, browser } = req.body;
       log.rawWarn("client error", {
-        event: req.body.event,
-        docId: req.body.docId,
-        page: req.body.page,
-        browser: req.body.browser,
+        event: event ? {
+          message: metaField.string(event.message),
+          stack: metaField.string(event.stack),
+          status: metaField.number(event.status),
+          // Expected to be an ApiErrorDetails object, from an ApiError thrown on the client.
+          details: metaField.object(event.details),
+        } : undefined,
+        docId: metaField.string(docId),
+        page: metaField.string(page),
+        browser: browser ? {
+          language: metaField.string(browser.language),
+          platform: metaField.string(browser.platform),
+          userAgent: metaField.string(browser.userAgent),
+        } : undefined,
         org: mreq.org,
         email: mreq.user?.loginEmail,
         userId: mreq.userId,
@@ -1070,10 +1203,15 @@ export class FlexServer implements GristServer {
     this._emitNotifier.removeAllListeners();
     this._dbManager?.clearCaches();
     this._installAdmin?.clearCaches();
+    // Terminate any remaining socket clients, as http.Server won't close them during .close().
+    await this._comm?.close();
     if (this.server)      { this.server.close(); }
     if (this.httpsServer) { this.httpsServer.close(); }
     if (this.housekeeper) { await this.housekeeper.stop(); }
     if (this._jobs)       { await this._jobs.stop(); }
+    if (this._docNotificationManager) {
+      this._docNotificationManager.shutdown();
+    }
     await this._shutdown();
     if (this._accessTokens) { await this._accessTokens.close(); }
     // Do this after _shutdown, since DocWorkerMap is used during shutdown.
@@ -1082,12 +1220,8 @@ export class FlexServer implements GristServer {
     if (this._auditLogger) { await this._auditLogger.close(); }
     if (this._billing) { await this._billing.close?.(); }
     await this._pubSubManager.close();
-  }
-
-  public addDocApiForwarder() {
-    if (this._check("doc_api_forwarder", "!json", "homedb", "api-mw", "map")) { return; }
-    const docApiForwarder = new DocApiForwarder(this._docWorkerMap, this._dbManager, this);
-    docApiForwarder.addEndpoints(this.app);
+    this._uncaughtHandlerStop?.();
+    shutdown.removeCleanupHandlers(this);
   }
 
   public addJsonSupport() {
@@ -1124,8 +1258,7 @@ export class FlexServer implements GristServer {
       if (mode === "clean") {
         await this._shutdown();
         this._disabled = true;
-      }
-      else {
+      } else {
         this._disabled = true;
         if (this._comm) {
           this._comm.setServerActivation(false);
@@ -1156,8 +1289,7 @@ export class FlexServer implements GristServer {
       try {
         await axios.get(statusUrl);
         return w.data;
-      }
-      catch (err) {
+      } catch (err) {
         log.debug(`While waiting for ${statusUrl} got error ${(err as Error).message}`);
       }
     }
@@ -1173,6 +1305,7 @@ export class FlexServer implements GristServer {
         this._storageManager.testReopenStorage();
       }
       this._comm.setServerActivation(true);
+      this._comm.listen();
       if (this.worker) {
         await this._startServers(this.server, this.httpsServer, this.name, this.port, false);
         await this._addSelfAsWorker(this._docWorkerMap);
@@ -1196,11 +1329,7 @@ export class FlexServer implements GristServer {
       baseDomain: this._defaultBaseDomain,
     });
 
-    const forceLogin = appSettings.section("login").flag("forced").readBool({
-      envVar: "GRIST_FORCE_LOGIN",
-    });
-
-    const forcedLoginMiddleware = forceLogin ? this._redirectToLoginWithoutExceptionsMiddleware : noop;
+    const forcedLoginMiddleware = getForceLogin() ? this._redirectToLoginWithoutExceptionsMiddleware : noop;
 
     const welcomeNewUser: express.RequestHandler = isSingleUserMode() ?
       (req, res, next) => next() :
@@ -1250,7 +1379,7 @@ export class FlexServer implements GristServer {
             // We're logging in for the first time on the merged org; if the user has
             // access to other team sites, forward the user to a page that lists all
             // the teams they have access to.
-            const result = await this._dbManager.getMergedOrgs(user.id, user.id, domain);
+            const result = await this._dbManager.getMergedOrgs(getScope(mreq));
             const orgs = this._dbManager.unwrapQueryResult(result);
             if (orgs.length > 1 && mreq.path === "/") {
               // Only forward if the request is for the home page.
@@ -1274,7 +1403,7 @@ export class FlexServer implements GristServer {
           // If "welcomeNewUser" is ever added to billing pages, we'd need
           // to avoid a redirect loop.
 
-          if (orgInfo.billingAccount.isManager && orgInfo.billingAccount.getFeatures().vanityDomain) {
+          if (orgInfo.billingAccount.isManager && orgInfo.billingAccount.getEffectiveFeatures().vanityDomain) {
             const prefix: string = isOrgInPathOnly(req.hostname) ? `/o/${mreq.org}` : "";
             return res.redirect(`${prefix}/billing/payment?billingTask=signUpLite`);
           }
@@ -1321,16 +1450,24 @@ export class FlexServer implements GristServer {
     try {
       const loginSystem = await this.resolveLoginSystem();
       this._loginMiddleware = await loginSystem.getMiddleware(this);
-    }
-    catch (err) {
+    } catch (err) {
+      // If Grist is in service, let's not fall back to the boot key login middleware.
+      // github.com/gristlabs/grist-core/issues/2373
+      // Let's make the server unhealthy, so it can be restarted and try to join the IdP again.
+      // The one downside is that admin page is unusable for diagnosing the problem.
+      // It can be removed once this issue is addressed: https://github.com/gristlabs/grist-core/issues/2373
+      if (getInService().value) {
+        throw err;
+      }
+
       // We need to start even if login middleware fails to initialize, and report it so that admins
       // can fix the problem using the admin UI.
       log.error("Error initializing login middleware:", err);
       appSettings.section("login").flag("error").set((err as Error).message);
-      // We don't fallback to MinimalLogin here, as it imposes some security risks if enabled
-      // unintentionally. This way, the admin is made aware of the problem and can take action using boot
-      // page instructions.
-      this._loginMiddleware = new ErrorInLoginMiddleware();
+      // We don't fall back to MinimalLogin here, as it imposes some security risks if enabled
+      // unintentionally. This way, the admin is made aware of the problem and can take action using
+      // boot key instructions.
+      this._loginMiddleware = new BootKeyLoginMiddleware(this);
     }
     this._getLoginRedirectUrl = tbind(this._loginMiddleware.getLoginRedirectUrl, this._loginMiddleware);
     this._getSignUpRedirectUrl = tbind(this._loginMiddleware.getSignUpRedirectUrl, this._loginMiddleware);
@@ -1343,15 +1480,60 @@ export class FlexServer implements GristServer {
 
   public addComm() {
     if (this._check("comm", "start", "homedb", "loginMiddleware")) { return; }
-    this._comm = new Comm(this.server, {
+    this._comm = new Comm({
       settings: {},
       sessions: this._sessions,
       hosts: this._hosts,
       loginMiddleware: this._loginMiddleware,
-      httpsServer: this.httpsServer,
       i18Instance: this.i18Instance,
       dbManager: this.getHomeDBManager(),
+      gristServer: this,
+      permitStore: this._internalPermitStore,
     });
+  }
+
+  public addProxy() {
+    if (this._check("proxy", "!json", "homedb", "api-mw", "map")) { return; }
+
+    // WebSocketProxy has no gristServer handle, so it takes this closure; DocApiProxy
+    // asks gristServer.getWorkerId() directly.
+    const getOwnWorkerId = () => this.getWorkerId();
+
+    this._socketProxy = this.create.getWebSocketProxy?.(
+      this,
+      {
+        docWorkerMap: this._docWorkerMap,
+        getOwnWorkerId,
+        // Preserve original URL so the proxy gets the full path with DW ID / tag / organization.
+        // NOTE: polling requests that fall through to local Comm run verifyCommHttpRequest twice
+        // (once here, once inside GristSocketServer). Accepted cost: one host-map lookup per
+        // polling request, and polling is only the fallback transport.
+        verifyClient: req => verifyCommHttpRequest(req, this._hosts, { preserveOriginalUrl: true }),
+      },
+    );
+
+    if (!this._socketProxy && isAffirmative(process.env.GRIST_FLEET)) {
+      throw new Error("GRIST_FLEET is set, but this build of Grist has no proxy to honor it.");
+    }
+
+    const hasHomeApi = () => this.deps.has("api");
+    const hasDocApi = () => this.deps.has("docs");
+
+    // Preserves pre-fleet forwarding behavior. Only home servers that aren't doc workers forward to other servers.
+    // However, if this server is able to forward websocket connections, it should be able to forward other requests.
+    const shouldForward = () =>
+      this._socketProxy?.isActive() ? true : hasHomeApi() && !hasDocApi();
+
+    this._apiProxy = new DocApiProxy(
+      this._docWorkerMap, this._dbManager, this, { shouldForward },
+    );
+
+    this._apiProxy.addEndpoints(this.app);
+
+    const socketStatus = this._socketProxy ?
+      `with sockets (${this._socketProxy.isActive() ? "active" : "inactive"})` :
+      "";
+    this.info.push(["proxy", `enabled ${socketStatus}`]);
   }
 
   /**
@@ -1503,9 +1685,15 @@ export class FlexServer implements GristServer {
         .read({ envVar: "GRIST_DISABLE_S3" }).getAsBool();
       if (disabled || !haveExternalStorage) {
         this._disableExternalStorage = true;
-        externalStorage.flag("active").set(false);
       }
-      await this.create.checkBackend?.();
+      // Boot probes read this.
+      externalStorage.flag("active").set(!this._disableExternalStorage);
+      // If external storage is disabled, it disables the backends for both
+      // HostedStorageManager and the "snapshots" attachment store, so a probe
+      // here could only cause a spurious startup failure.
+      if (!this._disableExternalStorage) {
+        await this.create.checkBackend?.();
+      }
       const workers = this._docWorkerMap;
       const docWorkerId = await this._addSelfAsWorker(workers);
 
@@ -1514,8 +1702,7 @@ export class FlexServer implements GristServer {
         this.create.ExternalStorage.bind(this.create),
       );
       this._storageManager = storageManager;
-    }
-    else {
+    } else {
       const samples = getAppPathTo(this.appRoot, "public_samples");
       const storageManager = await this.create.createLocalDocStorageManager(
         this.docsRoot, samples, this._comm, undefined, this);
@@ -1532,8 +1719,8 @@ export class FlexServer implements GristServer {
     });
 
     this._attachmentStoreProvider = this._attachmentStoreProvider || new AttachmentStoreProvider(
-      await getConfiguredAttachmentStoreConfigs(),
-      (await this.getActivations().current()).id,
+      await getConfiguredAttachmentStoreConfigs(this._disableExternalStorage),
+      this.getInstallationId(),
     );
     this._docManager = this._docManager || new DocManager(this._storageManager,
       pluginManager,
@@ -1542,7 +1729,7 @@ export class FlexServer implements GristServer {
       this);
     const docManager = this._docManager;
 
-    shutdown.addCleanupHandler(null, this._shutdown.bind(this), 25000, "FlexServer._shutdown");
+    shutdown.addCleanupHandler(this, this._shutdown, 25000, "FlexServer._shutdown");
 
     if (!isSingleUserMode()) {
       this._docWorkerLoadTracker = getDocWorkerLoadTracker(
@@ -1564,8 +1751,16 @@ export class FlexServer implements GristServer {
       this._serveDocPage();
     }
 
+    // Create a shared tracker for API usage limits (parallel + daily), shared between
+    // the REST API and WebSocket paths.
+    const tracker = new DocApiUsageTracker({
+      getRedisClient: () => this._docWorkerMap.getRedisClient(),
+      telemetry: this.getTelemetry(),
+    });
+    this._docApiUsageTracker = tracker;
+
     // Attach docWorker endpoints and Comm methods.
-    const docWorker = new DocWorker(this._dbManager, { comm: this._comm, gristServer: this });
+    const docWorker = new DocWorker(this._dbManager, { comm: this._comm, gristServer: this, tracker });
     this._docWorker = docWorker;
 
     // Register the websocket comm functions associated with the docworker.
@@ -1583,48 +1778,25 @@ export class FlexServer implements GristServer {
 
     if (!isSingleUserMode()) {
       addDocApiRoutes(this.app, docWorker, this._docWorkerMap, docManager, this._dbManager,
-        this._attachmentStoreProvider, this);
+        this._attachmentStoreProvider, this, tracker);
     }
   }
 
   public async getSandboxInfo(): Promise<SandboxInfo> {
     if (this._sandboxInfo) { return this._sandboxInfo; }
-
-    const flavor = process.env.GRIST_SANDBOX_FLAVOR || "unknown";
-    const info = this._sandboxInfo = {
-      flavor,
-      configured: flavor !== "unsandboxed",
-      functional: false,
-      effective: false,
-      sandboxed: false,
-      lastSuccessfulStep: "none",
-    } as SandboxInfo;
     // Only meaningful on instances that handle documents.
-    if (!this._docManager) { return info; }
-    try {
-      const sandbox = createSandbox({
-        server: this,
-        docId: "test",  // The id is just used in logging - no
-        // document is created or read at this level.
-        preferredPythonVersion: "3",
-      });
-      info.flavor = sandbox.getFlavor();
-      info.configured = info.flavor !== "unsandboxed";
-      info.lastSuccessfulStep = "create";
-      const result = await sandbox.pyCall("get_version");
-      if (typeof result !== "number") {
-        throw new Error(`Expected a number: ${result}`);
-      }
-      info.lastSuccessfulStep = "use";
-      await sandbox.shutdown();
-      info.lastSuccessfulStep = "all";
-      info.functional = true;
-      info.effective = !["skip", "unsandboxed"].includes(info.flavor);
+    if (!this._docManager) {
+      // "unknown" means this server doesn't handle documents, so we didn't test any sandbox.
+      return this._sandboxInfo = {
+        flavor: "unknown",
+        configured: false,
+        functional: false,
+        effective: false,
+        lastSuccessfulStep: "none",
+      } as SandboxInfo;
     }
-    catch (e) {
-      info.error = String(e);
-    }
-    return info;
+    // No flavor argument — uses the deployment's default via getCreate().NSandbox().
+    return this._sandboxInfo = await testSandboxFlavor();
   }
 
   public getInfo(key: string): any {
@@ -1655,7 +1827,8 @@ export class FlexServer implements GristServer {
       this._redirectToLoginWithoutExceptionsMiddleware,
     ];
 
-    this.app.get("/account", ...middleware, expressWrap(async (req, resp) => {
+    const accountPaths = "/account(/developer|/authorized-apps|/personal-site)?";
+    this.app.get(accountPaths, ...middleware, expressWrap(async (req, resp) => {
       return this._sendAppPage(req, resp, { path: "app.html", status: 200, config: {} });
     }));
 
@@ -1815,8 +1988,7 @@ export class FlexServer implements GristServer {
       };
       try {
         await this._recordNewUserInfo(row);
-      }
-      catch (e) {
+      } catch (e) {
         // If we failed to record, at least log the data, so we could potentially recover it.
         log.rawWarn(`Failed to record new user info: ${e.message}`, { newUserQuestions: row });
       }
@@ -1841,8 +2013,7 @@ export class FlexServer implements GristServer {
     this.app.use("/", expressWrap((req, resp) => {
       if (this._sendAppPage) {
         return this._sendAppPage(req, resp, { path: "error.html", status: 404, config: { errPage: "not-found" } });
-      }
-      else {
+      } else {
         return resp.status(404).json({ error: "not found" });
       }
     }));
@@ -1861,8 +2032,7 @@ export class FlexServer implements GristServer {
         );
         const config = { errPage, errMessage: err.message || err };
         await this._sendAppPage(req, resp, { path: "error.html", status: err.status || 400, config });
-      }
-      catch (error) {
+      } catch (error) {
         return next(error);
       }
     });
@@ -1906,11 +2076,12 @@ export class FlexServer implements GristServer {
   public async finalizePlugins(userPort: number | null) {
     if (isAffirmative(process.env.GRIST_TRUST_PLUGINS)) {
       this._pluginUrl = this.getDefaultHomeUrl();
-    }
-    else if (userPort !== null) {
+    } else if (userPort !== null) {
       // If plugin content is served from same host but on different port,
       // run webserver on that port
-      const ports = await this.startCopy("pluginServer", userPort);
+      const ports = await this.startCopy(
+        "pluginServer", userPort, { disableProxy: true, disableComm: true },
+      );
       // If Grist is running on a desktop, directly on the host, it
       // can be convenient to leave the user port free for the OS to
       // allocate by using GRIST_UNTRUSTED_PORT=0. But we do need to
@@ -1951,10 +2122,9 @@ export class FlexServer implements GristServer {
 
   public setReady(value: boolean) {
     if (value) {
-      log.debug("FlexServer is ready");
-    }
-    else {
-      log.debug("FlexServer is no longer ready");
+      log.info("FlexServer is ready");
+    } else {
+      log.info("FlexServer is no longer ready");
     }
     this._isReady = value;
   }
@@ -1964,24 +2134,33 @@ export class FlexServer implements GristServer {
     const allowedWebhookDomains = appSettings.section("integrations").flag("allowedWebhookDomains").readString({
       envVar: "ALLOWED_WEBHOOK_DOMAINS",
     });
-    const proxy = appSettings.section("integrations").flag("proxy").readString({
-      envVar: "GRIST_HTTPS_PROXY",
-    });
+    const { proxyForUntrustedRequestsUrl } = getProxyAgentConfiguration();
     // If all webhook targets are accepted, and no proxy is defined, issue
     // a warning. This warning can be removed by explicitly setting the proxy
     // to the empty string.
-    if (allowedWebhookDomains === "*" && proxy === undefined) {
-      log.warn("Setting an ALLOWED_WEBHOOK_DOMAINS wildcard without a GRIST_HTTPS_PROXY exposes your internal network");
+    if (allowedWebhookDomains === "*" && proxyForUntrustedRequestsUrl === undefined) {
+      log.warn("Setting an ALLOWED_WEBHOOK_DOMAINS wildcard without GRIST_PROXY_FOR_UNTRUSTED_URLS " +
+        "exposes your internal network");
+    }
+    if (getEgressAllowedInternalIpsConfig().allowAll && proxyForUntrustedRequestsUrl === undefined) {
+      log.warn("Setting a GRIST_EGRESS_ALLOWED_INTERNAL_IPS wildcard without GRIST_PROXY_FOR_UNTRUSTED_URLS " +
+        "exposes your internal network");
     }
   }
 
   public async start() {
     if (this._check("start")) { return; }
 
-    const servers = this._createServers();
-    this.server = servers.server;
-    this.httpsServer = servers.httpsServer;
-    await this._startServers(this.server, this.httpsServer, this.name, this.port, true);
+    if (this.options.server) {
+      this.server = this.options.server;
+      // Ensure pre-supplied server can handle incoming requests.
+      this._addWebserverHandlers([this.server]);
+    } else {
+      const servers = this._createServers();
+      this.server = servers.server;
+      this.httpsServer = servers.httpsServer;
+      await this._startServers(this.server, this.httpsServer, this.name, this.port, true);
+    }
   }
 
   public addNotifier() {
@@ -2007,6 +2186,11 @@ export class FlexServer implements GristServer {
     if (this._assistant?.version === 2) {
       this._assistant?.addEndpoints?.(this.app);
     }
+  }
+
+  public addExtraDocEndpoints() {
+    if (this._check("extraDoc")) { return; }
+    this.create.addExtraDocEndpoints(this, this.app, this._docApiUsageTracker);
   }
 
   public getGristConfig(): GristLoadConfig {
@@ -2038,25 +2222,23 @@ export class FlexServer implements GristServer {
    * Get a url for an organization, workspace, or document.
    */
   public async getResourceUrl(resource: Organization | Workspace | Document,
-    purpose?: "api" | "html"): Promise<string> {
+    options?: ResourceUrlOptions): Promise<string> {
     if (!this._dbManager) { throw new Error("database missing"); }
     const gristConfig = this.getGristConfig();
     const state: IGristUrlState = {};
     let org: Organization;
     if (resource instanceof Organization) {
       org = resource;
-    }
-    else if (resource instanceof Workspace) {
+    } else if (resource instanceof Workspace) {
       org = resource.org;
       state.ws = resource.id;
-    }
-    else {
+    } else {
       org = resource.workspace.org;
-      state.doc = resource.urlId || resource.id;
+      state.doc = options?.effectiveUrlId ?? resource.urlId ?? resource.id;
       state.slug = getSlugIfNeeded(resource);
     }
     state.org = this._dbManager.normalizeOrgDomain(org.id, org.domain, org.ownerId);
-    state.api = purpose === "api";
+    state.api = options?.purpose === "api";
     if (!gristConfig.homeUrl) { throw new Error("Computing a resource URL requires a home URL"); }
     return encodeUrl(gristConfig, state, new URL(gristConfig.homeUrl));
   }
@@ -2074,11 +2256,11 @@ export class FlexServer implements GristServer {
     await this.housekeeper.start();
   }
 
-  public async startCopy(name2: string, port2: number): Promise<{
+  public async startCopy(name2: string, port2: number, handlerOptions?: WebserverHandlerOptions): Promise<{
     serverPort: number,
     httpsServerPort?: number,
   }> {
-    const servers = this._createServers();
+    const servers = this._createServers(handlerOptions);
     return this._startServers(servers.server, servers.httpsServer, name2, port2, true);
   }
 
@@ -2086,6 +2268,14 @@ export class FlexServer implements GristServer {
     if (this._check("google-auth")) { return; }
     const messagePage = makeMessagePage(getAppPathTo(this.appRoot, "static"));
     addGoogleAuthEndpoint(this.app, messagePage);
+
+    // Sticking the more general OAuth2 clients here because it's a similar type of thing to
+    // Google auth. Should at least clarify the method name.
+    this._oauth2Clients = new OAuth2Clients(this);
+    log.info("Configured OAuth2 clients: %s", this._oauth2Clients.getValidClients());
+    // Use the same middleware as for API calls.
+    const oauth2Middleware = [this._userIdMiddleware, this._trustOriginsMiddleware, disableCache];
+    this._oauth2Clients.attachEndpoints(this.app, oauth2Middleware);
   }
 
   /**
@@ -2114,10 +2304,12 @@ export class FlexServer implements GristServer {
     // Need to be an admin to change the Grist config
     const requireInstallAdmin = this.getInstallAdmin().getMiddlewareRequireAdmin();
 
-    const configBackendAPI = new ConfigBackendAPI(this.getActivations());
+    const configBackendAPI = new ConfigBackendAPI(this.getActivations(), this);
     configBackendAPI.addEndpoints(this.app, requireInstallAdmin);
+  }
 
-    // Some configurations may add extra endpoints. This seems a fine time to add them.
+  public addExtraHomeEndpoints() {
+    if (this._check("extraHome")) { return; }
     this.create.addExtraHomeEndpoints(this, this.app);
   }
 
@@ -2135,8 +2327,7 @@ export class FlexServer implements GristServer {
 
     try {
       await this.getPubSubManager().publish(latestVersionChannel, JSON.stringify(latestVersionAvailable));
-    }
-    catch (error) {
+    } catch (error) {
       log.error(`Error publishing latest version`, { error, latestVersionAvailable });
     }
   }
@@ -2283,8 +2474,7 @@ export class FlexServer implements GristServer {
         if (this._has(antecedent)) {
           throw new Error(`${part} is needed before ${antecedent}`);
         }
-      }
-      else if (!this._has(precedent)) {
+      } else if (!this._has(precedent)) {
         throw new Error(`${precedent} is needed before ${part}`);
       }
     }
@@ -2303,56 +2493,86 @@ export class FlexServer implements GristServer {
       // it always will be.  In testing, we may disconnect and reconnect the
       // worker.  We only need to determine docWorkerId and this.worker once.
       if (!this.worker) {
-        if (process.env.GRIST_ROUTER_URL) {
-          // register ourselves with the load balancer first.
-          const w = await this.createWorkerUrl();
-          const url = `${w.url}/v/${this.tag}/`;
-          // TODO: we could compute a distinct internal url here.
-          this.worker = {
-            id: w.host,
-            publicUrl: url,
-            internalUrl: url,
-          };
-        }
-        else {
-          const url = (process.env.APP_DOC_URL || this.getOwnUrl()) + `/v/${this.tag}/`;
-          this.worker = {
-            // The worker id should be unique to this worker.
-            id: process.env.GRIST_DOC_WORKER_ID || `testDocWorkerId_${this.port}`,
-            publicUrl: url,
-            internalUrl: process.env.APP_DOC_INTERNAL_URL || url,
-          };
-        }
-        this.info.push(["docWorkerId", this.worker.id]);
-
+        const identity = await deriveDocWorkerIdentity({
+          docWorkerId: process.env.GRIST_DOC_WORKER_ID,
+          appDocInternalUrl: process.env.APP_DOC_INTERNAL_URL,
+          appDocUrl: process.env.APP_DOC_URL,
+          appHomeUrl: process.env.APP_HOME_URL,
+          fleet: isAffirmative(process.env.GRIST_FLEET),
+          gristHost: process.env.GRIST_HOST,
+          redisLocalAddress: await getRedisLocalAddress(workers.getRedisClient()),
+          hostname: os.hostname(),
+          // Read now rather than earlier: the socket is up, so the port and the address it landed
+          // on are settled.
+          port: this.getOwnPort(),
+          boundAddress: this.getBoundAddress(),
+          ownUrl: this.getOwnUrl(),
+          tag: this.tag,
+          createWorkerUrl: process.env.GRIST_ROUTER_URL ?
+            () => this.createWorkerUrl() : undefined,
+        });
+        this.worker = { ...identity.info, incarnation: uuidv4() };
+        this._publicUrlIsGuessed = identity.publicUrlIsGuessed;
         if (process.env.GRIST_WORKER_GROUP) {
           this.worker.group = process.env.GRIST_WORKER_GROUP;
         }
-      }
-      else {
+        if (process.env.GRIST_TESTING_SOCKET) {
+          // Only set on the object when there is a value so the string "undefined" doesn't get written to Redis
+          this.worker.testingSocket = process.env.GRIST_TESTING_SOCKET;
+        }
+        this.info.push(["docWorkerId", this.worker.id]);
+        this.info.push(["docWorkerInternalUrl", this.worker.internalUrl]);
+        this.info.push(["docWorkerAddressSource", identity.addressSource]);
+        this._warnIfPeersCannotReachUs(identity, workers);
+      } else {
         if (process.env.GRIST_ROUTER_URL) {
           await this.createWorkerUrl();
         }
       }
+      // Said before registering, so that a registration never exists without it. The moment
+      // between the two would otherwise show a registration with no word from a worker behind it.
+      // Refreshed from here on by the load tracker, on the timer that reports load.
+      await workers.recordWorkerAlive(this.worker.id);
       await workers.addWorker(this.worker);
       await workers.setWorkerAvailability(this.worker.id, true);
-    }
-    catch (err) {
+      await this._removeOldDockerWorkers(workers);
+    } catch (err) {
       this._healthy = false;
       throw err;
     }
     return this.worker.id;
   }
 
-  private async _removeSelfAsWorker(workers: IDocWorkerMap, docWorkerId: string) {
+  // Up to 1.7.17, the docker image registered workers at http://0.0.0.0:<port>. A request there
+  // reaches the sender, so getWorker never finds a dead one gone. Remove any left in Redis.
+  private async _removeOldDockerWorkers(workers: IDocWorkerMap) {
+    if (!workers.getRedisClient()) { return; }
+    for (const { info } of await workers.getRegisteredWorkers()) {
+      if (info.id !== this.worker.id && tryParseUrl(info.internalUrl)?.hostname === "0.0.0.0") {
+        log.warn(`Removing doc worker ${info.id} left at ${info.internalUrl}`);
+        await workers.removeWorker(info.id, info.incarnation);
+      }
+    }
+  }
+
+  private async _removeSelfAsWorker(workers: IDocWorkerMap, worker: DocWorkerInfo) {
     this._healthy = false;
-    this._docWorkerLoadTracker?.stop();
-    await workers.removeWorker(docWorkerId);
+    // A process that has since taken this id keeps its registration.
+    await workers.removeWorker(worker.id, worker.incarnation);
     if (process.env.GRIST_ROUTER_URL) {
       await axios.get(process.env.GRIST_ROUTER_URL,
         { params: { act: "remove", port: this.getOwnPort() } });
       log.info(`DocWorker unregistered itself via ${process.env.GRIST_ROUTER_URL}`);
     }
+  }
+
+  private _warnIfPeersCannotReachUs(identity: DocWorkerIdentity, workers: IDocWorkerMap) {
+    // Without Redis there is only ever one server, and nobody else needs this address.
+    if (!workers.getRedisClient() || identity.addressSource !== "none") { return; }
+    log.warn(
+      `DocWorker ${identity.info.id} has no address peers can reach, so published ` +
+      `${identity.info.internalUrl}. Set GRIST_HOST=0.0.0.0 to listen on every interface, ` +
+      `or APP_DOC_INTERNAL_URL to name an address.`);
   }
 
   // Called when server is shutting down.  Save any state that needs saving, and
@@ -2363,6 +2583,9 @@ export class FlexServer implements GristServer {
     if (!this._docWorkerMap) { return; }  // but this should never happen.
 
     const workers = this._docWorkerMap;
+
+    await this._docWorkerLoadTracker?.stopAndFinish().catch(
+      err => log.warn(`DocWorker ${this.worker.id} could not finish reporting itself: ${err}`));
 
     // Pick up the pace on saving documents.
     this._storageManager.prepareToCloseStorage();
@@ -2407,9 +2630,8 @@ export class FlexServer implements GristServer {
           // could reconnect to us.  The muted ActiveDoc will result
           // in them being dropped again.
           await workers.releaseAssignment(this.worker.id, assignment);
-        }
-        catch (err) {
-          log.info("problem dealing with assignment", assignment, err);
+        } catch (err) {
+          log.warn("problem dealing with assignment", assignment, err);
         }
       }));
       // Check for any assignments that slipped through at the last minute.
@@ -2420,11 +2642,10 @@ export class FlexServer implements GristServer {
       log.error("FlexServer shutdown failed to release assignments:", assignments);
     }
 
-    await this._removeSelfAsWorker(workers, this.worker.id);
+    await this._removeSelfAsWorker(workers, this.worker);
     try {
       await this._docManager.shutdownAll();
-    }
-    catch (err) {
+    } catch (err) {
       log.error("FlexServer shutdown problem", err);
     }
     if (this._comm) {
@@ -2434,12 +2655,22 @@ export class FlexServer implements GristServer {
   }
 
   /**
-   * Middleware that redirects a request with a userId but without an org to an org-specific URL,
-   * after looking up the first org for this userId in DB.
+   * Middleware for org-less requests with a userId. Redirects to an org-specific URL so the rest
+   * of the app has an org to work with.
+   *
+   * When personal orgs are disabled, redirects to /welcome/start. Otherwise, redirects to the
+   * personal org.
    */
   private async _redirectToOrg(req: express.Request, resp: express.Response, next: express.NextFunction) {
     const mreq = req as RequestWithLogin;
     if (mreq.org || !mreq.userId) { return next(); }
+
+    // When personal orgs are disabled, the personal/merged org is unreachable. Redirect to
+    // /welcome/start instead, which forces login when unauthenticated and sends signed-in
+    // users to a team site or /welcome/teams.
+    if (!getPersonalOrgsEnabled()) {
+      return resp.redirect(getOrgUrl(mreq, "/welcome/start"));
+    }
 
     // Redirect anonymous users to the merged org.
     if (!mreq.userIsAuthorized) {
@@ -2451,7 +2682,11 @@ export class FlexServer implements GristServer {
     // We have a userId, but the request is for an unknown org. Redirect to an org that's
     // available to the user. This matters in dev, and in prod when visiting a generic URL, which
     // will here redirect to e.g. the user's personal org.
-    const result = await this._dbManager.getMergedOrgs(mreq.userId, mreq.userId, null);
+    //
+    // TODO: This appears to always redirect to the personal org (getMergedOrgs always adds the
+    // merged org to the front of the returned orgs). Check if it's safe to replace this with the
+    // branch above.
+    const result = await this._dbManager.getMergedOrgs({ userId: mreq.userId });
     const orgs = (result.status === 200) ? result.data : null;
     const subdomain = orgs && orgs.length > 0 ? orgs[0].domain : null;
     const redirectUrl = subdomain && this._getOrgRedirectUrl(mreq, subdomain);
@@ -2486,19 +2721,7 @@ export class FlexServer implements GristServer {
     // Only used as {userRoot}/plugins as a place for plugins in addition to {appRoot}/plugins
     const userRoot = path.resolve(process.env.GRIST_USER_ROOT || getAppPathTo(this.appRoot, ".grist"));
     this.info.push(["userRoot", userRoot]);
-    // Some custom widgets may be included as an npm package called @gristlabs/grist-widget.
-    // The package doesn't actually  contain node code, but should be in the same vicinity
-    // as other packages that do, so we can use require.resolve on one of them to find it.
-    // This seems a little overcomplicated, but works well when grist-core is bundled within
-    // a larger project like grist-electron.
-    // TODO: maybe add a little node code to @gristlabs/grist-widget so it can be resolved
-    // directly?
-    const gristLabsModules = path.dirname(path.dirname(require.resolve("@gristlabs/express-session")));
-    const bundledRoot = isAffirmative(process.env.GRIST_SKIP_BUNDLED_WIDGETS) ? undefined : path.join(
-      gristLabsModules, "grist-widget", "dist",
-    );
-    this.info.push(["bundledRoot", bundledRoot]);
-    const pluginManager = new PluginManager(this.appRoot, userRoot, bundledRoot);
+    const pluginManager = new PluginManager(this.appRoot, userRoot);
     // `initialize()` is asynchronous and reads plugins manifests; if PluginManager is used before it
     // finishes, it will act as if there are no plugins.
     // ^ I think this comment was here to justify calling initialize without waiting for
@@ -2529,23 +2752,29 @@ export class FlexServer implements GristServer {
     return false;
   }
 
-  private _createServers() {
+  private _createServers(handlerOptions?: WebserverHandlerOptions) {
     // Start the app.
-    const server = logServer(http.createServer(getServerFlags(), this.app));
+    const server = logServer(http.createServer(getServerFlags()));
     let httpsServer;
     if (TEST_HTTPS_OFFSET) {
       const certFile = process.env.GRIST_TEST_SSL_CERT;
       const privateKeyFile = process.env.GRIST_TEST_SSL_KEY;
       if (!certFile) { throw new Error("Set GRIST_TEST_SSL_CERT to location of certificate file"); }
       if (!privateKeyFile) { throw new Error("Set GRIST_TEST_SSL_KEY to location of private key file"); }
-      log.debug(`https support: reading cert from ${certFile}`);
-      log.debug(`https support: reading private key from ${privateKeyFile}`);
+      log.info(`https support: reading cert from ${certFile}`);
+      log.info(`https support: reading private key from ${privateKeyFile}`);
       httpsServer = logServer(https.createServer({
         ...getServerFlags(),
         key: fse.readFileSync(privateKeyFile, "utf8"),
         cert: fse.readFileSync(certFile, "utf8"),
-      }, this.app));
+      }));
     }
+    // Attach top-level handlers at server-creation time. Handlers should resolve getSocketProxy() and
+    // this._comm lazily per-request, so it's safe to register before addComm/addProxy
+    this._addWebserverHandlers(
+      [server, ...(httpsServer ? [httpsServer] : [])],
+      handlerOptions,
+    );
     return { server, httpsServer };
   }
 
@@ -2565,6 +2794,60 @@ export class FlexServer implements GristServer {
       serverPort,
       httpsServerPort,
     };
+  }
+
+  private _addWebserverHandlers(
+    servers: http.Server[],
+    { disableProxy = false, disableComm = false }: WebserverHandlerOptions = {},
+  ) {
+    // Manually wiring this isn't ideal. It's prone to surprise errors if new handlers are needed.
+    // Consider adding a setupWebserverHandlers function that accepts
+    // an array of objects implementing a handlers interface.
+    for (const server of servers) {
+      server.on("request", async (req, res) => {
+        try {
+          if (!disableProxy && await this.getSocketProxy()?.handleHTTPRequest(req, res)) {
+            return;
+          }
+          // Comm can be undefined on servers that don't have the "home" or "docs" components, e.g. "static" only.
+          if (!disableComm && this._comm) {
+            if (await this._comm.handleHTTPRequest(req, res)) {
+              return;
+            }
+          }
+          this.app(req, res);
+        } catch (e) {
+          // Emergency handler to prevent a process crash from an uncaught exception. Ideally errors are caught earlier.
+          log.error(`Error handling HTTP request`, { error: e });
+          if (!res.headersSent && res.writable) {
+            res.writeHead(500, http.STATUS_CODES[500]).end();
+          } else {
+            res.destroy();
+          }
+        }
+      });
+
+      server.on("upgrade", async (req, socket: net.Socket, head) => {
+        try {
+          if (!disableProxy && await this.getSocketProxy()?.handleHTTPUpgrade(req, socket, head)) {
+            return;
+          }
+          // Comm can be undefined on servers that don't have the "home" or "docs" components, e.g. "static" only.
+          if (!disableComm && this._comm && await this._comm.handleHTTPUpgrade(req, socket, head)) {
+            return;
+          }
+          // Refuse the request if the server can't / won't handle it, so the socket isn't left open.
+          // 404 not found - because the server's requesting a connection to a particular doc,
+          // and this server doesn't know anything about that.
+          terminateSocketWithHttpResponse(socket, 404);
+        } catch (e) {
+          // Emergency handler to prevent a process crash from an uncaught exception. Ideally errors are caught earlier.
+          log.error(`Error handling HTTP Upgrade: ${e.message}`);
+          // No way to know what was sent on the socket, all we can do is clean it up.
+          socket.destroy();
+        }
+      });
+    }
   }
 
   private async _recordNewUserInfo(row: object) {
@@ -2598,8 +2881,7 @@ export class FlexServer implements GristServer {
       if (res.status !== 200) {
         throw new Error(`API call failed with ${res.status}`);
       }
-    }
-    finally {
+    } finally {
       if (permitKey) {
         await this._internalPermitStore.removePermit(permitKey);
       }
@@ -2632,17 +2914,12 @@ export class FlexServer implements GristServer {
     options: { redirectToMergedOrg?: boolean } = {},
   ) {
     const { redirectToMergedOrg } = options;
-    const userId = getUserId(mreq);
-    const domain = getOrgFromRequest(mreq);
     const orgs = this._dbManager.unwrapQueryResult(
-      await this._dbManager.getOrgs(userId, domain, {
-        ignoreEveryoneShares: true,
-      }),
+      await this._dbManager.getOrgs(getScope(mreq), { ignoreEveryoneShares: true }),
     );
-    if (orgs.length > 1) {
+    if (orgs.length > 1 || (!getPersonalOrgsEnabled() && !getSingleOrg())) {
       resp.redirect(getOrgUrl(mreq, "/welcome/teams"));
-    }
-    else {
+    } else {
       resp.redirect(redirectToMergedOrg ? this.getMergedOrgUrl(mreq) : getOrgUrl(mreq));
     }
   }
@@ -2668,8 +2945,7 @@ export class FlexServer implements GristServer {
     let newDocId: string | null = null;
     try {
       newDocId = await createSavedDoc(this, req, { srcDocId });
-    }
-    catch (e) {
+    } catch (e) {
       log.error(`FlexServer failed to copy doc ${srcDocId} to Home workspace`, e);
     }
     return newDocId;
@@ -2765,7 +3041,7 @@ export class FlexServer implements GristServer {
  * better if long imports were made using a mechanism that
  * isn't just a single http request)
  */
-function getServerFlags(): https.ServerOptions {
+export function getServerFlags(): https.ServerOptions {
   const flags: https.ServerOptions = {};
 
   // We used to set the socket timeout to 0, but that has been
@@ -2835,17 +3111,23 @@ function isTestLoginAllowed() {
 
 // Check OPTIONS requests for allowed origins, and return heads to allow the browser to proceed
 // with a POST (or other method) request.
+const _mcpHeaders = appSettings.section("mcp").flag("enabled").readBool({
+  envVar: "GRIST_MCP_ENABLED",
+  defaultValue: false,
+}) ? ", mcp-protocol-version, mcp-session-id" : "";
+
 function trustOriginHandler(req: express.Request, res: express.Response, next: express.NextFunction) {
   res.header("Access-Control-Allow-Methods", "GET, PATCH, PUT, POST, DELETE, OPTIONS");
   if (trustOrigin(req, res)) {
     res.header("Access-Control-Allow-Credentials", "true");
-    res.header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Requested-With");
-  }
-  else {
+    res.header("Access-Control-Allow-Headers",
+      "Authorization, Content-Type, X-Requested-With" + _mcpHeaders);
+  } else {
     // Any origin is allowed, but if it isn't trusted, then we don't allow credentials,
     // i.e. no Cookie or Authorization header.
     res.header("Access-Control-Allow-Origin", "*");
-    res.header("Access-Control-Allow-Headers", "Content-Type, X-Requested-With");
+    res.header("Access-Control-Allow-Headers",
+      "Content-Type, X-Requested-With" + _mcpHeaders);
     if (req.get("Cookie") || req.get("Authorization")) {
       // In practice we don't expect to actually reach this point,
       // as the browser should not include credentials in preflight (OPTIONS) requests,
@@ -2856,10 +3138,14 @@ function trustOriginHandler(req: express.Request, res: express.Response, next: e
   }
   if ("OPTIONS" === req.method) {
     res.sendStatus(200);
-  }
-  else {
+  } else {
     next();
   }
+}
+
+interface WebserverHandlerOptions {
+  disableProxy?: boolean;
+  disableComm?: boolean;
 }
 
 // Methods that Electron app relies on.
@@ -2905,10 +3191,13 @@ type Part =
   "login" |
   "loginMiddleware" |
   "map" |
+  "extraDoc" |
+  "extraHome" |
   "middleware" |
   "notifier" |
   "org" |
   "pluginUntaggedAssets" |
+  "proxy" |
   "router" |
   "scim" |
   "sessions" |

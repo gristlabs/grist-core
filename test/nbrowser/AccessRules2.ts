@@ -1,16 +1,16 @@
 /**
  * Test of the UI for Granular Access Control, part 2.
  */
-import { enterRulePart, findDefaultRuleSet, findDefaultRuleSetWait, findRuleSet, findRuleSetWait, findTable,
-  findTableWait,
-  getRuleText,
-  startEditingAccessRules,
+import {
+  enterRulePart, findDefaultRuleSet, findDefaultRuleSetWait,
+  findRuleSet, findRuleSetColumnWait, findRuleSetWait, findTable,
+  findTableWait, getRuleText, revertAccessRules, startEditingAccessRules,
 } from "test/nbrowser/aclTestUtils";
 import * as gu from "test/nbrowser/gristUtils";
 import { setupTestSuite } from "test/nbrowser/testUtils";
 
 import escapeRegExp from "lodash/escapeRegExp";
-import { assert, driver, Key, WebElement } from "mocha-webdriver";
+import { assert, driver, Key, until, WebElement } from "mocha-webdriver";
 
 async function isChecked(el: WebElement): Promise<boolean> {
   return await el.getAttribute("checked") !== null;
@@ -18,6 +18,13 @@ async function isChecked(el: WebElement): Promise<boolean> {
 
 async function isDisabled(el: WebElement): Promise<boolean> {
   return await el.getAttribute("disabled") !== null;
+}
+
+async function save(): Promise<void> {
+  const save = driver.find(".test-rules-save");
+  await driver.wait(() => save.isDisplayed());
+  await save.click();
+  await driver.wait(until.stalenessOf(save));
 }
 
 // Just a shortcut.
@@ -56,11 +63,13 @@ describe("AccessRules2", function() {
 
     const [email1, email2, email3] = ["user1", "user2", "user3"].map(u => gu.translateUser(u as any).email);
     // All users the doc is shared with should be listed, with correct Access.
-    assert.equal(await driver.findContent(".test-acl-user-item", email1).isPresent(), false);
-    assert.equal(await driver.findContent(".test-acl-user-item", email2)
-      .find(".test-acl-user-access").getText(), "(Owner)");
-    assert.equal(await driver.findContent(".test-acl-user-item", email3)
-      .find(".test-acl-user-access").getText(), "(Editor)");
+    await gu.waitToPass(async () => {
+      assert.equal(await driver.findContent(".test-acl-user-item", email1).isPresent(), false);
+      assert.equal(await driver.findContent(".test-acl-user-item", email2)
+        .find(".test-acl-user-access").getText(), "(Owner)");
+      assert.equal(await driver.findContent(".test-acl-user-item", email3)
+        .find(".test-acl-user-access").getText(), "(Editor)");
+    });
 
     // Check examples are present.
     assert.deepEqual(
@@ -75,6 +84,8 @@ describe("AccessRules2", function() {
       ["AddRecord", "Zones", null, { Email: email2, City: "Boston" }],
       ["AddRecord", "Zones", null, { Email: "fast@speed.com", City: "Cambridge" }],
       ["AddRecord", "Zones", null, { Email: "slow@speed.com", City: "Springfield" }],
+      // Added last, so that it is listed first only if users are sorted.
+      ["AddRecord", "Zones", null, { Email: "aaa@speed.com", City: "Albany" }],
     ]);
     const records = await mainSession.createHomeApi().applyUserActions(docId, [
       ["AddRecord", "_grist_ACLRules", null, {
@@ -93,11 +104,11 @@ describe("AccessRules2", function() {
     await driver.findContentWait("button", /View as/, 3000).click();
     await gu.findOpenMenu();
 
-    // Check users from attribute table are present.
+    // Check users from attribute table are present, sorted alphabetically.
     assert.deepEqual(
       (await driver.findAll(".test-acl-user-item span", e => e.getText()))
         .filter(txt => txt.includes("@speed")),
-      ["fast@speed.com", "slow@speed.com"]);
+      ["aaa@speed.com", "fast@speed.com", "slow@speed.com"]);
 
     // 'View As' is present, except for current user.
     assert.equal(await driver.findContent(".test-acl-user-item", email1)
@@ -180,25 +191,28 @@ describe("AccessRules2", function() {
     const options = await gu.findOpenMenuAllItems("li", e => e.getText());
     assert.deepEqual(options, ["ClientsTable", "ClientsTable [by Shared]", "FinancialsTable"]);
     await gu.findOpenMenuItem("li", /ClientsTable/).click();
+    await gu.waitForMenuAction();
 
     // Add rules hiding First_Name, Last_Name columns.
     await findTableWait(/ClientsTable/).find(".test-rule-table-menu-btn").click();
     await gu.findOpenMenuItem("li", /Add column rule/).click();
-    let ruleSet = findRuleSetWait(/ClientsTable/, 1);
-    await ruleSet.findWait(".test-rule-resource .test-select-open", 300).click();
+    await gu.waitForMenuAction();
+    let ruleSet = await findRuleSetColumnWait(/ClientsTable/);
+    await ruleSet.find(".test-rule-resource .test-select-open").click();
     await gu.findOpenMenuItem("li", "First_Name").click();
-    await ruleSet.findWait(".test-rule-resource .test-select-open", 300).click();
+    await ruleSet.find(".test-rule-resource .test-select-open").click();
     await gu.findOpenMenuItem("li", "Last_Name").click();
     await enterRulePart(ruleSet, 1, null, { R: "deny" });
 
     // Add table rule entirely hiding FinancialsTable.
     await driver.findContentWait("button", /Add table rules/, 2000).click();
     await gu.findOpenMenuItem("li", /FinancialsTable/).click();
+    await gu.waitForMenuAction();
     ruleSet = findDefaultRuleSetWait(/FinancialsTable/);
     await enterRulePart(ruleSet, 1, null, { R: "deny" });
 
     // Save and reload.
-    await driver.find(".test-rules-save").click();
+    await save();
     await gu.waitForServer();
     await driver.navigate().refresh();
     await driver.findWait(".test-rule-set", 5000);
@@ -208,13 +222,12 @@ describe("AccessRules2", function() {
 
     // Remove Last_Name column from being blocked. Check that it's now available in dropdown.
     await driver.findWait(".test-rule-set", 2000);
-    ruleSet = findRuleSetWait(/ClientsTable/, 1);
+    ruleSet = findRuleSetColumnWait(/ClientsTable/);
     await ruleSet.find(".test-rule-resource").click();
     await ruleSet.findContent(".test-acl-column", "Last_Name").find(".test-acl-col-remove").click();
     await ruleSet.find(".test-rule-resource .test-select-open").click();
     assert.equal(await gu.findOpenMenuItem("li", "Last_Name").isPresent(), true);
-    await driver.sendKeys(Key.ESCAPE);    // Close menu.
-    await gu.waitForMenuToClose();
+    await gu.closeOpenMenu();    // Close menu.
     await driver.sendKeys(Key.ESCAPE);    // Close editing of columns.
     // Make sure we don't have any select visible.
     await gu.waitToPass(async () => {
@@ -226,15 +239,15 @@ describe("AccessRules2", function() {
     await ruleSet.find(".test-rule-part-and-memo:nth-child(1) .test-rule-remove").click();
     await driver.findContentWait("button", /Add table rules/, 2000).click();
     assert.equal(await gu.findOpenMenuItem("li", /FinancialsTable/).isPresent(), true);
-    assert.equal(await gu.findOpenMenuItem("li", /FinancialsTable/).matches(".disabled"), false);
+    assert.equal(await gu.findOpenMenuItem("li", /FinancialsTable/).matches('[aria-disabled="true"]'), false);
     await driver.sendKeys(Key.ESCAPE);
 
     // Save
-    await driver.find(".test-rules-save").click();
+    await save();
     await gu.waitForServer();
 
     // Remove First_Name column from being blocked, and add back Last_Name column.
-    ruleSet = findRuleSetWait(/ClientsTable/, 1);
+    ruleSet = findRuleSetColumnWait(/ClientsTable/);
     await ruleSet.find(".test-rule-resource").click();
     await ruleSet.findContent(".test-acl-column", "First_Name").find(".test-acl-col-remove").click();
     await ruleSet.find(".test-rule-resource .test-select-open").click();
@@ -244,12 +257,13 @@ describe("AccessRules2", function() {
     assert.equal(await findRuleSet(/FinancialsTable/, 1).isPresent(), false);
     await driver.findContentWait("button", /Add table rules/, 2000).click();
     await gu.findOpenMenuItem("li", /FinancialsTable/).click();
+    await gu.waitForMenuAction();
     ruleSet = findDefaultRuleSetWait(/FinancialsTable/);
 
     await enterRulePart(ruleSet, 1, null, { R: "deny" });
 
     // Save and reload.
-    await driver.find(".test-rules-save").click();
+    await save();
     await gu.waitForServer();
     await driver.navigate().refresh();
     await driver.findWait(".test-rule-set", 5000);
@@ -262,7 +276,7 @@ describe("AccessRules2", function() {
     // Remove the installed "Deny" rules to restore the initial state.
     await findRuleSet(/ClientsTable/, 1).find(".test-rule-remove").click();
     await findRuleSet(/FinancialsTable/, 1).find(".test-rule-remove").click();
-    await driver.find(".test-rules-save").click();
+    await save();
     await gu.waitForServer();
   });
 
@@ -304,27 +318,33 @@ describe("AccessRules2", function() {
       ["Agent_Email", "Email", "First_Name"]);
 
     // Select a different table, and check that the Column field dropdown gets updated.
+    // Keys typed before the menu takes the focus go to the button, which picks its own match, so
+    // "Access" could end up selecting "ClientsTable [by Shared]".
     await userAttrRule.find(".test-rule-userattr-table").click();
+    await gu.waitForMenuFocus();
     await driver.sendKeys("Access", Key.ENTER);
     await userAttrRule.find(".test-rule-userattr-col").click();
     assert.deepEqual(await gu.findOpenMenuAllItems("li", el => el.getText()),
       ["Email", "SharedOnly", "id"]);
+    await gu.waitForMenuFocus();
     await driver.sendKeys("Email", Key.ENTER);
 
     // Remove ClientTable rules, and add a new one using the new UserAttribute.
     if (await findTable(/ClientsTable/).isPresent()) {
       await findTable(/ClientsTable/).find(".test-rule-table-menu-btn").click();
       await gu.findOpenMenuItem("li", /Delete Table Rules/).click();
+      await gu.waitForMenuAction();
     }
     await driver.findContentWait("button", /Add table rules/, 2000).click();
     await gu.findOpenMenuItem("li", /ClientsTable/).click();
+    await gu.waitForMenuAction();
     const ruleSet = findDefaultRuleSetWait(/ClientsTable/);
     await ruleSet.find(".test-rule-part .test-rule-add").click();
     // newRec term in the following does nothing, it is just there to test renaming later.
     await enterRulePart(ruleSet, 1, `not user.MyAccess.SharedOnly or rec.Shared or newRec.Shared`,
       { R: "allow" });
     await enterRulePart(ruleSet, 2, null, "Deny all");
-    await driver.find(".test-rules-save").click();
+    await save();
     await gu.waitToPass(async () => {
       await gu.openPage("ClientsTable");
       assert.equal(await gu.getGridRowCount(), 6);
@@ -386,7 +406,7 @@ describe("AccessRules2", function() {
     assert.equal(await ruleSet.find(".test-rule-extra-add").isPresent(), true);
 
     // Save
-    await driver.find(".test-rules-save").click();
+    await save();
     await gu.waitForServer();
     await driver.findWait(".test-rule-set", 2000);
 
@@ -403,14 +423,16 @@ describe("AccessRules2", function() {
     await gu.undo();
     await driver.findWait(".test-rule-set", 2000);
 
-    ruleSet = findDefaultRuleSet(/ClientsTable/);
-    assert.lengthOf(await ruleSet.findAll(".test-rule-part"), 2);
-    assert.lengthOf(await ruleSet.findAll(".test-rule-add"), 2);
-    assert.equal(
-      await ruleSet.find(".test-rule-part-and-memo:nth-child(2) .test-rule-acl-formula").getText(),
-      "Everyone Else",
-    );
-    assert.equal(await ruleSet.find(".test-rule-extra-add").isPresent(), false);
+    await gu.waitToPass(async () => {
+      ruleSet = findDefaultRuleSet(/ClientsTable/);
+      assert.lengthOf(await ruleSet.findAll(".test-rule-part"), 2);
+      assert.lengthOf(await ruleSet.findAll(".test-rule-add"), 2);
+      assert.equal(
+        await ruleSet.find(".test-rule-part-and-memo:nth-child(2) .test-rule-acl-formula").getText(),
+        "Everyone Else",
+      );
+      assert.equal(await ruleSet.find(".test-rule-extra-add").isPresent(), false);
+    });
   });
 
   it("should support renames and refresh rules when they get updated", async function() {
@@ -446,18 +468,23 @@ describe("AccessRules2", function() {
       ["RenameColumn", "ACCESS2", "SharedOnly", "ONLY_SHARED"],
     ]);
     await gu.waitForServer();
+    // The renames trigger _onChange → update() which makes a fresh getAclResources()
+    // call. waitForServer() only covers the original API call, not the cascading one.
+    // Wait for the UI to reflect the rename before checking assertions.
+    await driver.findContentWait(".test-rule-table-header", /CLIENT LIST/, 2000);
 
     // Rules should auto-update.
     assert.deepEqual(await driver.findAll(".test-rule-userattr .test-select-open", el => el.getText()),
       ["ACCESS2", "EMAIL_ADDR"]);
-    assert.match(await driver.find(".test-rule-table-header").getText(), / CLIENT LIST/);
     assert.lengthOf(await driver.findAll(".test-rule-set"), 2);
     assert.deepEqual(await driver.find(".test-rule-set").findAll(".test-rule-acl-formula", getRuleText),
       ["not user.MyAccess.ONLY_SHARED or rec.PUBLIC or newRec.PUBLIC", "Everyone Else"]);
 
     // Table options should update
     await driver.findContentWait("button", /Add table rules/, 2000).click();
-    const options = await driver.findAll(".grist-floating-menu li", e => e.getText());
+    // Wait for the menu to actually open; popweasel opens via setTimeout(0) and
+    // findAll can otherwise return [] before any items render.
+    const options = await gu.findOpenMenuAllItems("li", e => e.getText(), 1000);
     assert.deepEqual(options, ["ACCESS2", "CLIENT LIST", "CLIENT LIST [by Shared]", "FinancialsTable"]);
     await driver.sendKeys(Key.ESCAPE);    // Close menu.
 
@@ -478,8 +505,7 @@ describe("AccessRules2", function() {
     assert.match(await driver.find(".test-access-rules-error").getText(), /Access rules have changed/);
 
     // Click "Reset" to update them.
-    await driver.find(".test-rules-revert").click();
-    await gu.waitForServer();
+    await revertAccessRules();
 
     // Finish undoing the renames.  Fiddling with a user attribute table currently forces
     // a reload.
@@ -490,11 +516,11 @@ describe("AccessRules2", function() {
     ]);
     await gu.waitForServer();
 
-    // Check results; it should be what we started with.
-    await gu.waitToPass(async () =>
-      assert.deepEqual(await driver.findAll(".test-rule-userattr .test-select-open", el => el.getText()),
-        ["Access", "Email"]));
-    assert.match(await driver.find(".test-rule-table-header").getText(), / ClientsTable$/);
+    // Check results; it should be what we started with. Wait for the UI to
+    // reflect the renames (update() makes a fresh getAclResources() call).
+    await driver.findContentWait(".test-rule-table-header", /ClientsTable$/, 2000);
+    assert.deepEqual(await driver.findAll(".test-rule-userattr .test-select-open", el => el.getText()),
+      ["Access", "Email"]);
     assert.lengthOf(await driver.findAll(".test-rule-set"), 2);
     assert.deepEqual(await driver.find(".test-rule-set").findAll(".test-rule-acl-formula", getRuleText),
       ["not user.MyAccess.SharedOnly or rec.Shared or newRec.Shared", "Everyone Else"]);
@@ -521,7 +547,7 @@ describe("AccessRules2", function() {
     // It also causes the 'Restrict copying' permission to become visible.
     assert.deepEqual(await driver.findAll(".test-rule-special-checkbox", isChecked), [false, false, true, true]);
     assert.deepEqual(await driver.findAll(".test-rule-special-checkbox", isShown), [true, true, true, true]);
-    await driver.find(".test-rules-save").click();
+    await save();
     await gu.waitForServer();
 
     // Verify that it's checked after saving.
@@ -552,7 +578,7 @@ describe("AccessRules2", function() {
     await gu.scrollIntoView(driver.find(".test-rule-special-FullCopies .test-rule-special-checkbox")).click();
 
     // Save and reload the page.
-    await driver.find(".test-rules-save").click();
+    await save();
     await gu.waitForServer();
     await driver.navigate().refresh();
     await driver.findWait(".test-rule-set", 5000);
@@ -594,9 +620,10 @@ describe("AccessRules2", function() {
     await driver.findContent(".test-rule-table-header", / #Invalid \(ClientsTable\)$/)
       .find(".test-rule-table-menu-btn").click();
     await gu.findOpenMenuItem("li", /Delete/).click();
-    await driver.find(".test-rules-save").click();
+    await gu.waitForMenuAction();
+    await save();
     await gu.waitForServer();
-    assert.isTrue(await driver.find(".test-rules-non-save").isPresent());
+    assert.isTrue(await driver.find(".test-rules-non-save").isDisplayed());
   });
 
   it("should offer fixes for rules referring to deleted tables/columns", async function() {
@@ -626,17 +653,20 @@ describe("AccessRules2", function() {
     // Add a rule for TmpTable1.
     await driver.findContentWait("button", /Add table rules/, 2000).click();
     await gu.findOpenMenuItem("li", /TmpTable1/, 3000).click();
+    await gu.waitForMenuAction();
     let ruleSet = findDefaultRuleSetWait(/TmpTable1/);
     await enterRulePart(ruleSet, 1, null, "Allow all");
 
     // Add a rule for columns of TmpTable2.
     await driver.findContentWait("button", /Add table rules/, 2000).click();
     await gu.findOpenMenuItem("li", /TmpTable2/, 3000).click();
+    await gu.waitForMenuAction();
     ruleSet = findDefaultRuleSetWait(/TmpTable2/);
     await enterRulePart(ruleSet, 1, null, "Allow all");
     await findTable(/TmpTable2/).find(".test-rule-table-menu-btn").click();
     await gu.findOpenMenuItem("li", /Add column rule/).click();
-    ruleSet = findRuleSet(/TmpTable2/, 1);
+    await gu.waitForMenuAction();
+    ruleSet = findRuleSetColumnWait(/TmpTable2/);
     await ruleSet.find(".test-rule-resource .test-select-open").click();
     await gu.findOpenMenuItem("li", "A").click();
     await ruleSet.find(".test-rule-resource .test-select-open").click();
@@ -646,7 +676,7 @@ describe("AccessRules2", function() {
     await enterRulePart(ruleSet, 1, "True", { R: "allow" });
 
     // Save the rules.
-    await driver.find(".test-rules-save").click();
+    await save();
     await gu.waitForServer();
 
     // Now remove TmpTable1 and some columns of TmpTable2.
@@ -673,7 +703,7 @@ describe("AccessRules2", function() {
     await driver.findContentWait("button", /Remove column B from TmpTable2 rules/, 5000).click();
     await driver.findContentWait("button", /Remove column C from TmpTable2 rules/, 5000).click();
     await driver.findContentWait("button", /Remove Zig user attribute/, 5000).click();
-    await driver.find(".test-rules-save").click();
+    await save();
     await gu.waitForServer();
 
     // Check the list of rules looks cleaner.
@@ -695,10 +725,9 @@ describe("AccessRules2", function() {
     // then press and save.
     await driver.findWait(".test-rule-set", 5000);
     await driver.findContentWait("button", /Remove TmpTable2 rules/, 5000).click();
-    await driver.find(".test-rules-revert").click();
-    await gu.waitForServer();
+    await revertAccessRules();
     await driver.findContentWait("button", /Remove TmpTable2 rules/, 5000).click();
-    await driver.find(".test-rules-save").click();
+    await save();
     await gu.waitForServer();
 
     // Check the list of rules looks cleaner.
@@ -721,7 +750,7 @@ describe("AccessRules2", function() {
 
     // Add a rule, and save.
     await driver.find(".test-rule-special-AccessRules .test-rule-special-checkbox").click();
-    await driver.find(".test-rules-save").click();
+    await save();
     await gu.waitForServer();
 
     // Check that it worked.
@@ -731,11 +760,11 @@ describe("AccessRules2", function() {
 
     // Try to change public access to editor. It should downgrade to viewer with a warning toast.
     await driver.find(".test-tb-share").click();
-    await driver.findContent(".test-tb-share-option", /Manage users/).doClick();
+    await driver.findContentWait(".test-tb-share-option", /Manage users/, 1000).doClick();
     await driver.findWait(".test-um-public-access", 3000).click();
-    assert.match(await driver.find(".test-um-public-member .test-um-member-role").getText(), /Viewer/);
+    assert.match(await driver.findWait(".test-um-public-member .test-um-member-role", 100).getText(), /Viewer/);
     await driver.find(".test-um-public-member .test-um-member-role").click();
-    await driver.findContent(".test-um-role-option", /Editor/).click();
+    await driver.findContentWait(".test-um-role-option", /Editor/, 1000).click();
     await gu.saveAcls();
     await gu.waitForServer();
 
@@ -745,17 +774,17 @@ describe("AccessRules2", function() {
 
     // Remove the rule we added, and save.
     await driver.find(".test-rule-special-AccessRules .test-rule-special-checkbox").click();
-    await driver.find(".test-rules-save").click();
+    await save();
     await gu.waitForServer();
     assert.isFalse(await isChecked(await driver.find(".test-rule-special-AccessRules .test-rule-special-checkbox")));
 
     // Now change public access to editor. There should be no warning notifications.
     await driver.find(".test-tb-share").click();
-    await driver.findContent(".test-tb-share-option", /Manage users/).doClick();
+    await driver.findContentWait(".test-tb-share-option", /Manage users/, 1000).doClick();
     await driver.findWait(".test-um-public-access", 3000).click();
     assert.match(await driver.find(".test-um-public-member .test-um-member-role").getText(), /Viewer/);
     await driver.find(".test-um-public-member .test-um-member-role").click();
-    await driver.findContent(".test-um-role-option", /Editor/).click();
+    await driver.findContentWait(".test-um-role-option", /Editor/, 1000).click();
     await gu.saveAcls();
     await gu.waitForServer();
     assert.lengthOf(await gu.getToasts(), 0);
@@ -809,7 +838,28 @@ describe("AccessRules2", function() {
     assert.equal(await driver.find(".test-rules-non-save").getText(), "Invalid");
 
     // click reset
-    await driver.find(".test-rules-revert").click();
+    await revertAccessRules();
+  });
+
+  it("should not count rules being rechecked as unsaved changes", async function() {
+    const mainSession = await gu.session().teamSite.user("user1").login();
+    await mainSession.loadDoc(`/doc/${docId}`);
+
+    // Hold every formula check, as a slow server would.
+    await driver.executeScript(`
+      const docComm = window.gristDocPageModel.gristDoc.get().docComm;
+      window.testHeldChecks = 0;
+      docComm.checkAclFormula = () => { window.testHeldChecks++; return new Promise(() => {}); };
+    `);
+
+    // Opening the page rechecks the saved rules, which are still saved.
+    await startEditingAccessRules();
+    assert.isAbove(await driver.executeScript("return window.testHeldChecks"), 0);
+    assert.equal(await driver.find(".test-rules-non-save").getText(), "Saved");
+
+    // Leaving the page doesn't ask about unsaved changes.
+    await gu.openPage("Access");
+    assert.equal(await gu.getCurrentPageName(), "Access");
   });
 
   it("should have a working dots menu", async function() {
@@ -828,9 +878,14 @@ describe("AccessRules2", function() {
       .map(name => new RegExp(escapeRegExp(name), "i"));
 
     // All users the doc is shared with should be listed, with correct Access.
-    assert.equal(await driver.findContent(".grist-floating-menu a", name1).isPresent(), false);
-    assert.include(await driver.findContent(".grist-floating-menu a", name2).getText(), "(Owner)");
-    assert.include(await driver.findContent(".grist-floating-menu a", name3).getText(), "(Editor)");
+    // Wait for menu items to render before reading them, otherwise the name1
+    // absence check can pass spuriously and the name2/name3 reads can race.
+    // Use waitToPass to avoid StaleElementReferenceError if the menu re-renders.
+    await gu.waitToPass(async () => {
+      assert.include(await driver.findContentWait(".grist-floating-menu a", name2, 1000).getText(), "(Owner)");
+      assert.include(await driver.findContentWait(".grist-floating-menu a", name3, 1000).getText(), "(Editor)");
+      assert.equal(await driver.findContent(".grist-floating-menu a", name1).isPresent(), false);
+    });
 
     await driver.findContent(".grist-floating-menu a", name3).click();
     await gu.waitForUrl(/aclAsUser/);

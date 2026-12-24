@@ -1,19 +1,19 @@
 import BaseView from "app/client/components/BaseView";
 import { buildViewSectionDom } from "app/client/components/buildViewSectionDom";
+import { CalendarView } from "app/client/components/CalendarView";
 import { ChartView } from "app/client/components/ChartView";
 import * as commands from "app/client/components/commands";
-import { CustomCalendarView } from "app/client/components/CustomCalendarView";
 import { CustomView } from "app/client/components/CustomView";
 import DetailView from "app/client/components/DetailView";
 import { buildDuplicateWidgetModal } from "app/client/components/duplicateWidget";
 import { FormView } from "app/client/components/Forms/FormView";
 import GridView from "app/client/components/GridView";
 import { GristDoc } from "app/client/components/GristDoc";
-import { Layout } from "app/client/components/Layout";
+import { Layout, purgeBoxSpec } from "app/client/components/Layout";
 import { LayoutEditor } from "app/client/components/LayoutEditor";
 import { LayoutTray } from "app/client/components/LayoutTray";
 import { printViewSection } from "app/client/components/Printing";
-import { BoxSpec, purgeBoxSpec } from "app/client/lib/BoxSpec";
+import { WidgetCreatorView } from "app/client/components/WidgetCreatorView";
 import { Delay } from "app/client/lib/Delay";
 import { createObsArray } from "app/client/lib/koArrayWrap";
 import { makeT } from "app/client/lib/localization";
@@ -21,12 +21,14 @@ import { logTelemetryEvent } from "app/client/lib/telemetry";
 import { ViewRec, ViewSectionRec } from "app/client/models/DocModel";
 import { reportError } from "app/client/models/errors";
 import { urlState } from "app/client/models/gristUrlState";
+import { getAssistantViewOptions } from "app/client/ui/assistant/AssistantDocBlock";
 import { getTelemetryWidgetTypeFromVS } from "app/client/ui/widgetTypesMap";
 import { cssRadioCheckboxOptions, radioCheckboxOption } from "app/client/ui2018/checkbox";
 import { isNarrowScreen, mediaSmall, testId, theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { cssLink } from "app/client/ui2018/links";
 import { ISaveModalOptions, saveModal } from "app/client/ui2018/modals";
+import { BoxSpec } from "app/common/BoxSpec";
 import { DisposableWithEvents } from "app/common/DisposableWithEvents";
 
 import {
@@ -48,13 +50,14 @@ import debounce from "lodash/debounce";
 const t = makeT("ViewLayout");
 
 const viewSectionTypes: { [key: string]: any } = {
-  "record": GridView,
-  "detail": DetailView,
-  "chart": ChartView,
-  "single": DetailView,
-  "custom": CustomView,
-  "form": FormView,
-  "custom.calendar": CustomCalendarView,
+  record: GridView,
+  detail: DetailView,
+  chart: ChartView,
+  single: DetailView,
+  calendar: CalendarView,
+  custom: CustomView,
+  form: FormView,
+  creator: WidgetCreatorView,
 };
 
 function getInstanceConstructor(parentKey: string) {
@@ -71,12 +74,16 @@ export class ViewSectionHelper extends Disposable {
 
   constructor(gristDoc: GristDoc, vs: ViewSectionRec, options?: any) {
     super();
-    this.onDispose(() => vs.viewInstance(null));
+    this.onDispose(() => {
+      if (vs.isDisposed()) { return; }
+      vs.viewInstance(null);
+    });
 
     this.autoDispose(subscribe((use) => {
+      if (vs.isDisposed()) { return; }
       // Rebuild the section when its type changes or its underlying table.
       const table = use(vs.table);
-      const key = use(vs.parentKey);
+      const key = use(vs.effectiveWidgetType);
       const Cons = getInstanceConstructor(key);
       const viewOptions = options?.[key] || {};
       this._instance.clear();
@@ -113,8 +120,9 @@ export class ViewLayout extends DisposableWithEvents implements IDomComponent {
     // TODO add a test that creating / deleting a section creates/destroys one instance, and
     // switching pages destroys all instances.
     const viewSectionObs = createObsArray(this, this.viewModel.viewSections());
+    const viewOptions = getAssistantViewOptions(gristDoc);
     this.autoDispose(computedArray(viewSectionObs, (vs, i, compArr) =>
-      ViewSectionHelper.create(compArr, gristDoc, vs)));
+      ViewSectionHelper.create(compArr, gristDoc, vs, viewOptions)));
 
     // Update the stored layoutSpecObj with any missing fields that are present in viewFields.
     this.layoutSpec = this.autoDispose(ko.computed(
@@ -225,8 +233,7 @@ export class ViewLayout extends DisposableWithEvents implements IDomComponent {
       // If we are closing popup, resize all sections.
       if (!sectionId) {
         this._onResize();
-      }
-      else {
+      } else {
         // Otherwise resize only active one (the one in popup).
         const section = this.viewModel.activeSection.peek();
         if (!section.isDisposed() && section.id.peek()) {
@@ -275,8 +282,7 @@ export class ViewLayout extends DisposableWithEvents implements IDomComponent {
     this._freeze = true;
     try {
       return await promise;
-    }
-    finally {
+    } finally {
       this._freeze = false;
       this.rebuildLayout(this.layoutSpec.peek());
     }
@@ -362,7 +368,10 @@ export class ViewLayout extends DisposableWithEvents implements IDomComponent {
 
     const tableName = () => viewSection.table.peek().tableNameDef.peek();
 
-    const needPrompt = isUserTable() && notInAnyOtherSection();
+    // Removing the widget is the only option when the table itself can't be removed.
+    const disableRemoveTable = () => viewSection.table.peek().disableRemoveTable.peek();
+
+    const needPrompt = isUserTable() && notInAnyOtherSection() && !disableRemoveTable();
 
     const decision = needPrompt ?
       widgetRemovalPrompt(tableName()) :

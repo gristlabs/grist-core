@@ -12,6 +12,7 @@ import { colors, testId, theme, vars } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { makeLinks } from "app/client/ui2018/links";
 import { menuCssClass } from "app/client/ui2018/menus";
+import { tokens } from "app/common/ThemePrefs";
 
 import { BindableValue, dom, DomContents, DomElementArg, DomElementMethod, Observable, styled } from "grainjs";
 import merge from "lodash/merge";
@@ -36,6 +37,9 @@ export interface ITipOptions {
    * See https://popper.js.org/docs/v1/#modifiers.
    */
   modifiers?: Popper.Modifiers;
+
+  /** Optional CSS class to add to the tooltip element, to override its default appearance. */
+  cssClass?: string;
 }
 
 export interface ITransientTipOptions extends ITipOptions {
@@ -146,7 +150,10 @@ export function showTooltip(
   const ctl: ITooltipControl = { close, getDom: () => content };
 
   // Add the content element.
-  const content = cssTooltip({ role: "tooltip" }, tipContent(ctl), testId(`tooltip`));
+  const content = cssTooltip({ role: "tooltip" },
+    options.cssClass ? dom.cls(options.cssClass) : null,
+    tipContent(ctl),
+    testId(`tooltip`));
   // Prepending instead of appending allows better text selection, as this element is on top.
   document.body.prepend(content);
 
@@ -284,8 +291,7 @@ export function setHoverTooltip(
       // If we're replacing a tooltip, open without delay.
       const delay = key && openTooltips.has(key) ? 0 : openDelay;
       resetTimer(open, delay);
-    }
-    else if (tipControl) {
+    } else if (tipControl) {
       // Already shown, reset to newly-shown state.
       clearTimer();
       if (timeoutMs) { resetTimer(close, timeoutMs); }
@@ -297,8 +303,7 @@ export function setHoverTooltip(
   if (openOnClick) {
     // If requested, re-open on click.
     dom.onElem(refElem, "click", () => { close(); open(); });
-  }
-  else if (closeOnClick) {
+  } else if (closeOnClick) {
     // If requested, close on click.
     dom.onElem(refElem, "click", () => { close(); });
   }
@@ -600,8 +605,8 @@ export const cssInfoTooltipButton = styled(cssInfoTooltipIcon, `
   }
 
   &-in-banner {
-    color: ${colors.dark};
-    border-color: ${colors.dark};
+    color: ${tokens.black};
+    border-color: ${tokens.black};
   }
 
   &-in-banner:hover {

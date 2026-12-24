@@ -13,13 +13,10 @@ const extraModulePaths = (process.env.WEBPACK_EXTRA_MODULE_PATHS || "")
 
 if (process.env.WEBPACK_EXTRA_MODULE_PATHS === undefined &&
     fs.existsSync("ext")) {
-  console.warn("Including ../node_modules because ext is present");
-  // When adding extensions to Grist, the node packages are
-  // placed one directory up from the main repository. This
-  // is annoying, but goes with the grain of how node looks
-  // for node_modules directories. But webpack doesn't match
-  // that, so add `../node_modules` if the `ext` exists and
-  // the user isn't controlling module paths.
+  // Extension dependencies live in ext/node_modules for full edition builds,
+  // and hoisted one level up for non-core builds (e.g. grist-desktop, grist-static).
+  console.warn("Including ./ext/node_modules and ../node_modules because ext is present");
+  extraModulePaths.push(path.resolve("./ext/node_modules"));
   extraModulePaths.push(path.resolve("../node_modules"));
 }
 
@@ -60,12 +57,26 @@ module.exports = {
   // typescript ("cheap-module-eval-source-map" is faster, but breakpoints are largely broken).
   devtool: "source-map",
   resolve: {
-    extensions: [".ts", ".js"],
+    extensions: [".ts", ".tsx", ".js"],
+    // React and its renderer must share an installation, including imports from
+    // extension dependencies installed separately (e.g. /node_modules in Docker).
+    // https://react.dev/warnings/invalid-hook-call-warning#duplicate-react
+    alias: Object.fromEntries(["react", "react-dom"].map(name => [
+      name,
+      path.dirname(require.resolve(`${name}/package.json`, {
+        paths: [
+          // Skip missing packages so Node's ancestor lookup doesn't bypass later extra paths.
+          ...extraModulePaths.filter(p => fs.existsSync(path.join(p, name, "package.json"))),
+          path.resolve("./ext"),
+          base,
+        ],
+      })),
+    ])),
     modules: [
       path.resolve("."),
       path.resolve("./ext"),
       path.resolve("./stubs"),
-      path.resolve("./node_modules"),
+      "node_modules",
       base,
       ...extraModulePaths,
     ],
@@ -77,16 +88,19 @@ module.exports = {
   module: {
     rules: [
       {
-        test: /\.(js|ts)?$/,
+        test: /\.(js|tsx?)$/,
         loader: "esbuild-loader",
         options: {
-          target: "es2017",
+          jsx: "automatic",
+          target: "es2020",
           sourcemap: true,
         },
         exclude: /node_modules/
       },
       { test: /\.js$/,
         use: ["source-map-loader"],
+        // rehype-harden publishes a source map without the sources it points to.
+        exclude: /node_modules\/rehype-harden\//,
         enforce: "pre"
       },
       {

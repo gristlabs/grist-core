@@ -1,16 +1,18 @@
 import { beaconOpenMessage, IBeaconOpenOptions } from "app/client/lib/helpScout";
 import { makeT } from "app/client/lib/localization";
+import { logUpsellShown } from "app/client/lib/upsellTelemetry";
 import { AppModel } from "app/client/models/AppModel";
 import { ConnectState } from "app/client/models/ConnectState";
 import { urlState } from "app/client/models/gristUrlState";
 import { Expirable, IAppError, Notification, Notifier, NotifyAction, Progress } from "app/client/models/NotifyModel";
 import { hoverTooltip } from "app/client/ui/tooltips";
 import { cssHoverCircle, cssTopBarBtn } from "app/client/ui/TopBarCss";
-import { theme, vars } from "app/client/ui2018/cssVars";
+import { isNarrowScreenObs, theme, vars } from "app/client/ui2018/cssVars";
 import { IconName } from "app/client/ui2018/IconList";
 import { icon } from "app/client/ui2018/icons";
 import { menuCssClass } from "app/client/ui2018/menus";
-import { commonUrls, isFeatureEnabled } from "app/common/gristUrls";
+import { Memo, MemoKind } from "app/common/ACLPermissions";
+import { commonUrls } from "app/common/gristUrls";
 
 import { dom, makeTestId, styled } from "grainjs";
 import { cssMenu, defaultMenuOptions, IOpenController, setPopupToCreateDom } from "popweasel";
@@ -24,10 +26,10 @@ function buildAction(action: NotifyAction, item: Notification, options: IBeaconO
   switch (action) {
     case "upgrade":
       if (appModel) {
+        logUpsellShown(appModel, "toast");
         return cssToastAction(t("Upgrade Plan"), dom.on("click", () =>
-          appModel.showUpgradeModal()));
-      }
-      else {
+          appModel.showUpgradeModal("toast")));
+      } else {
         return dom("a", cssToastAction.cls(""), t("Upgrade Plan"), { target: "_blank" },
           { href: commonUrls.plans });
       }
@@ -86,6 +88,34 @@ function notificationIcon(item: Notification) {
   return iconName ? icon(iconName, dom.cls(cssToastIcon.className)) : null;
 }
 
+// Render denial memos. The kind is carried by the icon (a lock for what blocks you, a lightbulb for
+// how you could gain access) rather than a heading, so the distinction survives without on-screen
+// prose; the icon's title is the accessible fallback. Reasons are shown before remedies.
+const memoKindIcon: Record<MemoKind, IconName> = { reason: "Lock", remedy: "Idea" };
+const memoKindTitle: Record<MemoKind, () => string> = {
+  reason: () => t("What's blocking you"),
+  remedy: () => t("How you could gain access"),
+};
+function buildMemos(memos: Memo[]) {
+  const kinds: MemoKind[] = ["reason", "remedy"];
+  return cssToastMemos(
+    kinds.map((kind) => {
+      const items = memos.filter(m => m.kind === kind);
+      if (!items.length) { return null; }
+      // The icon carries the kind visually; give it a label and role so screen readers announce it.
+      const label = memoKindTitle[kind]();
+      return cssToastMemoGroup(
+        testId(`toast-memo-group-${kind}`),
+        items.map(memo => cssToastMemo(
+          cssToastMemoIcon(memoKindIcon[kind],
+            dom.attr("role", "img"), dom.attr("aria-label", label), dom.attr("title", label)),
+          dom("div", memo.text, testId("toast-memo")),
+        )),
+      );
+    }),
+  );
+}
+
 function buildNotificationDom(item: Notification, options: IBeaconOpenOptions) {
   const iconElement = notificationIcon(item);
   const hasLeftIcon = Boolean(!item.options.title && iconElement);
@@ -103,12 +133,7 @@ function buildNotificationDom(item: Notification, options: IBeaconOpenOptions) {
       item.options.actions.length ? cssToastActions(
         item.options.actions.map(action => buildAction(action, item, options)),
       ) : null,
-      item.options.memos.length ? cssToastMemos(
-        item.options.memos.map(memo => cssToastMemo(
-          cssToastMemoIcon("Memo"),
-          dom("div", memo, testId("toast-memo")),
-        )),
-      ) : null,
+      item.options.memos.length ? buildMemos(item.options.memos) : null,
     ),
     dom.maybe(item.options.canUserClose, () =>
       cssToastClose(testId("toast-close"),
@@ -137,14 +162,16 @@ function buildProgressDom(item: Progress) {
 
 export function buildNotifyMenuButton(notifier: Notifier, appModel: AppModel | null) {
   const { connectState } = notifier.getStateForUI();
-  return cssHoverCircle({ style: `margin: 5px;` },
-    dom.domComputed(connectState, state => buildConnectStateButton(state)),
-    (elem) => {
-      setPopupToCreateDom(elem, ctl => buildNotifyDropdown(ctl, notifier, appModel),
-        { ...defaultMenuOptions, placement: "bottom-end" });
-    },
-    hoverTooltip("Notifications", { key: "topBarBtnTooltip" }),
-    testId("menu-btn"),
+  return dom.maybe(use => (!use(isNarrowScreenObs()) && use(connectState) !== ConnectState.Connected), () =>
+    cssHoverCircle({ style: `margin: 5px;` },
+      dom.domComputed(connectState, state => buildConnectStateButton(state)),
+      (elem) => {
+        setPopupToCreateDom(elem, ctl => buildNotifyDropdown(ctl, notifier, appModel),
+          { ...defaultMenuOptions, placement: "bottom-end" });
+      },
+      hoverTooltip("Notifications", { key: "topBarBtnTooltip" }),
+      testId("menu-btn"),
+    ),
   );
 }
 
@@ -164,13 +191,6 @@ function buildNotifyDropdown(ctl: IOpenController, notifier: Notifier, appModel:
     cssDropdownContent(
       cssDropdownHeader(
         cssDropdownHeaderTitle(t("Notifications")),
-        !isFeatureEnabled("helpCenter") ? null :
-          cssDropdownFeedbackLink(
-            cssDropdownFeedbackIcon("Feedback"),
-            t("Give feedback"),
-            dom.on("click", () => beaconOpenMessage({ appModel, onOpen: () => ctl.close(), route: "/ask/message/" })),
-            testId("feedback"),
-          ),
       ),
       dom.maybe(disconnectMsg, msg =>
         cssDropdownStatus(
@@ -232,21 +252,6 @@ const cssDropdownHeader = styled("div", `
 const cssDropdownHeaderTitle = styled("span", `
   color: ${theme.text};
   font-weight: bold;
-`);
-
-const cssDropdownFeedbackLink = styled("div", `
-  display: flex;
-  color: ${theme.controlFg};
-  cursor: pointer;
-  user-select: none;
-  &:hover {
-    text-decoration: underline;
-  }
-`);
-
-const cssDropdownFeedbackIcon = styled(icon, `
-  background-color: ${theme.controlFg};
-  margin-right: 4px;
 `);
 
 const cssDropdownStatus = styled("div", `
@@ -408,6 +413,13 @@ const cssToastMemos = styled("div", `
   margin-top: 8px;
   display: flex;
   flex-direction: column;
+  row-gap: 8px;
+`);
+
+const cssToastMemoGroup = styled("div", `
+  display: flex;
+  flex-direction: column;
+  row-gap: 8px;
 `);
 
 const cssToastMemo = styled("div", `

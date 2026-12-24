@@ -17,7 +17,7 @@ import { BaseFormatter, createFullFormatterFromDocData } from "app/common/ValueF
 import { ActiveDoc } from "app/server/lib/ActiveDoc";
 import { RequestWithLogin } from "app/server/lib/Authorizer";
 import { docSessionFromRequest } from "app/server/lib/DocSession";
-import { optIntegerParam, optJsonParam, optStringParam, stringParam } from "app/server/lib/requestUtils";
+import { optIntegerParam, optJsonParam, optStringParam } from "app/server/lib/requestUtils";
 import { ServerColumnGetters } from "app/server/lib/ServerColumnGetters";
 
 import * as express from "express";
@@ -53,7 +53,15 @@ export class ActiveDocSourceDirect implements ActiveDocSource {
 // Helper interface with information about the column
 export interface ExportColumn {
   id: number;
+  /**
+   * The colId used to look up cell values. For Reference and similar columns, this is the colId of
+   * a helper display column (e.g. "gristHelper_Display"), not of the column the user sees.
+   */
   colId: string;
+  /**
+   * The colId of the column the user sees. Used as the header when exporting with `header=colId`.
+   */
+  rawColId: string;
   label: string;
   type: string;
   formatter: BaseFormatter;
@@ -94,10 +102,18 @@ export interface ExportData {
 export type ExportHeader = "colId" | "label";
 
 /**
+ * Returns the header to use for an exported column: its label by default, or its colId with
+ * `header=colId`.
+ */
+export function getExportHeader(col: ExportColumn, header?: ExportHeader): string {
+  return header === "colId" ? col.rawColId : col.label;
+}
+
+/**
  * Export parameters that identifies a section, filters, sort order.
  */
 export interface ExportParameters {
-  tableId: string;          // Value of '' is an instruction to export all tables.
+  tableId?: string;
   viewSectionId?: number;
   sortOrder?: number[];
   filters?: Filter[];
@@ -116,7 +132,7 @@ export interface DownloadOptions extends ExportParameters {
  * Gets export parameters from a request.
  */
 export function parseExportParameters(req: express.Request): ExportParameters {
-  const tableId = stringParam(req.query.tableId, "tableId");
+  const tableId = optStringParam(req.query.tableId, "tableId");
   const viewSectionId = optIntegerParam(req.query.viewSection, "viewSection");
   const sortOrder = optJsonParam(req.query.activeSortSpec, []) as number[];
   const filters: Filter[] = optJsonParam(req.query.filters, []);
@@ -208,8 +224,7 @@ export async function doExportTable(
   let tableRef: number;
   if (options.tableRef) {
     tableRef = options.tableRef;
-  }
-  else {
+  } else {
     if (!options.tableId) { throw new Error("doExportTable: tableRef or tableId must be given"); }
     tableRef = tables.findRow("tableId", options.tableId);
     if (tableRef === 0) {
@@ -234,6 +249,7 @@ export async function doExportTable(
       return {
         id: displayCol.id,
         colId: displayCol.colId,
+        rawColId: tc.colId,
         label: tc.label,
         type: tc.type,
         formatter: createFullFormatterFromDocData(docData, tc.id),
@@ -322,6 +338,7 @@ export async function doExportSection(
     return {
       id: displayCol.id,
       colId: displayCol.colId,
+      rawColId: col.colId,
       label: col.label,
       type: col.type,
       formatter: createFullFormatterFromDocData(docData, col.id, field?.id),

@@ -65,8 +65,7 @@ describe("GristJobs", function() {
           assert.equal(ct, 5);
           assert.equal(defaultCt, 1);
         }, 2000, 10);
-      }
-      finally {
+      } finally {
         await jobs.stop({ obliterate: true });
       }
     });
@@ -93,8 +92,7 @@ describe("GristJobs", function() {
         await delay(900);
         assert.equal(ct, 2);
         assert.equal(defaultCt, 0);
-      }
-      finally {
+      } finally {
         await jobs.stop({ obliterate: true });
       }
     });
@@ -105,24 +103,41 @@ describe("GristJobs", function() {
       try {
         let ct = 0;
         let defaultCt = 0;
+        const times: number[] = [];
+        const defaultTimes: number[] = [];
         q.handleName("add", async (job) => {
           ct += job.data.delta;
+          times.push(Date.now());
         });
         q.handleDefault(async () => {
           defaultCt++;
+          defaultTimes.push(Date.now());
         });
         await q.add("add", { delta: 2 }, { repeat: { every: 250 } });
         await q.add("badd", { delta: 2 }, { repeat: { every: 100 } });
         assert.equal(ct, 0);
         assert.equal(defaultCt, 0);
-        await delay(1000);
-        // allow for a lot of slop on CI
-        assert.isAtLeast(ct, 8 - 4);
-        assert.isAtMost(ct, 8 + 4);
-        assert.isAtLeast(defaultCt, 10 - 3);
-        assert.isAtMost(defaultCt, 10 + 3);
-      }
-      finally {
+        // Don't count how many ticks fit in a fixed sleep. With Redis the next repeat is only
+        // scheduled once the worker picks up the previous one, so on a loaded machine the count
+        // drifts down and the test flakes. Wait for a few ticks and time them instead.
+        await waitForIt(async () => {
+          assert.isAtLeast(times.length, 8);
+          assert.isAtLeast(defaultTimes.length, 8);
+        }, 10000, 20);
+        // Check the median interval, not each gap or the mean. BullMQ pins iterations to an
+        // absolute time grid and the worker polls for them, so a single gap swings by ±50ms either
+        // way. And when the event loop stalls, a slot gets skipped (a double gap) or caught up (a
+        // short one), which throws the mean off but not the median.
+        const medianGap = (ts: number[]) => {
+          const gaps = ts.slice(1).map((t, i) => t - ts[i]).sort((a, b) => a - b);
+          return gaps[Math.floor(gaps.length / 2)];
+        };
+        assert.closeTo(medianGap(times), 250, 60, `add: ${times}`);
+        assert.closeTo(medianGap(defaultTimes), 100, 50, `badd: ${defaultTimes}`);
+        // Named jobs went to the named handler, unnamed ones to the default handler.
+        assert.isAtLeast(ct, 8 * 2);
+        assert.isAtLeast(defaultCt, 8);
+      } finally {
         await jobs.stop({ obliterate: true });
       }
     });
@@ -153,12 +168,10 @@ describe("GristJobs", function() {
           q2.handleDefault(async () => {});
           await delay(1000);
           assert.equal(ct, 3);
-        }
-        finally {
+        } finally {
           await jobs2.stop({ obliterate: true });
         }
-      }
-      finally {
+      } finally {
         await jobs1.stop({ obliterate: true });
       }
     });

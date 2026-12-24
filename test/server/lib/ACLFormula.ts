@@ -21,6 +21,7 @@ describe("ACLFormula", function() {
   function getInfoView(row: Record<string, CellValue>): InfoView {
     return {
       get: (colId: string) => row[colId],
+      keys: () => Object.keys(row),
       toJSON: () => row,
     };
   }
@@ -204,6 +205,9 @@ describe("ACLFormula", function() {
 
     await assert.isRejected(setAndCompile("lower(rec.A) == rec.B"),
       /Unknown variable 'lower'/);
+
+    await assert.isRejected(setAndCompile("oldRec.B == 1"),
+      /Unknown variable 'oldRec'/);
 
     compiled = await setAndCompile("rec.get('A') == rec.B");
     assert.throws(() => compiled({ user: new User({}), rec: V({ A: "foo", B: "foo" }) }),

@@ -18,6 +18,7 @@
 import { testId, theme } from "app/client/ui2018/cssVars";
 
 import { Computed, dom, DomArg, DomContents, Observable, styled } from "grainjs";
+import { cssMenuItem } from "popweasel";
 
 export const cssLabel = styled("label", `
   position: relative;
@@ -33,6 +34,15 @@ export const cssLabel = styled("label", `
   &:hover {
     --color: ${theme.checkboxBorderHover};
   }
+
+  .${cssMenuItem.className} & {
+    flex: 1;
+  }
+
+  .${cssMenuItem.className}.disabled &,
+  .${cssMenuItem.className}[aria-disabled="true"] & {
+    cursor: not-allowed;
+  }
 `);
 
 // TODO: the !important markings are to trump bootstrap, and should be removed when it's gone.
@@ -42,6 +52,8 @@ export const cssCheckboxSquare = styled("input", `
   margin: 0 !important;
   padding: 0;
 
+  /* Positioning context for the ::before/::after pseudos (border + tick) painted below. */
+  position: relative;
   flex-shrink: 0;
 
   display: inline-block;
@@ -99,6 +111,11 @@ export const cssCheckboxSquare = styled("input", `
     -webkit-mask-repeat: no-repeat;
     background-color: ${theme.controlPrimaryFg};
   }
+
+  .${cssMenuItem.className}-sel &::before,
+  .${cssMenuItem.className}-sel &::after {
+    border-color: ${theme.menuItemSelectedFg};
+  }
 `);
 
 export const cssCheckboxCircle = styled(cssCheckboxSquare, `
@@ -112,6 +129,15 @@ export const cssLabelText = styled("span", `
   overflow: hidden;
   text-overflow: ellipsis;
   line-height: 16px;
+
+  .${cssMenuItem.className}-sel & {
+    color: ${theme.menuItemSelectedFg};
+  }
+
+  .${cssMenuItem.className}.disabled &,
+  .${cssMenuItem.className}[aria-disabled="true"] & {
+    color: ${theme.menuItemDisabledFg};
+  }
 `);
 
 type CheckboxArg = DomArg<HTMLInputElement>;
@@ -124,6 +150,7 @@ function checkbox(
     { type: "checkbox" },
     dom.prop("checked", obs),
     dom.on("change", (ev, el) => obs.set(el.checked)),
+    dom.onKeyDown({ Escape$: (_ev, elem) => { elem.blur(); } }),
     ...domArgs,
   );
   const text = label ? cssLabelText(label) : null;
@@ -194,8 +221,6 @@ export const cssRadioCheckboxOptions = styled("div", `
   gap: 10px;
 `);
 
-// We need to reset top and left of ::before element, as it is wrongly set
-// on the inline checkbox.
 // To simulate radio button behavior, we will block user input after option is selected, because
 // checkbox doesn't support two-way binding.
 const cssBlockCheckbox = styled("div", `
@@ -204,10 +229,6 @@ const cssBlockCheckbox = styled("div", `
   border: 1px solid ${theme.controlSecondaryDisabledFg};
   border-radius: 3px;
   cursor: pointer;
-  & input::before, & input::after  {
-    top: unset;
-    left: unset;
-  }
   &:hover {
     border-color: ${theme.controlFg};
   }

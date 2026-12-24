@@ -18,7 +18,7 @@ export interface FormModel {
   readonly submitted: Observable<boolean>;
   readonly error: Observable<string | null>;
   fetchForm(): Promise<void>;
-  submitForm(formData: TypedFormData): Promise<void>;
+  submitForm(formData: TypedFormData): Promise<number>;
 }
 
 export class FormModelImpl extends Disposable implements FormModel {
@@ -53,21 +53,17 @@ export class FormModelImpl extends Disposable implements FormModel {
         this.error.set(null);
       });
       this.form.set(await this._formAPI.getForm(this._getFetchFormParams()));
-    }
-    catch (e: unknown) {
+    } catch (e: unknown) {
       let error: string | undefined;
       if (e instanceof ApiError) {
         const code = e.details?.code;
         if (code === "FormNotFound") {
           error = t("Oops! The form you're looking for doesn't exist.");
-        }
-        else if (code === "FormNotPublished") {
+        } else if (code === "FormNotPublished") {
           error = t("Oops! This form is no longer published.");
-        }
-        else if (e.status === 401 || e.status === 403) {
+        } else if (e.status === 401 || e.status === 403) {
           error = t("You don't have access to this form.");
-        }
-        else if (e.status === 404) {
+        } else if (e.status === 404) {
           error = t("Oops! The form you're looking for doesn't exist.");
         }
       }
@@ -80,7 +76,7 @@ export class FormModelImpl extends Disposable implements FormModel {
     }
   }
 
-  public async submitForm(formData: TypedFormData): Promise<void> {
+  public async submitForm(formData: TypedFormData): Promise<number> {
     const form = this.form.get();
     if (!form) { throw new Error("form is not defined"); }
 
@@ -100,7 +96,7 @@ export class FormModelImpl extends Disposable implements FormModel {
       this.submitting.set(true);
       // we virtually wait for at least a second to actually consider the form submitted;
       // this makes for a tiny bit of a delay allowing users to see the "submitting…" state of the FormRenderer
-      await Promise.all([
+      const results = await Promise.all([
         this._formAPI.createRecord({
           ...this._getDocIdOrShareKeyParam(),
           tableId: form.formTableId,
@@ -108,8 +104,8 @@ export class FormModelImpl extends Disposable implements FormModel {
         }),
         new Promise(resolve => setTimeout(resolve, 1000)),
       ]);
-    }
-    finally {
+      return results[0];
+    } finally {
       this.submitting.set(false);
     }
   }
@@ -127,11 +123,9 @@ export class FormModelImpl extends Disposable implements FormModel {
 
     if (doc) {
       return { docId: doc };
-    }
-    else if (form.shareKey) {
+    } else if (form.shareKey) {
       return { shareKey: form.shareKey };
-    }
-    else {
+    } else {
       throw new Error('invalid urlState: undefined "doc" or "shareKey"');
     }
   }

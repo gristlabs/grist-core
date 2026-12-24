@@ -4,19 +4,20 @@ import { Notifier } from "app/client/models/NotifyModel";
 import { ActivationAPIImpl, ActivationStatus } from "app/common/ActivationAPI";
 import { ConfigAPI } from "app/common/ConfigAPI";
 import { delay } from "app/common/delay";
-import { GristDeploymentType } from "app/common/gristUrls";
+import { editionFromDeploymentType, GristEdition } from "app/common/gristUrls";
+import { InstallAPIImpl } from "app/common/InstallAPI";
 import { getGristConfig } from "app/common/urlUtils";
 
 import { Disposable, Observable } from "grainjs";
 
-const t = makeT("ToggleEnterprise");
+const t = makeT("ToggleEnterpriseModel");
 
 export class ToggleEnterpriseModel extends Disposable {
-  public readonly edition: Observable<GristDeploymentType | null> = Observable.create(this, null);
+  public readonly edition: Observable<GristEdition | null> = Observable.create(this, null);
   public readonly status: Observable<ActivationStatus | null> = Observable.create(this, null);
-  public readonly installationId: Observable<string | null> = Observable.create(this, null);
   public readonly busy: Observable<boolean> = Observable.create(this, false);
   private readonly _configAPI: ConfigAPI = new ConfigAPI(getHomeUrl());
+  private readonly _installAPI: InstallAPIImpl = new InstallAPIImpl(getHomeUrl());
   private readonly _activationAPI: ActivationAPIImpl = new ActivationAPIImpl(getHomeUrl());
 
   constructor(private _notifier: Notifier) {
@@ -25,22 +26,23 @@ export class ToggleEnterpriseModel extends Disposable {
 
   public async fetchEnterpriseToggle() {
     const { deploymentType } = getGristConfig();
-    this.edition.set(deploymentType || null);
+    this.edition.set(deploymentType ? editionFromDeploymentType(deploymentType) : null);
     if (deploymentType === "enterprise") {
       const status = await this._activationAPI.getActivationStatus();
       if (this.isDisposed()) {
         return;
       }
       this.status.set(status);
-      this.installationId.set(status.installationId);
     }
   }
 
-  public async updateEnterpriseToggle(edition: GristDeploymentType): Promise<void> {
+  public async updateEnterpriseToggle(edition: GristEdition): Promise<void> {
     // We may be restarting the server, so these requests may well
     // fail if done in quick succession.
     const task = async () => {
-      await retryOnNetworkError(() => this._configAPI.setValue({ edition }));
+      await retryOnNetworkError(() => this._installAPI.updateInstallPrefs({
+        envVars: { GRIST_SERVER_EDITION: edition },
+      }));
       this.edition.set(edition);
       await retryOnNetworkError(() => this._configAPI.restartServer());
     };
@@ -63,42 +65,28 @@ export class ToggleEnterpriseModel extends Disposable {
     try {
       await this._notifier.slowNotification(func());
       await this._reloadWhenReady();
-    }
-    catch (err) {
+    } catch (err) {
       this.busy.set(false);
       throw err;
     }
   }
 
   private async _reloadWhenReady() {
-    // Now wait about 30 seconds for the server to come back up, and
-    // refresh the page.
-    let maxTries = 30;
-    while (maxTries-- > 0) {
-      try {
-        await this._configAPI.healthcheck();
-        // We're done, last step is to reload the page.
-        this.busy.set(false);
-        window.location.reload();
-        return;
-      }
-      catch (err) {
-        console.warn("Server not ready yet, will retry", err);
-        await delay(1000);
-      }
+    if (!await this._configAPI.waitUntilReady()) {
+      throw new Error(t("Timed out on waiting for the Grist backend to restart"));
     }
-    throw new Error(t("Timed out on waiting for the Grist backend to restart"));
+    this.busy.set(false);
+    window.location.reload();
   }
 }
 
 // Copied from DocPageModel.ts
 const reconnectIntervals = [1000, 1000, 2000, 5000, 10000];
-async function retryOnNetworkError<R>(func: () => Promise<R>): Promise<R> {
+export async function retryOnNetworkError<R>(func: () => Promise<R>): Promise<R> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await func();
-    }
-    catch (err) {
+    } catch (err) {
       // fetch() promises that network errors are reported as TypeError. We'll accept NetworkError too.
       if (err.name !== "TypeError" && err.name !== "NetworkError") {
         throw err;

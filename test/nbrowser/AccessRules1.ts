@@ -1,8 +1,10 @@
 /**
  * Test of the UI for Granular Access Control, part 1.
  */
-import { enterRulePart, findDefaultRuleSet, findDefaultRuleSetWait, findRuleSet,
-  findTable, startEditingAccessRules, triggerAutoComplete } from "test/nbrowser/aclTestUtils";
+import {
+  enterRulePart, findDefaultRuleSet, findDefaultRuleSetWait, findRuleSet, findRuleSetColumnWait,
+  findTable, findTableWait, revertAccessRules, startEditingAccessRules, triggerAutoComplete,
+} from "test/nbrowser/aclTestUtils";
 import * as gu from "test/nbrowser/gristUtils";
 import { server } from "test/nbrowser/testServer";
 import { setupTestSuite } from "test/nbrowser/testUtils";
@@ -89,12 +91,12 @@ describe("AccessRules1", function() {
     await gu.openPage("ClientsTable");
     await gu.waitForServer();
     await gu.getCell(0, 1).click();
+    await gu.waitAppFocus();
     await gu.sendKeys("Will it work?", Key.ENTER);
     await gu.waitForServer();
     if (memo === "") {
       assert.isFalse(await driver.find(".test-notifier-toast-memo").isPresent());
-    }
-    else {
+    } else {
       await driver.findContent(".test-notifier-toast-memo", memo);
     }
   });
@@ -113,6 +115,7 @@ describe("AccessRules1", function() {
     // Make FinancialsTable private to user1.
     await driver.findContentWait("button", /Add table rules/, 2000).click();
     await gu.findOpenMenuItem("li", /FinancialsTable/, 3000).click();
+    await gu.waitForMenuAction();
     let ruleSet = findDefaultRuleSetWait(/FinancialsTable/);
     await enterRulePart(ruleSet, 1, null, "Deny all");
     await ruleSet.find(".test-rule-part .test-rule-add").click();
@@ -121,11 +124,13 @@ describe("AccessRules1", function() {
     // Make RumorsColumn of ClientsTable private to user1.
     await driver.findContentWait("button", /Add table rules/, 2000).click();
     await gu.findOpenMenuItem("li", /ClientsTable/).click();
-    await findTable(/ClientsTable/).findWait(".test-rule-table-menu-btn", 300).click();
+    await gu.waitForMenuAction();
+    await findTableWait(/ClientsTable/).findWait(".test-rule-table-menu-btn", 300).click();
     await gu.findOpenMenuItem("li", /Add column rule/).click();
+    await gu.waitForMenuAction();
     ruleSet = findRuleSet(/ClientsTable/, 1);
 
-    await ruleSet.findWait(".test-rule-resource .test-select-open", 300).click();
+    await ruleSet.find(".test-rule-resource .test-select-open").click();
     assert.deepEqual(
       await gu.findOpenMenuAllItems("li", el => el.getText()),
       [
@@ -153,6 +158,7 @@ describe("AccessRules1", function() {
     await enterRulePart(ruleSet, 3, `user.Email == rec.Agent_Email`, { R: "allow" });
     await enterRulePart(ruleSet, 4, null, "Deny all");
 
+    await gu.waitForServer();
     await driver.find(".test-rules-save").click();
     await gu.waitForServer();
 
@@ -204,6 +210,7 @@ describe("AccessRules1", function() {
     const ruleSet = findDefaultRuleSet(/FinancialsTable/);
     await gu.scrollIntoView(ruleSet);
     await enterRulePart(ruleSet, 1, `rec.id == 1`, "Allow all");
+    await gu.waitForServer();
     await driver.find(".test-rules-save").click();
     await gu.waitForServer();
     await gu.openPage("FinancialsTable");
@@ -274,7 +281,8 @@ describe("AccessRules1", function() {
     // Remove the rule giving everyone access to Shared rows.
     await ruleSet.find(".test-rule-part-and-memo:nth-child(3) .test-rule-remove").click();
 
-    // Check that the Save button is enabled, and save.
+    // Check that the Save button is enabled once the formula is checked, and save.
+    await gu.waitForServer();
     assert.equal(await driver.find(".test-rules-save").isDisplayed(), true);
     await gu.userActionsCollect();
     await driver.find(".test-rules-save").click();
@@ -354,8 +362,7 @@ describe("AccessRules1", function() {
     assert.equal(await driver.find(".test-rules-non-save").isDisplayed(), false);
 
     // Revert the changes in this test case.
-    await driver.find(".test-rules-revert").click();
-    await gu.waitForServer();
+    await revertAccessRules();
   });
 
   it("should allow read control for columns with rec in formula", async function() {
@@ -366,8 +373,9 @@ describe("AccessRules1", function() {
     // Add a column rule that uses rec but doesn't set read permission.
     await findTable(/FinancialsTable/).find(".test-rule-table-menu-btn").click();
     await gu.findOpenMenuItem("li", /Add column rule/).click();
-    let ruleSet = findRuleSet(/FinancialsTable/, 1);
-    await ruleSet.findWait(".test-rule-resource .test-select-open", 300).click();
+    await gu.waitForMenuAction();
+    let ruleSet = await findRuleSetColumnWait(/FinancialsTable/);
+    await ruleSet.find(".test-rule-resource .test-select-open").click();
     assert.deepEqual(
       await gu.findOpenMenuAllItems("li", el => el.getText()),
       ["Expenses", "Income", "Year"],
@@ -397,32 +405,35 @@ describe("AccessRules1", function() {
     await driver.findWait(".test-rule-set", 2000);
     await findTable(/FinancialsTable/).find(".test-rule-table-menu-btn").click();
     await gu.findOpenMenuItem("li", /Add column rule/).click();
-    let ruleSet = findRuleSet(/FinancialsTable/, 1);
-    await ruleSet.findWait(".test-rule-resource .test-select-open", 300).click();
+    await gu.waitForMenuAction();
+    let ruleSet = await findRuleSetColumnWait(/FinancialsTable/);
+    await ruleSet.find(".test-rule-resource .test-select-open").click();
     assert.deepEqual(
       await gu.findOpenMenuAllItems("li", el => el.getText()),
       ["Expenses", "Income", "Year"],
     );
     await gu.findOpenMenuItem("li", "Year").click();
-    await ruleSet.findWait(".test-rule-resource .test-select-open", 300).click();
+    await ruleSet.find(".test-rule-resource .test-select-open").click();
     await gu.findOpenMenuItem("li", "Income").click();
     await enterRulePart(ruleSet, 1, 'user.Email == "noone1"', { R: "deny" });
 
     // Make a rule for FinancialsTable.Year and FinancialsTable.Expenses that allows something.
     await findTable(/FinancialsTable/).find(".test-rule-table-menu-btn").click();
     await gu.findOpenMenuItem("li", /Add column rule/).click();
-    ruleSet = findRuleSet(/FinancialsTable/, 2);
-    await ruleSet.findWait(".test-rule-resource .test-select-open", 300).click();
+    await gu.waitForMenuAction();
+    ruleSet = findRuleSetColumnWait(/FinancialsTable/, 2);
+    await ruleSet.find(".test-rule-resource .test-select-open").click();
     assert.deepEqual(
       await gu.findOpenMenuAllItems("li", el => el.getText()),
       ["Expenses", "Income", "Year"],
     );
     await gu.findOpenMenuItem("li", "Year").click();
-    await ruleSet.findWait(".test-rule-resource .test-select-open", 300).click();
+    await ruleSet.find(".test-rule-resource .test-select-open").click();
     await gu.findOpenMenuItem("li", "Expenses").click();
     await enterRulePart(ruleSet, 1, 'user.Email == "noone2"', { R: "allow" });
 
     // Check that trying to save throws an error.
+    await gu.waitForServer();
     await driver.find(".test-rules-save").click();
     await gu.waitForServer();
     await driver.findContentWait(".test-notifier-toast-wrapper",
@@ -433,6 +444,8 @@ describe("AccessRules1", function() {
     await enterRulePart(ruleSet, 1, 'user.Email == "noone2"', { R: "deny" });
     await gu.waitForServer();
     assert.lengthOf(await gu.getToasts(), 0);
+
+    await revertAccessRules();
   });
 
   it("'Add Widget to Page' should be disabled", async () => {
@@ -441,10 +454,11 @@ describe("AccessRules1", function() {
     await driver.findWait(".test-rule-set", 2000);
     await driver.find(".test-dp-add-new").doClick();
     await gu.findOpenMenu();
-    assert.includeMembers(await driver.findAll(".test-dp-add-new-menu > li.disabled", imp => imp.getText()), [
-      "Add widget to page",
-    ]);
-    await driver.sendKeys(Key.ESCAPE);
+    assert.includeMembers(
+      await driver.findAll('.test-dp-add-new-menu > li[aria-disabled="true"]', imp => imp.getText()),
+      ["Add widget to page"],
+    );
+    await gu.closeOpenMenu();
     await gu.waitAppFocus();
   });
 

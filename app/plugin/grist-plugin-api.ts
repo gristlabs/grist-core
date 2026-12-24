@@ -16,7 +16,7 @@
 //   import {grist} from 'grist-api';
 //   grist.registerFunction();
 
-import { ColumnsToMap, CustomSectionAPI, InteractionOptions, InteractionOptionsRequest,
+import { CustomSectionAPI, InteractionOptions, InteractionOptionsRequest,
   WidgetColumnMap } from "app/plugin/CustomSectionAPI";
 import {
   AccessTokenOptions, AccessTokenResult, FetchSelectedOptions, GristAPI, GristDocAPI,
@@ -30,6 +30,7 @@ import { TableOperations } from "app/plugin/TableOperations";
 import { TableOperationsImpl } from "app/plugin/TableOperationsImpl";
 import { checkers } from "app/plugin/TypeCheckers";
 import { WidgetAPI } from "app/plugin/WidgetAPI";
+import { reportWidgetErrors } from "app/plugin/WidgetErrors";
 
 export * from "app/plugin/TypeCheckers";
 export * from "app/plugin/FileParserAPI";
@@ -41,6 +42,7 @@ export * from "app/plugin/StorageAPI";
 export * from "app/plugin/RenderOptions";
 export * from "app/plugin/WidgetAPI";
 export * from "app/plugin/CustomSectionAPI";
+export { decodeObject, mapValues } from "app/plugin/objtypes";
 
 import { IRpcLogger, Rpc } from "grain-rpc";
 import isEqual from "lodash/isEqual";
@@ -73,8 +75,7 @@ export const viewApi: GristView = {
         rows.push(row);
       }
       return rows;
-    }
-    else {
+    } else {
       return data;
     }
   },
@@ -241,8 +242,6 @@ let _mappingsCache: WidgetColumnMap | null | undefined;
 // Since widget needs to ask for mappings during onRecord and onRecords event, we will reuse
 // current request if available;
 let _activeRefreshReq: Promise<void> | null = null;
-// Remember columns requested during ready call.
-let _columnsToMap: ColumnsToMap | undefined;
 let _tableId: string | undefined;
 let _setInitialized: () => void;
 const _initialization = new Promise<void>(resolve => _setInitialized = resolve);
@@ -278,24 +277,18 @@ export async function testWaitForPendingRequests() {
 }
 
 /**
- * Renames columns in the result using columns mapping configuration passed in ready method.
- * Returns null if not all required columns were mapped or not widget doesn't support
- * custom column mapping.
+ * Renames columns in the result using the mapping Grist holds for this widget.
+ * Returns the data unchanged when the widget maps no columns.
  */
 export function mapColumnNames(data: any, options?: {
-  columns?: ColumnsToMap
   mappings?: WidgetColumnMap | null,
   reverse?: boolean,
 }) {
-  options = { columns: _columnsToMap, mappings: _mappingsCache, reverse: false, ...options };
-  // If no column configuration was requested or
-  // table has no rows, return original data.
-  if (!options.columns) {
-    return data;
-  }
-  // If we haven't received columns configuration return null.
+  options = { mappings: _mappingsCache, reverse: false, ...options };
+  // Grist sends a mapping for every column the widget asks for, whether it was
+  // declared in grist.ready() or in the widget's manifest.
   if (!options.mappings) {
-    return null;
+    return data;
   }
   // If we are renaming names for whole table, but it is empty, don't do anything.
   if (Array.isArray(data) && data.length === 0) {
@@ -308,14 +301,6 @@ export function mapColumnNames(data: any, options?: {
   const transformations: ((from: any, to: any) => void)[] = [];
   // First transformation is for copying id field:
   transformations.push((from, to) => to.id = from.id);
-  // Helper function to test if a column was configured as optional.
-  function isOptional(col: string) {
-    return Boolean(
-      // Columns passed as strings are required.
-      !options!.columns?.includes(col) &&
-      options!.columns?.find(c => typeof c === "object" && c?.name === col && c.optional),
-    );
-  }
   // For each widget column in mapping.
   // Keys are ordered for determinism in case of conflicts.
   for (const widgetCol of Object.keys(options.mappings).sort()) {
@@ -327,8 +312,7 @@ export function mapColumnNames(data: any, options?: {
         transformations.push((from, to) => {
           to[widgetCol] = gristCol.map(col => from[col]);
         });
-      }
-      else {
+      } else {
         transformations.push((from, to) => {
           for (const [idx, col] of gristCol.entries()) {
             to[col] = from[widgetCol]?.[idx];
@@ -336,18 +320,12 @@ export function mapColumnNames(data: any, options?: {
         });
       }
       // Copy column directly under widget column name.
-    }
-    else if (!Array.isArray(gristCol) && gristCol) {
+    } else if (!Array.isArray(gristCol) && gristCol) {
       if (!options.reverse) {
         transformations.push((from, to) => to[widgetCol] = from[gristCol]);
-      }
-      else {
+      } else {
         transformations.push((from, to) => to[gristCol] = from[widgetCol]);
       }
-    }
-    else if (!isOptional(widgetCol)) {
-      // Column was not configured but was required.
-      return null;
     }
   }
   // Finally assemble function to convert a single record.
@@ -363,7 +341,6 @@ export function mapColumnNames(data: any, options?: {
  * we don't attempt to do these transformations automatically.
  */
 export function mapColumnNamesBack(data: any, options?: {
-  columns?: ColumnsToMap
   mappings?: WidgetColumnMap | null,
 }) {
   return mapColumnNames(data, { ...options, reverse: true });
@@ -473,8 +450,7 @@ export async function addImporter(name: string, path: string, mode: "fullscreen"
         const stubName = `${name}@${path}`;
         // checker is omitted in stub because call will be checked just after in grist.
         return await rpc.getStub<ImportSourceAPI>(stubName).getImportSource();
-      }
-      finally {
+      } finally {
         await api.dispose(procId);
       }
     },
@@ -524,7 +500,6 @@ export function ready(settings?: ReadyPayload): void {
         hasCustomOptions: Boolean(settings.onEditOptions),
       };
       delete options.onEditOptions;
-      _columnsToMap = options.columns;
       await sectionApi.configure(options).catch((err: unknown) => console.error(err));
     }
   })();
@@ -541,8 +516,7 @@ if (typeof window !== "undefined") {
   if (preloadWindow.isRunningUnderElectron) {
     rpc.setSendMessage(msg => preloadWindow.sendToHost(msg));
     preloadWindow.onGristMessage((data: any) => rpc.receiveMessage(data));
-  }
-  else {
+  } else {
     rpc.setSendMessage(msg => window.parent.postMessage(msg, "*"));
     window.onmessage = (e: MessageEvent) => rpc.receiveMessage(e.data);
   }
@@ -550,22 +524,23 @@ if (typeof window !== "undefined") {
   // Allow outer Grist application to trigger printing. This is similar to using
   // iframe.contentWindow.print(), but that call does not work cross-domain.
   rpc.registerFunc("print", () => window.print());
-}
-else if (typeof process === "undefined") {
+
+  // A Widget Creator widget runs at "about:srcdoc". Send its errors to Grist from the start,
+  // also the ones before grist.ready().
+  if (window.location.href === "about:srcdoc") { reportWidgetErrors(); }
+} else if (typeof process === "undefined") {
   // Web worker. We can't really bring in the types for WebWorker (available with --lib flag)
   // without conflicting with a regular window, so use just use `self as any` here.
   self.onmessage = (e: MessageEvent) => rpc.receiveMessage(e.data);
   rpc.setSendMessage((mssg: any) => (self as any).postMessage(mssg));
-}
-else if (typeof process.send !== "undefined") {
+} else if (typeof process.send !== "undefined") {
   // Forked ChildProcess of node or electron.
   // sendMessage callback returns void 0 because rpc process.send returns a boolean and rpc
   // expecting void|Promise interprets truthy values as Promise which cause failure.
   rpc.setSendMessage((data) => { process.send!(data); });
   process.on("message", (data: any) => rpc.receiveMessage(data));
   process.on("disconnect", () => { process.exit(0); });
-}
-else {
+} else {
   // Not a recognized environment, perhaps plain nodejs run independently of Grist, or tests
   // running under mocha. For now, we only provide a dysfunctional implementation. It allows
   // plugins to call methods like registerFunction() without failing, so that plugin code may be
@@ -578,14 +553,11 @@ function createRpcLogger(): IRpcLogger {
   let prefix: string;
   if (typeof window !== "undefined") {
     prefix = `PLUGIN VIEW ${getPluginPath(window.location)}:`;
-  }
-  else if (typeof process === "undefined") {
+  } else if (typeof process === "undefined") {
     prefix = `PLUGIN VIEW ${getPluginPath(self.location)}:`;
-  }
-  else if (typeof process.send !== "undefined") {
+  } else if (typeof process.send !== "undefined") {
     prefix = `PLUGIN NODE ${process.env.GRIST_PLUGIN_PATH || "<unset-plugin-id>"}:`;
-  }
-  else {
+  } else {
     return {};
   }
   return {
@@ -627,6 +599,7 @@ ${properties.join("\n")}
   // Add data-attributes to let plugins easily identify theme name and appearance with CSS.
   document.documentElement.setAttribute("data-grist-theme", name);
   document.documentElement.setAttribute("data-grist-appearance", appearance);
+  document.documentElement.setAttribute("data-grist-widget", "true");
 }
 
 function getCssScrollbarProperties(appearance: "light" | "dark") {

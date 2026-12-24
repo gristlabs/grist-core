@@ -1,6 +1,6 @@
 import { ApiError } from "app/common/ApiError";
 import { ActiveDoc } from "app/server/lib/ActiveDoc";
-import { DownloadOptions, ExportColumn, exportTable } from "app/server/lib/Export";
+import { DownloadOptions, ExportColumn, exportTable, getExportHeader } from "app/server/lib/Export";
 
 import * as express from "express";
 
@@ -43,6 +43,9 @@ export async function collectTableSchemaInFrictionlessFormat(
   if (!activeDoc.docData) {
     throw new Error("No docData in active document");
   }
+  if (!tableId) {
+    throw new ApiError("tableId parameter is required", 400);
+  }
 
   // Look up the table to make a CSV from.
   const settings = activeDoc.docData.docSettings();
@@ -59,7 +62,7 @@ export async function collectTableSchemaInFrictionlessFormat(
     title: tableName,
     schema: {
       fields: columns.map(col => ({
-        name: col[header || "label"],
+        name: getExportHeader(col, header),
         ...(col.description ? { description: col.description } : {}),
         ...buildTypeField(col, settings.locale),
       })),

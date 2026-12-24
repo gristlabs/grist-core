@@ -1,4 +1,4 @@
-import { server, setupTestSuite } from "test/projects/testUtils";
+import { openFixture, setupTestSuite } from "test/projects/testUtils";
 
 import { assert, driver, Key, stackWrapFunc, WebElement } from "mocha-webdriver";
 
@@ -26,22 +26,20 @@ describe("transitions", function() {
     if (Array.isArray(expected.width)) {
       assert.isAbove(parseFloat(widthStr), expected.width[0]);
       assert.isBelow(parseFloat(widthStr), expected.width[1]);
-    }
-    else {
+    } else {
       assert.equal(parseFloat(widthStr), expected.width);
     }
     if (Array.isArray(expected.opacity)) {
       assert.isAbove(parseFloat(opacityStr), expected.opacity[0]);
       assert.isBelow(parseFloat(opacityStr), expected.opacity[1]);
-    }
-    else {
+    } else {
       assert.equal(parseFloat(opacityStr), expected.opacity);
     }
     assert.equal(parseFloat(countStr), expected.finished);
   });
 
   it("should run callbacks and transition properties", async function() {
-    await driver.get(`${server.getHost()}/transitions`);
+    await openFixture("transitions");
     await driver.find(".test-duration").doClear().doSendKeys(`${kDelayMs * 2}ms`, Key.ENTER);
     leftDiv = driver.find(".test-left");
     countFinishedDiv = driver.find(".test-finished");
@@ -69,7 +67,7 @@ describe("transitions", function() {
 
   it("should handle interrupted transitions well", async function() {
     // Load the page fresh (for new counts) and give more time for this transition.
-    await driver.get(`${server.getHost()}/transitions`);
+    await openFixture("transitions");
     await driver.find(".test-duration").doClear().doSendKeys(`${kDelayMs * 4}ms`, Key.ENTER);
 
     leftDiv = driver.find(".test-left");
@@ -106,5 +104,18 @@ describe("transitions", function() {
 
     // Assert that all properties transitioned and the count has updated.
     await assertState({ width: 470, opacity: 1, finished: 1 });
+  });
+
+  it("should finish with the latest value when interrupted", async function() {
+    await openFixture("transitions");
+    await driver.find(".test-duration").doClear().doSendKeys(`${kDelayMs * 2}ms`, Key.ENTER);
+
+    // Expand, then collapse partway through.
+    await driver.find(".test-toggle").doClick();
+    await driver.sleep(kDelayMs);
+    await driver.find(".test-toggle").doClick();
+
+    await driver.findContentWait(".test-finished", "1", kDelayMs * 4);
+    assert.equal(await driver.find(".test-finished-value").getText(), "false");
   });
 });

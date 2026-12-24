@@ -1,12 +1,12 @@
 import { Role } from "app/common/roles";
 import * as roles from "app/common/roles";
-import { getRealAccess, PermissionData, PermissionDelta, UserAPI } from "app/common/UserAPI";
+import { ANONYMOUS_USER_EMAIL, getRealAccess, PermissionData, PermissionDelta, UserAPI } from "app/common/UserAPI";
 import { Organization } from "app/gen-server/entity/Organization";
 import { Product } from "app/gen-server/entity/Product";
 import { User } from "app/gen-server/entity/User";
 import { Deps as HomeDBManagerDeps, HomeDBManager, UserChange } from "app/gen-server/lib/homedb/HomeDBManager";
 import { SendGridConfig, SendGridMailWithTemplateId } from "app/gen-server/lib/NotifierTypes";
-import { create } from "app/server/lib/create";
+import { getCreate } from "app/server/lib/create";
 import { TestServer } from "test/gen-server/apiUtils";
 import { configForUser, waitForAllNotifications } from "test/gen-server/testUtils";
 import * as testUtils from "test/server/testUtils";
@@ -18,7 +18,7 @@ import pick from "lodash/pick";
 import moment from "moment";
 import * as sinon from "sinon";
 
-const assert = chai.assert;
+const assert: Chai.AssertStatic = chai.assert;
 
 let server: TestServer;
 let dbManager: HomeDBManager;
@@ -71,7 +71,7 @@ describe("ApiServerAccess", function() {
       // If the notifier is explicitly set to 'test', there is no sendGrid extensions configured, and we
       // won't test notifications here.
       // TODO: all those ifs should be removed and stubbed with proper test doubles.
-      if (["saas", "enterprise"].includes(create.deploymentType())) {
+      if (["saas", "enterprise"].includes(getCreate().deploymentType())) {
         assert.exists(notificationsConfig);
       }
     }
@@ -129,11 +129,9 @@ describe("ApiServerAccess", function() {
     let url: string;
     if ("orgId" in resource) {
       url = `${homeUrl}/api/orgs/${resource.orgId}/access`;
-    }
-    else if ("wsId" in resource) {
+    } else if ("wsId" in resource) {
       url = `${homeUrl}/api/workspaces/${resource.wsId}/access`;
-    }
-    else {
+    } else {
       url = `${homeUrl}/api/docs/${resource.docId}/access`;
     }
     const resp = await axios.patch(
@@ -334,6 +332,26 @@ describe("ApiServerAccess", function() {
     await testAllowNonOwnersToRemoveThemselves(url);
   });
 
+  it("PATCH /api/orgs/{oid}/access does not allow the anonymous user to remove itself", async function() {
+    const oid = await dbManager.testGetId("NASA");
+    const url = `${homeUrl}/api/orgs/${oid}`;
+    let delta: PermissionDelta = { users: { [ANONYMOUS_USER_EMAIL]: "viewers" } };
+    let resp = await axios.patch(`${url}/access`, { delta }, chimpy);
+    assert.equal(resp.status, 200);
+
+    delta = { users: { [ANONYMOUS_USER_EMAIL]: null } };
+    resp = await axios.patch(`${url}/access`, { delta }, nobody);
+    assert.equal(resp.status, 403);
+    resp = await axios.get(url, nobody);
+    assert.equal(resp.status, 200);
+
+    // An owner can still remove the anonymous user.
+    resp = await axios.patch(`${url}/access`, { delta }, chimpy);
+    assert.equal(resp.status, 200);
+    resp = await axios.get(url, nobody);
+    assert.equal(resp.status, 403);
+  });
+
   it("PATCH /api/orgs/{oid}/access returns 404 appropriately", async function() {
     const delta = {
       users: {
@@ -514,8 +532,7 @@ describe("ApiServerAccess", function() {
         },
         { status: 200, data: null },
       );
-    }
-    finally {
+    } finally {
       await checkAccessChange(
         { orgId },
         {
@@ -805,8 +822,7 @@ describe("ApiServerAccess", function() {
           data: null,
         },
       );
-    }
-    finally {
+    } finally {
       await checkAccessChange(
         { wsId },
         { [kiwiEmail]: null, [charonEmail]: null },
@@ -1140,8 +1156,7 @@ describe("ApiServerAccess", function() {
         { "user9@example.com": null },
         { status: 200, data: null },
       );
-    }
-    finally {
+    } finally {
       await checkAccessChange(
         { docId: did1 },
         { "user6@example.com": null, "user7@example.com": null },
@@ -2241,7 +2256,7 @@ describe("ApiServerAccess", function() {
     // check that chimpy's apikey does not work any more
     resp = await axios.get(`${homeUrl}/api/orgs`, chimpy);
     assert.equal(resp.status, 401);
-    assert.deepEqual(resp.data, "Bad request: invalid API key");
+    assert.deepEqual(resp.data.error, "Bad request: invalid API key");
 
     // check that the apikey '' does not work either
     resp = await axios.get(`${homeUrl}/api/orgs`, {
@@ -2250,7 +2265,7 @@ describe("ApiServerAccess", function() {
       headers: { Authorization: "Bearer " },
     });
     assert.equal(resp.status, 401);
-    assert.deepEqual(resp.data, "Bad request: invalid API key");
+    assert.deepEqual(resp.data.error, "Bad request: invalid API key");
 
     // check that db encoded null for the apikey
     const chimpyUser = (await User.findOne({ where: { name: "Chimpy" } }))!;
@@ -2277,7 +2292,7 @@ describe("ApiServerAccess", function() {
       // check that old apikey does not work any more
       resp = await axios.get(`${homeUrl}/api/orgs`, kiwi);
       assert.equal(resp.status, 401);
-      assert.deepEqual(resp.data, "Bad request: invalid API key");
+      assert.deepEqual(resp.data.error, "Bad request: invalid API key");
 
       // check that the new api key works
       kiwi.headers = { Authorization: "Bearer " + apiKey };
@@ -2318,7 +2333,7 @@ describe("ApiServerAccess", function() {
         assert.deepEqual(resp.data.map((org: any) => org.name),
           ["Chimpyland", "EmptyOrg", "EmptyWsOrg", "Fish", "Flightless",
             "FreeTeam", "NASA", "Primately", "TestAuditLogs", "TestDailyApiLimit",
-            "TestMaxNewUserInvites"]);
+            "TestHighDailyApiLimit", "TestMaxNewUserInvites"]);
       });
     });
   });
@@ -2382,8 +2397,7 @@ async function breakInheritance(api: UserAPI, docWs: string | number) {
     await api.updateWorkspacePermissions(docWs, {
       maxInheritedRole: null,
     });
-  }
-  else {
+  } else {
     // Break inheritance for the doc.
     await api.updateDocPermissions(docWs, {
       maxInheritedRole: null,
@@ -2396,8 +2410,7 @@ async function fullInheritance(api: UserAPI, docWs: string | number) {
     await api.updateWorkspacePermissions(docWs, {
       maxInheritedRole: "owners",
     });
-  }
-  else {
+  } else {
     await api.updateDocPermissions(docWs, {
       maxInheritedRole: "owners",
     });

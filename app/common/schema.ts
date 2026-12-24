@@ -6,7 +6,7 @@ import { GristObjCode } from "app/plugin/GristData";
 
 // tslint:disable:object-literal-key-quotes
 
-export const SCHEMA_VERSION = 45;
+export const SCHEMA_VERSION = 48;
 
 export const schema = {
 
@@ -24,8 +24,11 @@ export const schema = {
     primaryViewId       : "Ref:_grist_Views",
     summarySourceTable  : "Ref:_grist_Tables",
     onDemand            : "Bool",
+    locked              : "Bool",
     rawViewSectionRef   : "Ref:_grist_Views_section",
     recordCardViewSectionRef: "Ref:_grist_Views_section",
+    syncRef             : "Ref:_grist_Syncs",
+    options             : "Text",
   },
 
   "_grist_Tables_column": {
@@ -46,6 +49,7 @@ export const schema = {
     reverseCol          : "Ref:_grist_Tables_column",
     recalcWhen          : "Int",
     recalcDeps          : "RefList:_grist_Tables_column",
+    options             : "Text",
   },
 
   "_grist_Imports": {
@@ -173,6 +177,7 @@ export const schema = {
     enabled             : "Bool",
     watchedColRefList   : "RefList:_grist_Tables_column",
     options             : "Text",
+    condition           : "Text",
   },
 
   "_grist_ACLRules": {
@@ -234,6 +239,12 @@ export const schema = {
     description         : "Text",
   },
 
+  "_grist_Syncs": {
+    syncId              : "Text",
+    options             : "Text",
+    status              : "Text",
+  },
+
 };
 
 export interface SchemaTypes {
@@ -252,8 +263,11 @@ export interface SchemaTypes {
     primaryViewId: number;
     summarySourceTable: number;
     onDemand: boolean;
+    locked: boolean;
     rawViewSectionRef: number;
     recordCardViewSectionRef: number;
+    syncRef: number;
+    options: string;
   };
 
   "_grist_Tables_column": {
@@ -274,6 +288,7 @@ export interface SchemaTypes {
     reverseCol: number;
     recalcWhen: number;
     recalcDeps: [GristObjCode.List, ...number[]]|null;
+    options: string;
   };
 
   "_grist_Imports": {
@@ -401,6 +416,7 @@ export interface SchemaTypes {
     enabled: boolean;
     watchedColRefList: [GristObjCode.List, ...number[]]|null;
     options: string;
+    condition: string;
   };
 
   "_grist_ACLRules": {
@@ -460,6 +476,12 @@ export interface SchemaTypes {
     options: string;
     label: string;
     description: string;
+  };
+
+  "_grist_Syncs": {
+    syncId: string;
+    options: string;
+    status: string;
   };
 
 }

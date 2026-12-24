@@ -3,6 +3,7 @@
  * of workspaces, and a doc list. The organization and workspace selectors filter the doc list.
  * Orgs, workspaces and docs are fetched asynchronously on build via the passed in API.
  */
+import { ariaDisabled } from "app/client/lib/domUtils";
 import { makeT } from "app/client/lib/localization";
 import { getTimeFromNow } from "app/client/lib/timeUtils";
 import { reportError } from "app/client/models/AppModel";
@@ -99,7 +100,15 @@ function buildAllDocumentsPage(home: HomeModel) {
     buildHomeIntro(home),
     home.app.isPersonal && !home.app.currentValidUser ?
       null :
-      dom.maybe(home.available, () => dom.create(DocList, { home })),
+      dom.maybe(home.available, () => [
+        css.stickyHeader(
+          css.workspaceHeaderWrap(
+            css.workspaceHeader(t("Documents")),
+            testId("doc-header"),
+          ),
+        ),
+        dom.create(DocList, { home }),
+      ]),
   ];
 }
 
@@ -348,17 +357,17 @@ export function makeRemovedDocOptionsMenu(home: HomeModel, doc: Document, worksp
   function hardDeleteDoc() {
     confirmModal(t("Permanently Delete \"{{name}}\"?", { name: doc.name }), t("Delete Forever"),
       () => home.deleteDoc(doc.id, true).catch(reportError),
-      { explanation: t("Document will be permanently deleted.") },
+      { explanation: t("Document will be permanently deleted."), defaultCancel: true },
     );
   }
 
   return [
     menuItem(() => home.restoreDoc(doc), t("Restore"),
-      dom.cls("disabled", !roles.isOwner(doc) || !!workspace.removedAt),
+      ariaDisabled(!roles.isOwner(doc) || !!workspace.removedAt),
       testId("doc-restore"),
     ),
     menuItem(hardDeleteDoc, t("Delete Forever"),
-      dom.cls("disabled", !roles.isOwner(doc)),
+      ariaDisabled(!roles.isOwner(doc)),
       testId("doc-delete-forever"),
     ),
     (workspace.removedAt ?
@@ -371,11 +380,11 @@ export function makeRemovedDocOptionsMenu(home: HomeModel, doc: Document, worksp
 function makeRemovedWsOptionsMenu(home: HomeModel, ws: Workspace) {
   return [
     menuItem(() => home.restoreWorkspace(ws), t("Restore"),
-      dom.cls("disabled", !roles.canDelete(ws.access)),
+      ariaDisabled(!roles.canDelete(ws.access)),
       testId("ws-restore"),
     ),
     menuItem(() => home.deleteWorkspace(ws.id, true), t("Delete Forever"),
-      dom.cls("disabled", !roles.canDelete(ws.access) || ws.docs.length > 0),
+      ariaDisabled(!roles.canDelete(ws.access) || ws.docs.length > 0),
       testId("ws-delete-forever"),
     ),
     (ws.docs.length > 0 ?
