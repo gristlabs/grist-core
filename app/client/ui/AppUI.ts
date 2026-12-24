@@ -32,6 +32,9 @@ import { getPageTitleSuffix } from "app/common/gristUrls";
 import { getGristConfig } from "app/common/urlUtils";
 
 import { Computed, dom, IDisposable, IDisposableOwner, Observable, replaceContent, subscribe } from "grainjs";
+import { makeT } from "../lib/localization";
+
+const t = makeT("AppUI");
 
 // When integrating into the old app, we might in theory switch between new-style and old-style
 // content. This function allows disposing the created content by old-style code.
@@ -191,7 +194,7 @@ function pagePanelsDoc(owner: IDisposableOwner, appModel: AppModel, appObj: App)
     if (!pageModel.currentDoc.get()) { return; }
 
     const pageName = gristDoc ? (use(gristDoc.currentPageName) || "") : "";
-    const title = pageName ? `${pageName} - ${docName}` : docName;
+    const title = pageName ? t("{{ pageName }} - {{ docName }}", { pageName, docName }) : docName;
     document.title = `${title}${getPageTitleSuffix(getGristConfig())}`;
   }));
 
