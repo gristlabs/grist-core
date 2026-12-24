@@ -1617,9 +1617,7 @@
         "Talk to me like a person. No need to specify tables and column names. For example, you can ask \"Please calculate the total invoice amount.\"": "Sprechen Sie mit mir wie mit einem Menschen. Sie müssen keine Tabellen und Spaltennamen angeben. Sie können z. B. fragen: \"Bitte berechnen Sie den Gesamtbetrag der Rechnung\"."
     },
     "GridView": {
-        "Click to insert": "Zum Einfügen klicken",
-        "row {{rowNum}} {{colName}}": "Zeile {{rowNum}} {{colName}}",
-        "row {{rowNum}} {{colName}} (new row)": "Zeile {{rowNum}} {{colName}} (neue Zeile)"
+        "Click to insert": "Zum Einfügen klicken"
     },
     "WelcomeSitePicker": {
         "Welcome back": "Willkommen zurück",
@@ -2544,5 +2542,9 @@
         "Title": "Titel",
         "Type": "Typ",
         "When the event starts.": "Wenn der Termin anfängt."
+    },
+    "ScreenReaderFormatters": {
+        "row {{rowNum}} {{colName}}": "Zeile {{rowNum}} {{colName}}",
+        "row {{rowNum}} {{colName}} (new row)": "Zeile {{rowNum}} {{colName}} (neue Zeile)"
     }
 }

@@ -1540,7 +1540,9 @@
         "heading {{- text}}": "címsor {{- text}}",
         "link {{- label}}": "link {{- label}}",
         "list: {{- items}}": "lista: {{- items}}",
-        "{{- text}} (link)": "{{- text}} (link)"
+        "{{- text}} (link)": "{{- text}} (link)",
+        "row {{rowNum}} {{colName}}": "{{rowNum}} {{colName}} sor",
+        "row {{rowNum}} {{colName}} (new row)": "{{rowNum}} {{colName}} sor (új sor)"
     },
     "DescriptionConfig": {
         "DESCRIPTION": "LEÍRÁS",
@@ -1644,8 +1646,6 @@
     },
     "GridView": {
         "Click to insert": "Kattintson a beszúráshoz",
-        "row {{rowNum}} {{colName}}": "{{rowNum}} {{colName}} sor",
-        "row {{rowNum}} {{colName}} (new row)": "{{rowNum}} {{colName}} sor (új sor)",
         "ID": "ID"
     },
     "WelcomeSitePicker": {
