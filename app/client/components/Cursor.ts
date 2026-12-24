@@ -63,6 +63,8 @@ export class Cursor extends Disposable {
     moveToLastRecord(this: Cursor) { this.rowIndex(Infinity); },
     moveToFirstField(this: Cursor) { this.fieldIndex(0); },
     moveToLastField(this: Cursor) { this.fieldIndex(Infinity); },
+    moveToDataEdgeLeft(this: Cursor) { this._moveToDataEdge(-1); },
+    moveToDataEdgeRight(this: Cursor) { this._moveToDataEdge(1); },
   };
 
   public viewData: LazyArrayModel<DataRowModel>;
@@ -80,6 +82,8 @@ export class Cursor extends Disposable {
   private _isLive: ko.Observable<boolean> = ko.observable(true);
   private _sectionId: ko.Computed<number>;
 
+  private _baseView: BaseView;
+
   private _properRowId: ko.Computed<UIRowId | null>;
 
   // lastEditedAt is updated on _properRowId or fieldIndex update (including through setCursorPos)
@@ -92,6 +96,7 @@ export class Cursor extends Disposable {
 
   constructor(baseView: BaseView, optCursorPos?: CursorPos) {
     super();
+    this._baseView = baseView;
     optCursorPos = optCursorPos || {};
     this.viewData = baseView.viewData;
 
@@ -215,6 +220,39 @@ export class Cursor extends Disposable {
 
   public setLive(isLive: boolean): void {
     this._isLive(isLive);
+  }
+
+  private _moveToDataEdge(direction: number): void {
+    const rowIndex = this.rowIndex();
+    if (rowIndex === null) { return; }
+
+    const rowId = this.viewData.getRowId(rowIndex);
+    const fields = this._baseView.viewSection.viewFields().peek();
+    const tableData = this._baseView.tableModel.tableData;
+
+    let index = this.fieldIndex();
+
+    const isValid = (i: number) => i >= 0 && i < fields.length;
+
+    const isEmpty = (i: number) => {
+      const colId = fields[i].column().colId.peek();
+      const value = tableData.getValue(rowId, colId);
+      return value == null || value === "";
+    };
+
+    if (!isValid(index + direction)) { return; }
+
+    if (!isEmpty(index) && !isEmpty(index + direction)) {
+      while (isValid(index + direction) && !isEmpty(index + direction)) {
+        index += direction;
+      }
+    } else {
+      do {
+        index += direction;
+      } while (isEmpty(index) && isValid(index + direction));
+    }
+
+    this.fieldIndex(index);
   }
 
   // Should be called whenever the cursor is updated

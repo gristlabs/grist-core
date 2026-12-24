@@ -134,6 +134,8 @@ export type CommandName =
   "openContextMenu" |
   "openColumnMenu" |
   "openRowMenu" |
+  "moveToDataEdgeLeft" |
+  "moveToDataEdgeRight" |
   "showColumns" |
   "createForm" |
   "insertField" |
@@ -230,14 +232,12 @@ export const groups: CommendGroupDef[] = [{
       desc: () => t("When in the search bar, close it and focus the current match"),
       alwaysOn: true,
     }, {
-      // Without this, when focus in on Clipboard, this shortcut would only move the cursor.
       name: "historyBack",
-      keys: ["Mod+Left"],
+      keys: [{ default: "Alt+Left", mac: "Mod+[" }],
       desc: null, // Move back in history, same as clicking the Back button
     }, {
-      // Without this, when focus in on Clipboard, this shortcut would only move the cursor.
       name: "historyForward",
-      keys: ["Mod+Right"],
+      keys: [{ default: "Alt+Right", mac: "Mod+]" }],
       desc: null, // Move forward in history, same as clicking the Forward button
     }, {
       name: "reloadPlugins",
@@ -476,6 +476,14 @@ export const groups: CommendGroupDef[] = [{
       name: "openRowMenu",
       keys: [{ default: "Alt+Menu", mac: "Ctrl+Alt+Enter" }, "Alt+Shift+F10"],
       desc: () => t("Open the current row menu"),
+    }, {
+      name: "moveToDataEdgeLeft",
+      keys: ["Mod+Left"],
+      desc: () => t("Move left to the edge of a data region"),
+    }, {
+      name: "moveToDataEdgeRight",
+      keys: ["Mod+Right"],
+      desc: () => t("Move right to the edge of a data region"),
     },
   ],
 }, {
