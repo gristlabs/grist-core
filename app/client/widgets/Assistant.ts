@@ -29,7 +29,7 @@ import { AsyncCreate } from "app/common/AsyncCreate";
 import { DocAction } from "app/common/DocActions";
 import { isFreePlan } from "app/common/Features";
 import { commonUrls } from "app/common/gristUrls";
-import { TelemetryEvent, TelemetryMetadata } from "app/common/Telemetry";
+import { ClientTelemetryEvent, TelemetryMetadata } from "app/common/Telemetry";
 import { getGristConfig } from "app/common/urlUtils";
 
 import {
@@ -67,7 +67,7 @@ interface AssistantOptions {
    */
   onApplyFormula?(formula: string): Promise<void>;
   onEscape?(): void;
-  logTelemetryEvent?(event: TelemetryEvent, includeContext?: boolean, metadata?: TelemetryMetadata): void;
+  logTelemetryEvent?(event: ClientTelemetryEvent, includeContext?: boolean, metadata?: TelemetryMetadata): void;
 }
 
 /**

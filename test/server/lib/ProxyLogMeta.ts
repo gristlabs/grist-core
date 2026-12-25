@@ -125,6 +125,29 @@ describe("ProxyLogMeta", function() {
     }, 2000, 100);
   });
 
+  it("logs the request id with a forwarded telemetry event, and leaves out the client address", async function() {
+    const { server, getLogLines } = await startServer("home", "telemetry",
+      { ...allSettings, GRIST_TEST_SERVER_DEPLOYMENT_TYPE: "saas", GRIST_TELEMETRY_LEVEL: "limited" });
+    for (const metadata of [
+      { limited: { watchTimeSeconds: 30 } },
+      { watchTimeSeconds: 30, eventSource: "grist-core", installationId: "other-installation" },
+    ]) {
+      const resp = await fetch(`${server.serverUrl}/api/telemetry`, {
+        method: "POST",
+        headers: { ...proxyHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ event: "watchedVideoTour", metadata }),
+      });
+      assert.equal(resp.status, 200);
+    }
+    await waitForIt(() => {
+      const lines = getLogLines().filter(line => line.eventName === "watchedVideoTour");
+      // Only the request id tells who sent a forwarded event.
+      assert.deepEqual(lines.map(line => line.requestId), [undefined, requestId]);
+      // Telemetry is kept for longer than other log lines.
+      assert.deepEqual(lines.map(line => line.clientIp), [undefined, undefined]);
+    }, 2000, 100);
+  });
+
   it("logs the request id and the client address of a websocket connection", async function() {
     const { server, getLogLines } = await startServer("home,docs", "websocket", allSettings);
     const ws = new WebSocket(`${server.serverUrl.replace("http", "ws")}/o/docs`, { headers: proxyHeaders });

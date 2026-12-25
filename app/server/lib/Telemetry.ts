@@ -1,9 +1,10 @@
 import { ApiError } from "app/common/ApiError";
-import { TelemetryConfig } from "app/common/gristUrls";
+import { GristDeploymentTypes, TelemetryConfig } from "app/common/gristUrls";
 import { assertIsDefined } from "app/common/gutil";
 import { TelemetryPrefsWithSources } from "app/common/InstallAPI";
 import {
   buildTelemetryEventChecker,
+  ClientTelemetryEvents,
   Level,
   TelemetryContracts,
   TelemetryEvent,
@@ -24,12 +25,14 @@ import { expressWrap } from "app/server/lib/expressWrap";
 import { GristServer } from "app/server/lib/GristServer";
 import { hashId } from "app/server/lib/hashingUtils";
 import { LogMethods } from "app/server/lib/LogMethods";
+import { getProxyLogMeta } from "app/server/lib/proxyLogMeta";
 import { stringParam } from "app/server/lib/requestUtils";
 import { getAuthSession, getLogMeta, isRequest, RequestOrSession } from "app/server/lib/sessionUtils";
 
 import * as cookie from "cookie";
 import * as express from "express";
-import merge from "lodash/merge";
+import omit from "lodash/omit";
+import pick from "lodash/pick";
 import pickBy from "lodash/pickBy";
 import fetch from "node-fetch";
 
@@ -62,6 +65,15 @@ export interface ITelemetry {
 }
 
 const MAX_PENDING_FORWARD_EVENT_REQUESTS = 25;
+
+// What a forwarded event may have as its `eventSource`. Hosted Grist forwards none of its events,
+// so none may claim to be from it.
+const FORWARDED_EVENT_SOURCES = GristDeploymentTypes.values
+  .filter(deploymentType => deploymentType !== "saas")
+  .map(deploymentType => `grist-${deploymentType}`);
+
+// What a forwarding server adds to the metadata of an event.
+const FORWARDING_KEYS = ["eventName", "eventCategory", "eventSource", "installationId"];
 
 /**
  * Manages telemetry for Grist.
@@ -156,41 +168,33 @@ export class Telemetry implements ITelemetry {
 
   public addEndpoints(app: express.Application) {
     /**
-     * Logs telemetry events and their metadata.
+     * Logs telemetry events and their metadata, after checking them.
      *
-     * Clients of this endpoint may be external Grist instances, so the behavior
-     * varies based on the presence of an `eventSource` key in the event metadata.
-     *
-     * If an `eventSource` key is present, the telemetry event will be logged
-     * directly, as the request originated from an external source; runtime checks
-     * of telemetry data are skipped since they should have already occured at the
-     * source. Otherwise, the event will only be logged after passing various
-     * checks.
+     * An event comes either from a browser, or from another Grist server that forwards its
+     * telemetry here, which sets an `eventSource` key in the metadata. Anyone can post either
+     * kind, so what we log as our own is limited to what a browser may report about the caller,
+     * and a forwarded event cannot pass for one of our own.
      */
     app.post("/api/telemetry", expressWrap(async (req, resp) => {
       const mreq = req as RequestWithLogin;
-      const event = stringParam(req.body.event, "event", { allowed: TelemetryEvents.values }) as TelemetryEvent;
-      if ("eventSource" in (req.body.metadata ?? {})) {
-        this._telemetryLogger.rawLog("info", getEventType(event), event, {
-          ...(removeNullishKeys(req.body.metadata)),
-          eventName: event,
-        });
-      } else {
-        try {
-          this._assertTelemetryIsReady();
-          await this._checkAndLogEvent(mreq, event, merge(
-            {
-              full: {
-                userId: mreq.userId,
-                altSessionId: mreq.altSessionId,
-              },
-            },
-            req.body.metadata,
-          ));
-        } catch (e) {
-          this._logger.error(mreq, `failed to log telemetry event ${event}`, e);
-          throw new ApiError(`Telemetry failed to log telemetry event ${event}`, 500);
+      const metadata = req.body.metadata ?? {};
+      const isForwarded = "eventSource" in metadata;
+      const allowedEvents = isForwarded ? TelemetryEvents : ClientTelemetryEvents;
+      const event = stringParam(req.body.event, "event", { allowed: allowedEvents.values }) as TelemetryEvent;
+      try {
+        this._assertTelemetryIsReady();
+        if (isForwarded) {
+          this._checkAndLogForwardedEvent(mreq, event, metadata);
+        } else {
+          await this._checkAndLogEvent(mreq, event, {
+            ...metadata,
+            // The user and the session are those of the request, whatever its metadata says.
+            full: { ...metadata.full, userId: mreq.userId, altSessionId: mreq.altSessionId },
+          });
         }
+      } catch (e) {
+        this._logger.error(mreq, `failed to log telemetry event ${event}`, e);
+        throw new ApiError(`Telemetry failed to log telemetry event ${event}`, 500);
       }
       return resp.status(200).send();
     }));
@@ -264,6 +268,29 @@ export class Telemetry implements ITelemetry {
     }
   }
 
+  /**
+   * Logs an event that another Grist server forwarded to this one, after the same checks of the
+   * event and its metadata as for one of our own.
+   */
+  private _checkAndLogForwardedEvent(req: RequestWithLogin, event: TelemetryEvent, metadata: TelemetryMetadata) {
+    const result = this._prepareToLogEvent(event);
+    if (!result) {
+      return;
+    }
+
+    const eventMetadata = omit(removeNullishKeys(metadata), FORWARDING_KEYS);
+    result.checkTelemetryEvent(event, eventMetadata);
+
+    this._writeEvent(event, {
+      ...eventMetadata,
+      eventSource: stringParam(metadata.eventSource, "eventSource", { allowed: FORWARDED_EVENT_SOURCES }),
+      installationId: stringParam(metadata.installationId, "installationId"),
+      // Nothing else here tells who sent the event. This leads to the log line of the request,
+      // which has the sender's address. We leave that out here because telemetry is kept for longer.
+      ...pick(getProxyLogMeta(req), "requestId"),
+    });
+  }
+
   private _logEvent(
     requestOrSession: RequestOrSession,
     event: TelemetryEvent,
@@ -287,17 +314,23 @@ export class Telemetry implements ITelemetry {
         isTeamSite = !this._dbManager.isMergedOrg(org);
       }
     }
-    const { category: eventCategory } = TelemetryContracts[event];
-    this._telemetryLogger.rawLog("info", getEventType(event), event, {
+    this._writeEvent(event, {
       ...metadata,
-      eventName: event,
-      ...(eventCategory !== undefined ? { eventCategory } : undefined),
       eventSource: `grist-${this._deploymentType}`,
       installationId: this._gristServer.getInstallationId(),
       ...(isInternalUser !== undefined ? { isInternalUser } : undefined),
       ...(isTeamSite !== undefined ? { isTeamSite } : undefined),
       ...(visitorId ? { visitorId } : undefined),
       ...(isAnonymousUser ? { userId: undefined } : undefined),
+    });
+  }
+
+  private _writeEvent(event: TelemetryEvent, metadata: TelemetryMetadata) {
+    const { category: eventCategory } = TelemetryContracts[event];
+    this._telemetryLogger.rawLog("info", getEventType(event), event, {
+      ...metadata,
+      eventName: event,
+      ...(eventCategory !== undefined ? { eventCategory } : undefined),
     });
   }
 
@@ -330,13 +363,8 @@ export class Telemetry implements ITelemetry {
       this._numPendingForwardEventRequests += 1;
       const { category: eventCategory } = TelemetryContracts[event];
 
-      if (metadata) {
-        if ("installationId" in metadata ||
-          "eventSource" in metadata ||
-          "eventName" in metadata ||
-          "eventCategory" in metadata) {
-          throw new Error("metadata contains reserved keys");
-        }
+      if (metadata && FORWARDING_KEYS.some(key => key in metadata)) {
+        throw new Error("metadata contains reserved keys");
       }
 
       await this._doForwardEvent(JSON.stringify({

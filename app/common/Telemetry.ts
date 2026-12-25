@@ -2080,6 +2080,40 @@ export const TelemetryEvents = StringUnion(
 );
 export type TelemetryEvent = typeof TelemetryEvents.type;
 
+// The events that a browser may send to /api/telemetry. A server logs the others itself.
+export const ClientTelemetryEvents = StringUnion(
+  "assistantOpen",
+  "assistantSave",
+  "assistantCancel",
+  "assistantApplySuggestion",
+  "assistantClearConversation",
+  "assistantClose",
+  "beaconOpen",
+  "beaconEmailSent",
+  "ratedHelpCenterArticle",  // Sent by a page of the Help Center.
+  "tutorialOpened",
+  "tutorialProgressChanged",
+  "watchedVideoTour",
+  "clickedScheduleCoachingCall",
+  "openedTemplate",
+  "openedTemplateTour",
+  "upsellShown",
+  "upgradeClicked",
+  "viewedWelcomeTour",
+  "viewedTip",
+  "addedPage",
+  "deletedPage",
+  "addedWidget",
+  "deletedWidget",
+  "duplicatedWidget",
+  "linkedWidget",
+  "unlinkedWidget",
+  "publishedForm",
+  "unpublishedForm",
+  "changedAccessRules",
+);
+export type ClientTelemetryEvent = typeof ClientTelemetryEvents.type;
+
 type TelemetryEventCategory =
   | "AIAssistant" |
   "HelpCenter" |

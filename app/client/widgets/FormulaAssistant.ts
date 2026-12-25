@@ -17,7 +17,7 @@ import { Assistant, cssAiImage, cssAiMessage, cssAvatar } from "app/client/widge
 import { FormulaEditor } from "app/client/widgets/FormulaEditor";
 import { AssistanceState, AssistantInstructions } from "app/common/Assistance";
 import { commonUrls } from "app/common/gristUrls";
-import { TelemetryEvent, TelemetryMetadata } from "app/common/Telemetry";
+import { ClientTelemetryEvent, TelemetryMetadata } from "app/common/Telemetry";
 import { getGristConfig } from "app/common/urlUtils";
 
 import { Disposable, dom, DomElementArg, makeTestId, Observable, styled } from "grainjs";
@@ -227,7 +227,7 @@ export class FormulaAssistant extends Disposable {
     });
   }
 
-  private _logTelemetryEvent(event: TelemetryEvent, includeContext = false, metadata: TelemetryMetadata = {}) {
+  private _logTelemetryEvent(event: ClientTelemetryEvent, includeContext = false, metadata: TelemetryMetadata = {}) {
     logTelemetryEvent(event, {
       full: {
         version: 1,

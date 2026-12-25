@@ -247,6 +247,8 @@ describe("Telemetry", function() {
               event: "watchedVideoTour",
               metadata: {
                 limited: { watchTimeSeconds: 30 },
+                // An event from a browser gets the user and the session of its request, whatever its metadata says.
+                full: { userId: 999, altSessionId: "forged" },
               },
             }, chimpy);
             const [event, metadata] = loggedEvents[loggedEvents.length - 1];
@@ -268,6 +270,8 @@ describe("Telemetry", function() {
               ]);
               assert.equal(metadata.watchTimeSeconds, 30);
               assert.equal(metadata.userId, 1);
+              // Chimpy's requests here are made with an API key, so have no session.
+              assert.notProperty(metadata, "altSessionId");
             }
 
             if (telemetryLevel === "limited") {
@@ -280,31 +284,53 @@ describe("Telemetry", function() {
             assert.equal(forwardEventSpy.callCount, 0);
           });
 
-          if (telemetryLevel === "limited") {
-            it("skips checks if event sent to /api/telemetry is from an external source", async function() {
-              await axios.post(`${homeUrl}/api/telemetry`, {
+          it("does not log an event sent to /api/telemetry that only a server may log", async function() {
+            const numEvents = loggedEvents.length;
+            const resp = await axios.post(`${homeUrl}/api/telemetry`, {
+              event: "siteMembership",
+              metadata: { limited: { siteId: 42, numOwners: 1000 } },
+            }, anon);
+            assert.equal(resp.status, 400);
+            assert.lengthOf(loggedEvents, numEvents);
+          });
+
+          // What a server at this telemetry level forwards. The user and the session are its own.
+          const forwardedMetadata = {
+            eventName: "watchedVideoTour",
+            eventSource: "grist-core",
+            installationId: "other-installation",
+            watchTimeSeconds: 60,
+            ...(telemetryLevel === "full" ? { userId: 123, altSessionId: "altSessionId" } : {}),
+          };
+
+          it("logs an event forwarded to /api/telemetry as its sender describes it", async function() {
+            const resp = await axios.post(`${homeUrl}/api/telemetry`, {
+              event: "watchedVideoTour",
+              // The category is ours to set, whatever the sender says.
+              metadata: { ...forwardedMetadata, eventCategory: "Forged" },
+            }, anon);
+            assert.equal(resp.status, 200);
+            const [, metadata] = loggedEvents[loggedEvents.length - 1];
+            assert.deepEqual(metadata, { ...forwardedMetadata, eventCategory: "Welcome" });
+            assert.equal(forwardEventSpy.callCount, 0);
+          });
+
+          it("does not log an event forwarded to /api/telemetry with metadata that fails a check", async function() {
+            async function assertNotLogged(extraMetadata: object) {
+              const countTourEvents = () => loggedEvents.filter(([event]) => event === "watchedVideoTour").length;
+              const numTourEvents = countTourEvents();
+              const resp = await axios.post(`${homeUrl}/api/telemetry`, {
                 event: "watchedVideoTour",
-                metadata: {
-                  eventSource: "grist-core",
-                  watchTimeSeconds: 60,
-                  userId: 123,
-                  altSessionId: "altSessionId",
-                },
+                metadata: { ...forwardedMetadata, ...extraMetadata },
               }, anon);
-              const [event, metadata] = loggedEvents[loggedEvents.length - 1];
-              assert.equal(event, "watchedVideoTour");
-              assert.containsAllKeys(metadata, [
-                "eventSource",
-                "watchTimeSeconds",
-                "userId",
-                "altSessionId",
-              ]);
-              assert.equal(metadata.watchTimeSeconds, 60);
-              assert.equal(metadata.userId, 123);
-              assert.equal(loggedEvents.length, 3);
-              assert.equal(forwardEventSpy.callCount, 0);
-            });
-          }
+              assert.equal(resp.status, 500);
+              assert.equal(countTourEvents(), numTourEvents);
+            }
+            await assertNotLogged({ isInternalUser: true });       // A field we work out ourselves for our own events.
+            await assertNotLogged({ watchTimeSeconds: "60" });     // Metadata of the wrong type.
+            await assertNotLogged({ eventSource: "grist-saas" });  // The source of hosted Grist.
+            await assertNotLogged({ installationId: undefined });  // No installation.
+          });
         } else {
           it("forwards telemetry events sent to /api/telemetry", async function() {
             await axios.post(`${homeUrl}/api/telemetry`, {

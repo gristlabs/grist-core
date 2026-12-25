@@ -1,8 +1,8 @@
 import { logError } from "app/client/models/errors";
-import { Level, TelemetryContracts, TelemetryEvent, TelemetryMetadataByLevel } from "app/common/Telemetry";
+import { ClientTelemetryEvent, Level, TelemetryContracts, TelemetryMetadataByLevel } from "app/common/Telemetry";
 import { fetchFromHome, getGristConfig, pageHasHome } from "app/common/urlUtils";
 
-export function logTelemetryEvent(event: TelemetryEvent, metadata?: TelemetryMetadataByLevel) {
+export function logTelemetryEvent(event: ClientTelemetryEvent, metadata?: TelemetryMetadataByLevel) {
   if (!pageHasHome()) { return; }
 
   const { telemetry } = getGristConfig();
