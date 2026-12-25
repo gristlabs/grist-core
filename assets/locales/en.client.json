@@ -2530,6 +2530,7 @@
     },
     "AttachmentsEditor": {
         "Add": "Add",
+        "Close": "Close",
         "Delete": "Delete",
         "Download": "Download",
         "Drop files here to attach": "Drop files here to attach",
