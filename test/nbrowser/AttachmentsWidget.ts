@@ -585,6 +585,32 @@ describe("AttachmentsWidget", function() {
     );
   });
 
+  it("should allow adding and deleting from the keyboard", async function() {
+    const cell = gu.getCell({ col: 0, rowNum: 2 });
+    await cell.click();
+    await driver.sendKeys(Key.ENTER);
+    await driver.findContentWait(".test-pw-counter", /1 of 2/, 3000);
+
+    // Tab past the file name and Download to reach Add. Enter on it opens the file picker,
+    // rather than closing the editor.
+    await driver.sendKeys(Key.TAB, Key.TAB, Key.TAB);
+    assert.isTrue(await gu.hasFocus(".test-pw-add"));
+    await gu.fileDialogUpload("uploads/sample.pdf", () => driver.sendKeys(Key.ENTER));
+    await driver.findContentWait(".test-pw-counter", /3 of 3/, 3000);
+
+    // Enter on Delete, right after Add, removes the attachment, and the editor stays open.
+    await driver.sendKeys(Key.TAB);
+    assert.isTrue(await gu.hasFocus(".test-pw-remove"));
+    await driver.sendKeys(Key.ENTER);
+    await gu.waitForServer();
+    await driver.findContentWait(".test-pw-counter", /2 of 2/, 3000);
+    assert.isTrue(await driver.find(".test-pw-modal").isDisplayed());
+
+    await driver.sendKeys(Key.ESCAPE);
+    await ensureDialogIsClosed();
+    assert.deepEqual(await getCellThumbnailTitles(cell), ["renamed.pdf", "grist.png"]);
+  });
+
   it("should preview images properly", async function() {
     const cell = await gu.getCell({ col: 0, rowNum: 2 });
     await cell.click();
