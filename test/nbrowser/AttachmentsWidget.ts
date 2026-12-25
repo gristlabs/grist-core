@@ -151,6 +151,40 @@ describe("AttachmentsWidget", function() {
     await checkState(["PDF", "foo2"], false); // false: attachment metadata un-deleted
   });
 
+  it("should allow downloading from the keyboard", async function() {
+    await gu.getCell(0, 2).click();
+    await gu.waitAppFocus();
+    await driver.sendKeys(Key.ENTER);
+    await driver.findContentWait(".test-pw-counter", /1 of 2/, 3000);
+
+    // Count clicks on the download link.
+    const download = await driver.find(".test-pw-download");
+    await driver.executeScript((elem: HTMLElement) => {
+      (window as any).testDownloadClicks = 0;
+      elem.addEventListener("click", () => { (window as any).testDownloadClicks++; });
+    }, download);
+    const getClicks = () => driver.executeScript(() => (window as any).testDownloadClicks);
+
+    // Tab past the file name to reach the download link, as a user would.
+    await driver.sendKeys(Key.TAB, Key.TAB);
+    assert.isTrue(await gu.hasFocus(".test-pw-download"));
+
+    // Space activates the link, as it would a button.
+    await driver.sendKeys(Key.SPACE);
+    await gu.waitToPass(async () => assert.equal(await getClicks(), 1));
+
+    // Enter activates it too, rather than closing the attachments editor.
+    await driver.sendKeys(Key.ENTER);
+    await gu.waitToPass(async () => assert.equal(await getClicks(), 2));
+    assert.isTrue(await driver.find(".test-pw-modal").isDisplayed());
+    assert.equal(await driver.find(".test-pw-counter").getText(), "1 of 2");
+    // The downloads should not have opened another tab.
+    assert.lengthOf(await driver.getAllWindowHandles(), 1);
+
+    await driver.sendKeys(Key.ESCAPE);
+    await gu.waitToPass(async () => assert.isFalse(await driver.find(".test-pw-modal").isPresent()));
+  });
+
   it("should allow resizing thumbnails", async function() {
     const slider = await driver.find(".test-pw-thumbnail-size");
     assert.equal(
