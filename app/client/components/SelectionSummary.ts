@@ -128,8 +128,10 @@ export class SelectionSummary extends Disposable {
 
   private _onSpliceChange(splice: { start: number }) {
     const rowRange = this._rowRange.get();
-    const rowCount = rowRange.end - rowRange.begin;
-    if (rowCount === 1) { return; }
+    const colRange = this._colRange.get();
+    const cellCount = (rowRange.end - rowRange.begin) * (colRange.end - colRange.begin);
+    // There is no summary for a single cell.
+    if (cellCount === 1) { return; }
     if (splice.start >= rowRange.end) { return; }
     // We could be smart here and only recalculate when the splice affects our selection. But for
     // that to make sense, the selection itself needs to be smart. Currently, the selection is

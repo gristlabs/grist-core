@@ -214,4 +214,39 @@ describe("SelectionSummary", function() {
       await selectAndAssert({ col: 0, row: 0 }, { col: 0, row: 6 }, null);
     });
   });
+
+  describe("with changes from other users", function() {
+    it("updates a single-row selection when rows are added or removed", async function() {
+      const session = await gu.session().personalSite.login();
+      const api = session.createHomeApi();
+      const docId = await session.tempNewDoc(cleanup, "SelectionSummarySplice", { load: false });
+      await api.applyUserActions(docId, [
+        ["AddTable", "Table2", [
+          { id: "Q1", type: "Numeric" },
+          { id: "Q2", type: "Numeric" },
+          { id: "Q3", type: "Numeric" },
+        ]],
+        ["BulkAddRecord", "Table2", [1, 2], { Q1: [10, 100], Q2: [20, 200], Q3: [30, 300] }],
+      ]);
+      await session.loadDoc(`/doc/${docId}/p/2`);
+
+      await selectAndAssert({ col: 0, row: 0 }, { col: 2, row: 0 }, {
+        dimensions: "1⨯3",
+        count: null,
+        sum: "60",
+      });
+
+      // Remove the selected row via the API; the next row takes its place in the selection.
+      await api.applyUserActions(docId, [["RemoveRecord", "Table2", 1]]);
+      await gu.waitToPass(async () => assert.equal(await gu.getCell(0, 1).getText(), "100"));
+      await assertSelectionSummary({ dimensions: "1⨯3", count: null, sum: "600" });
+
+      // Insert a row above it.
+      await api.applyUserActions(docId, [
+        ["AddRecord", "Table2", null, { Q1: 1, Q2: 2, Q3: 3, manualSort: 0 }],
+      ]);
+      await gu.waitToPass(async () => assert.equal(await gu.getCell(0, 1).getText(), "1"));
+      await assertSelectionSummary({ dimensions: "1⨯3", count: null, sum: "6" });
+    });
+  });
 });
