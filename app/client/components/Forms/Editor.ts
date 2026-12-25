@@ -90,6 +90,8 @@ export function buildEditor(props: Props, ...args: IDomArgs<HTMLElement>) {
     style.cssFieldEditor.cls("-selected", box.selected),
     style.cssFieldEditor.cls("-cut", box.cut),
     testId("field-editor-selected", box.selected),
+    // Set once the box is in the clipboard, which happens asynchronously after a cut.
+    testId("field-editor-cut", box.cut),
 
     // Select on click.
     dom.on("click", (ev) => {
