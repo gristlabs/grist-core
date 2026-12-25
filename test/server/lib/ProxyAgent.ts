@@ -1,7 +1,7 @@
 import log from "app/server/lib/log";
 import {
   agents, clearEgressCaches, fetchUntrustedWithAgent, generateProxyAgents,
-  getEgressAllowedInternalIpsConfig, GristProxyAgent, UntrustedUrlBlockedError,
+  getEgressAllowedInternalIpsConfig, GristProxyAgent, shouldProxyBypass, UntrustedUrlBlockedError,
 } from "app/server/lib/ProxyAgent";
 import { getAvailablePort } from "app/server/lib/serverUtils";
 import { serveSomething, Serving } from "test/server/customUtil";
@@ -12,6 +12,7 @@ import * as os from "os";
 
 import { assert } from "chai";
 import ipAddr from "ipaddr.js";
+import fetch from "node-fetch";
 import sinon from "sinon";
 
 describe("ProxyAgent", function() {
@@ -103,6 +104,124 @@ describe("ProxyAgent", function() {
       const proxyAgents = generateProxyAgents();
 
       assert.isUndefined(proxyAgents.untrusted);
+    });
+
+    it("should pass the no_proxy env var to the trusted proxy agent only", function() {
+      process.env.HTTPS_PROXY = proxyForTrustedUrlExample;
+      process.env.GRIST_PROXY_FOR_UNTRUSTED_URLS = proxyForUntrustedUrlExample;
+      process.env.no_proxy = "example.com, .internal";
+
+      const proxyAgents = generateProxyAgents();
+
+      assert.equal(proxyAgents.trusted?.noProxy, "example.com, .internal");
+      assert.isUndefined(proxyAgents.untrusted?.noProxy);
+    });
+
+    it("should prefer NO_PROXY over no_proxy", function() {
+      process.env.HTTPS_PROXY = proxyForTrustedUrlExample;
+      process.env.NO_PROXY = "from-upper";
+      process.env.no_proxy = "from-lower";
+
+      const proxyAgents = generateProxyAgents();
+
+      assert.equal(proxyAgents.trusted?.noProxy, "from-upper");
+    });
+  });
+
+  describe("shouldProxyBypass", function() {
+    it("returns false when the bypass list is empty or undefined", function() {
+      assert.isFalse(shouldProxyBypass("https://example.com", undefined));
+      assert.isFalse(shouldProxyBypass("https://example.com", ""));
+      assert.isFalse(shouldProxyBypass("https://example.com", "  , "));
+    });
+
+    it("bypasses everything when the list is '*'", function() {
+      assert.isTrue(shouldProxyBypass("https://example.com", "*"));
+      assert.isTrue(shouldProxyBypass("http://10.0.0.1:8080", "other, *"));
+    });
+
+    it("matches an exact host", function() {
+      assert.isTrue(shouldProxyBypass("https://example.com/path", "example.com"));
+      assert.isFalse(shouldProxyBypass("https://notexample.com", "example.com"));
+    });
+
+    it("matches a domain suffix, with or without a leading dot", function() {
+      assert.isTrue(shouldProxyBypass("https://api.internal.example.com", ".example.com"));
+      assert.isTrue(shouldProxyBypass("https://api.internal.example.com", "example.com"));
+      assert.isFalse(shouldProxyBypass("https://example.com.evil.com", "example.com"));
+    });
+
+    it("splits the list on commas and whitespace", function() {
+      assert.isTrue(shouldProxyBypass("https://b.com", "a.com, b.com\tc.com"));
+      assert.isTrue(shouldProxyBypass("https://c.com", "a.com, b.com\tc.com"));
+      assert.isFalse(shouldProxyBypass("https://d.com", "a.com, b.com\tc.com"));
+    });
+
+    it("honors an optional port on a bypass entry", function() {
+      assert.isTrue(shouldProxyBypass("https://example.com", "example.com:443"));
+      assert.isFalse(shouldProxyBypass("https://example.com", "example.com:8443"));
+      assert.isTrue(shouldProxyBypass("http://example.com:8080", "example.com:8080"));
+    });
+
+    it("is case-insensitive on the host", function() {
+      assert.isTrue(shouldProxyBypass("https://EXAMPLE.com", "example.com"));
+      assert.isTrue(shouldProxyBypass("https://example.com", "EXAMPLE.COM"));
+    });
+
+    it("matches IPv6 hosts, with or without brackets and port", function() {
+      assert.isTrue(shouldProxyBypass("http://[::1]:8080", "::1"));
+      assert.isTrue(shouldProxyBypass("http://[::1]:8080", "[::1]"));
+      assert.isTrue(shouldProxyBypass("http://[::1]:8080", "[::1]:8080"));
+      assert.isFalse(shouldProxyBypass("http://[::1]:8080", "[::1]:9090"));
+      assert.isFalse(shouldProxyBypass("http://[::2]:8080", "::1"));
+    });
+  });
+
+  describe("proxy bypass", async function() {
+    let serving: Serving;
+    let testProxyServer: TestProxyServer;
+    let proxyUrl: string;
+
+    beforeEach(async function() {
+      const port = await getAvailablePort(22340);
+      testProxyServer = await TestProxyServer.Prepare(port);
+      serving = await serveSomething((app) => {
+        app.all("/200", (_, res) => { res.sendStatus(200); res.end(); });
+      });
+      proxyUrl = `http://localhost:${testProxyServer.port}`;
+    });
+
+    afterEach(async function() {
+      await serving.shutdown();
+      await testProxyServer.dispose().catch(() => {});
+    });
+
+    it("routes a trusted request through the proxy when the host is not on the bypass list", async function() {
+      process.env.HTTPS_PROXY = proxyUrl;
+      const { trusted } = generateProxyAgents();
+
+      assert.equal((await fetch(serving.url + "/200", { agent: trusted })).status, 200);
+      assert.equal(testProxyServer.proxyCallCounter, 1, "The proxy should have been called");
+    });
+
+    it("connects a trusted request directly when the host is on the no_proxy bypass list", async function() {
+      process.env.HTTPS_PROXY = proxyUrl;
+      process.env.no_proxy = "localhost, 127.0.0.1";
+      const { trusted } = generateProxyAgents();
+
+      assert.equal((await fetch(serving.url + "/200", { agent: trusted })).status, 200);
+      assert.equal(testProxyServer.proxyCallCounter, 0, "The proxy should have been bypassed");
+    });
+
+    it("keeps untrusted requests on the proxy even when the host is on the bypass list", async function() {
+      // The untrusted proxy owns the egress policy (Grist skips IP filtering when it's set), so
+      // no_proxy must not let user-supplied URLs go around it.
+      process.env.GRIST_PROXY_FOR_UNTRUSTED_URLS = proxyUrl;
+      process.env.no_proxy = "localhost, 127.0.0.1";
+      sandbox.stub(agents, "untrusted").value(generateProxyAgents().untrusted);
+
+      assert.equal((await fetchUntrustedWithAgent(serving.url + "/200")).status, 200);
+      assert.equal(testProxyServer.proxyCallCounter, 1, "The proxy should have been called");
     });
   });
 
