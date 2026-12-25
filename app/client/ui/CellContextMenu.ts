@@ -53,7 +53,9 @@ export function CellContextMenu(cellOptions: ICellContextMenu, colOptions: IMult
           ariaDisabled(cellOptions.disableAnchorLink ?? false),
         ),
         menuDivider(),
-        menuItemCmd(allCommands.filterByThisCellValue, t("Filter by this value")),
+        menuItemCmd(allCommands.filterByThisCellValue, t("Filter by this value"),
+          ariaDisabled(Boolean(onlyAddRowSelected)),
+        ),
         menuItemCmd(allCommands.openDiscussion, t("Comment"), ariaDisabled(
           isReadonly || numRows === 0 || numColumns === 0 || Boolean(onlyAddRowSelected),
         )),

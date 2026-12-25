@@ -72,6 +72,29 @@ describe("ColumnFilterMenu", function() {
     );
   });
 
+  it("should not allow filtering by the value of the add-new row", async function() {
+    const session = await gu.session().teamSite.login();
+    const api = session.createHomeApi();
+    const docId = await session.tempNewDoc(cleanup, "FilterAddRow", { load: false });
+    await api.applyUserActions(docId, [
+      ["AddTable", "Table2", [{ id: "Name", type: "Text" }, { id: "Note", type: "Text" }]],
+      ["BulkAddRecord", "Table2", [null, null, null], { Name: ["a", "b", "c"], Note: ["alpha", "", "beta"] }],
+    ]);
+    await session.loadDoc(`/doc/${docId}/p/2`);
+
+    // The item is disabled on the add-new row.
+    await gu.rightClick(gu.getCell({ rowNum: 4, col: "Note" }));
+    assert.equal(await gu.findOpenMenuItem("li", "Filter by this value").matches('[aria-disabled="true"]'), true);
+    await gu.sendKeys(Key.ESCAPE);
+
+    // It still works on a regular row with a blank value.
+    await gu.rightClick(gu.getCell({ rowNum: 2, col: "Note" }));
+    const item = gu.findOpenMenuItem("li", "Filter by this value");
+    assert.equal(await item.matches('[aria-disabled="true"]'), false);
+    await item.click();
+    assert.deepEqual(await gu.getVisibleGridCells({ cols: ["Name"], rowNums: [1, 2] }), ["b", ""]);
+  });
+
   it("should show only first 500", async function() {
     const session = await gu.session().teamSite.login();
     await session.tempDoc(cleanup, "World.grist");
