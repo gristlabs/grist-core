@@ -3795,6 +3795,6 @@
         "Team": "Team"
     },
     "AppUI": {
-        "{{ pageName }} - {{ docName }}": "{{ pageName }} - {{ docName }}"
+        "{{- pageName }} - {{- docName }}": "{{- pageName }} - {{- docName }}"
     }
 }

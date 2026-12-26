@@ -1,6 +1,7 @@
 import { buildDocumentBanners, buildHomeBanners } from "app/client/components/Banners";
 import { allCommands } from "app/client/components/commands";
 import { ViewAsBanner } from "app/client/components/ViewAsBanner";
+import { directionMark, isolate } from "app/client/lib/direction";
 import { domAsync } from "app/client/lib/domAsync";
 import {
   loadAccountPage,
@@ -194,8 +195,11 @@ function pagePanelsDoc(owner: IDisposableOwner, appModel: AppModel, appObj: App)
     if (!pageModel.currentDoc.get()) { return; }
 
     const pageName = gristDoc ? (use(gristDoc.currentPageName) || "") : "";
-    const title = pageName ? t("{{ pageName }} - {{ docName }}", { pageName, docName }) : docName;
-    document.title = `${title}${getPageTitleSuffix(getGristConfig())}`;
+    const title = pageName ? t("{{- pageName }} - {{- docName }}", {
+      pageName: isolate(pageName),
+      docName: isolate(docName),
+    }) : isolate(docName);
+    document.title = `${directionMark()}${title}${getPageTitleSuffix(getGristConfig())}`;
   }));
 
   // Called after either panel is closed, opened, or resized.
