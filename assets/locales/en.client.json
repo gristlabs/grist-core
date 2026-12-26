@@ -3793,5 +3793,8 @@
         "Payroll": "Payroll",
         "Sales": "Sales",
         "Team": "Team"
+    },
+    "AppUI": {
+        "{{- pageName }} - {{- docName }}": "{{- pageName }} - {{- docName }}"
     }
 }
