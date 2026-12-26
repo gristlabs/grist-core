@@ -106,7 +106,8 @@
         "You have **{{left}} of {{limit}}** monthly **API** calls left": "بقي لك **{{left}} من {{limit}}** من طلبات **الواجهة البرمجية** الشهرية",
         "You have **{{left}} of {{limit}}** one time **AI Assistant** credits left": "بقي لك **{{left}} من {{limit}}** من رصيد **المساعد الذكي** الذي يُمنح مرة واحدة",
         "You have **{{limit}}** monthly **API** calls": "لك **{{limit}}** من طلبات **الواجهة البرمجية** الشهرية",
-        "You have **{{limit}}** one time **AI Assistant** credits": "لك **{{limit}}** من رصيد **المساعد الذكي** الذي يُمنح مرة واحدة"
+        "You have **{{limit}}** one time **AI Assistant** credits": "لك **{{limit}}** من رصيد **المساعد الذكي** الذي يُمنح مرة واحدة",
+        "AI Assistant": "المساعد الذكي"
     },
     "AccountWidget": {
         "Add account": "إضافة حساب",
