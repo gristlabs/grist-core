@@ -190,6 +190,48 @@ class TestImportJSON(TestCase):
     self.assertIsNotNone(tables['tables'][0]['column_metadata'][0])
     self.assertEqual(tables['tables'][0]['column_metadata'][0]['type'], 'Text')
 
+  def test_distinct_paths_with_the_same_flattened_name(self):
+    data = [
+      {'id': 'first', 'order': {'id': 'A', 'lines': [{'sku': 'nested'}]}},
+      {'id': 'second', 'order_lines': [{'sku': 'direct'}]},
+      {'id': 'third', 'order': {'id': 'B', 'lines': [{'sku': 'nested again'}]},
+       'order_lines': [{'sku': 'direct again'}]},
+    ]
+    tables = import_json.dumps(data, 'Sales')['tables']
+    self.assertEqual(tables, import_json.dumps(data, 'Sales')['tables'])
+    by_name = {t['table_name']: t for t in tables}
+    self.assertEqual(len(by_name), 4)
+    for name, parent, skus, ids, labels in [
+        ('Sales_order_lines', 'Sales_order', ['nested', 'nested again'], [1, 2], ['A', 'B']),
+        ('Sales_order_lines2', 'Sales', ['direct', 'direct again'], [2, 3], ['second', 'third']),
+    ]:
+      self.assertEqual(by_name[name]['column_metadata'][-1], {'id': parent, 'type': 'Ref:' + parent})
+      self.assertEqual(by_name[name]['table_data'], [skus, ids])
+      parent_labels = by_name[parent]['table_data'][0]
+      self.assertEqual([parent_labels[i-1] for i in by_name[name]['table_data'][-1]], labels)
+
+  def test_colliding_object_references(self):
+    data = {'a': {'b': {'value': 1}}, 'a_b': {'value': 2}}
+    root, nested, first, second = import_json.dumps(data, 'Sales')['tables']
+    self.assertEqual(nested['column_metadata'][0]['type'], 'Ref:' + first['table_name'])
+    self.assertEqual(root['column_metadata'][1]['type'], 'Ref:' + second['table_name'])
+    self.assertEqual(first['table_data'], [[1]])
+    self.assertEqual(second['table_data'], [[2]])
+
+  def test_select_colliding_tables(self):
+    data = {'a': {'b': [1]}, 'a_b': [2]}
+    for name, value in [('Sales_a_b', 1), ('Sales_a_b2', 2)]:
+      result = import_json.dumps(data, 'Sales', {'includes': name, 'excludes': ''})
+      self.assertEqual([t['table_name'] for t in result['tables']], [name])
+      self.assertEqual(result['tables'][0]['table_data'], [[value]])
+    result = import_json.dumps(data, 'Sales', {'includes': '', 'excludes': 'Sales_a_b'})
+    self.assertEqual([t['table_name'] for t in result['tables']], ['Sales', 'Sales_a', 'Sales_a_b2'])
+
+  def test_prefix_filter_without_collisions(self):
+    data = {'items': [1], 'items2': [2]}
+    result = import_json.dumps(data, 'Sales', {'includes': 'Sales_item', 'excludes': ''})
+    self.assertEqual([t['table_name'] for t in result['tables']], ['Sales_items', 'Sales_items2'])
+
   def test_first_unique_key(self):
     self.assertEqual(import_json.first_available_key({'a': 1}, 'a'), 'a2')
     self.assertEqual(import_json.first_available_key({'a': 1}, 'b'), 'b')
