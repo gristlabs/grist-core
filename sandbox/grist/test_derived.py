@@ -112,9 +112,10 @@ class TestDerived(test_engine.EngineTestCase):
       ],
       "calls": {
         "Orders_summary_year": {
-          "group": 2, "amount": 2, "count": 2, "#lookup#": 1
+          "group": 3, "amount": 3, "count": 3, "#lookup#": 1
         },
-        # The helper re-evaluates once more when it creates the brand-new summary group.
+        # The helper re-evaluates once more when it creates the brand-new summary group, and so does
+        # the group that the record leaves.
         "Orders": {"#summary#Orders_summary_year": 2}}
     })
 
@@ -309,10 +310,11 @@ class TestDerived(test_engine.EngineTestCase):
       "stored": out_actions_update.undo[::-1],
       "calls": {
         "Orders_summary_year": {
-          "#lookup#": 1, "group": 1, "amount": 1, "count": 1
+          "#lookup#": 1, "group": 2, "amount": 2, "count": 2
         },
         "Orders": {
-          # The helper re-evaluates once more when it re-creates the summary group on undo.
+          # The helper re-evaluates once more when it re-creates the summary group on undo, and so
+          # does the group that the record leaves.
           "#summary#Orders_summary_year": 2,
         },
       },

@@ -9,6 +9,7 @@ cascade.
 
 import testutil
 import test_engine
+import useractions
 from test_reload_oracle import ReloadOracleMixin, build_fresh_engine
 
 
@@ -166,3 +167,81 @@ class TestSummaryGroups(ReloadOracleMixin, test_engine.EngineTestCase):
       [2,    2,   [2, 3],   2,       5],
       [3,    0,   [4],      1,       4],
     ])
+
+  def _load_orders(self, dashboard_formula):
+    # Orders, summarized by Product, and a formula that looks up the summary rows by their totals.
+    self.load_sample(testutil.parse_test_sample({
+      "SCHEMA": [
+        [1, "Products", [
+          [10, "Name",  "Text",    False, "", "", ""],
+          [11, "Price", "Numeric", False, "", "", ""],
+        ]],
+        [2, "Orders", [
+          [20, "Product", "Text",    False, "", "", ""],
+          [21, "Qty",     "Numeric", False, "", "", ""],
+          [22, "Amount",  "Numeric", True,
+            "Products.lookupOne(Name=$Product).Price * $Qty", "", ""],
+        ]],
+      ],
+      "DATA": {
+        "Products": [["id", "Name", "Price"], [1, "Tea", 10], [2, "Coffee", 25], [3, "Cake", 40]],
+        "Orders": [
+          ["id", "Product", "Qty"],
+          [1, "Tea", 1], [2, "Tea", 2], [3, "Coffee", 1], [4, "Cake", 1],
+        ],
+      },
+    }))
+    self.apply_user_action(["CreateViewSection", 2, 0, "record", [20], None])
+    self.apply_user_action(["AddTable", "Dashboard", [
+      {"id": "Best", "type": "Any", "isFormula": True, "formula": dashboard_formula}]])
+    self.add_record("Dashboard")
+
+  def _amounts(self):
+    td = self.engine.fetch_table("Orders_summary_Product")
+    return dict(zip(td.columns["Product"], td.columns["Amount"]))
+
+  def test_totals_used_in_lookup_when_row_leaves_group(self):
+    """
+    When a row moves to another group, the group it leaves must not count the row's new amount,
+    even if a lookup by the total causes the total to be calculated first.
+    """
+    for formula in (
+      "Orders_summary_Product.lookupOne(order_by='-Amount').Product",
+      "len(Orders_summary_Product.lookupRecords(Amount=10))",
+    ):
+      with self.subTest(formula=formula):
+        self.setUp()
+        self._load_orders(formula)
+        self.assertEqual(self._amounts(), {"Tea": 30, "Coffee": 25, "Cake": 40})
+        self.update_record("Orders", 2, Product="Cake")
+        self.assertEqual(self._amounts(), {"Tea": 10, "Coffee": 25, "Cake": 120})
+        self.assert_reload_consistent("after a row left its group")
+
+  def test_totals_used_in_lookup_when_row_joins_group(self):
+    """
+    Same for the group that a row joins, when another row of that group changes in the same bundle.
+    """
+    for action in (
+      ["UpdateRecord", "Orders", 2, {"Product": "Cake"}],
+      ["AddRecord", "Orders", None, {"Product": "Cake", "Qty": 2}],
+    ):
+      with self.subTest(action=action[0]):
+        self.setUp()
+        self._load_orders("Orders_summary_Product.lookupOne(order_by='-Amount').Product")
+        self.engine.apply_user_actions([useractions.from_repr(a) for a in (
+          ["UpdateRecord", "Orders", 4, {"Qty": 10}], action)])
+        self.assertEqual(self._amounts()["Cake"], 480)
+        self.assert_reload_consistent("after a row joined a group")
+
+  def test_totals_used_for_grouping_another_summary(self):
+    """
+    Same when the total is needed early to find the groups of another summary table.
+    """
+    self._load_orders("len(Orders_summary_Product.lookupRecords(Amount=30))")
+    # "Dashboard" sorts before "Orders", so its summary is updated first.
+    table_ref = self.engine.docmodel.get_table_rec("Dashboard").id
+    col_ref = self.engine.docmodel.get_column_rec("Dashboard", "Best").id
+    self.apply_user_action(["CreateViewSection", table_ref, 0, "record", [col_ref], None])
+    self.update_record("Orders", 2, Product="Cake")
+    self.assertEqual(self._amounts(), {"Tea": 10, "Coffee": 25, "Cake": 120})
+    self.assert_reload_consistent("after a row left its group")
