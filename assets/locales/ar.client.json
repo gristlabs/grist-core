@@ -846,7 +846,10 @@
         "Learn more": "للمزيد",
         "download attachments": "تنزيل المرفقات",
         "Attachments are external and not included in this download. If uploading the document to a separate Grist installation, you will also need to {{downloadLink}} separately. ": "المرفقات خارجية وغير مشمولة في هذا التنزيل. إن رفعت المستند إلى تنصيب غرست آخر، لزمك أيضًا {{downloadLink}} على حدة. ",
-        "If you're planning to upload this document to a Grist installation, you will need the archive in the \".tar\" format to restore attachments. ": "إن كنت تنوي رفع هذا المستند إلى تنصيب غرست، لزمك الأرشيف بصيغة \".tar\" لاسترداد المرفقات. "
+        "If you're planning to upload this document to a Grist installation, you will need the archive in the \".tar\" format to restore attachments. ": "إن كنت تنوي رفع هذا المستند إلى تنصيب غرست، لزمك الأرشيف بصيغة \".tar\" لاسترداد المرفقات. ",
+        "Attachments are external and not included in the copy. You can {{downloadLink}} now, and upload them in the document settings of the copy. {{learnMore}}.": "المرفقات خارجية وغير مشمولة في النسخة. لك {{downloadLink}} الآن، ثم رفعها من إعدادات المستند في النسخة. {{learnMore}}.",
+        "Attachments are external and not included in this download. If you plan to upload the document to Grist, you can {{downloadLink}} now, and upload them in the document settings of the new document. {{learnMore}}.": "المرفقات خارجية وغير مشمولة في هذا التنزيل. إن كنت تنوي رفع المستند إلى غرست، فلك {{downloadLink}} الآن، ثم رفعها من إعدادات المستند الجديد. {{learnMore}}.",
+        "If you're planning to upload this document to Grist, or to restore attachments in a copy of it, you will need the archive in the \".tar\" format. {{learnMore}}.": "لو كنت تنوي رفع هذا المستند إلى غرست، أو استرداد المرفقات في نسخة منه، للزمك الأرشيف بصيغة \".tar\". {{learnMore}}."
     },
     "NotifyUI": {
         "Ask for help": "طلب المساعدة",
@@ -1557,7 +1560,8 @@
         "Row IDs are stable and unique numeric identifiers, used by reference columns to identify records.": "معرِّفات الصفوف معرِّفات رقمية ثابتة وفريدة، تستعملها أعمدة الإحالة للدلالة على السجلات.",
         "To configure your calendar, select columns for start/end dates and event titles. Note each column's type.": "لتهيئة رزنامتك، انتقِ أعمدة تاريخي البداية والنهاية وعناوين الوقائع. وانتبه إلى نوع كل عمود.",
         "Editors can edit structure, so they, like Owners, may bypass table and column access rules and read and change any data in this document. Turn off structure editing in Access Rules to limit them.": "المحررون يستطيعون تحرير البنية، فهم كالمالكين قد يتخطّون قواعد النفاذ إلى الجداول والأعمدة ويقرؤون ويغيّرون أي بيانات في هذا المستند. أوقف تحرير البنية في قواعد النفاذ لتحصرهم.",
-        "This widget is one file of HTML and JavaScript, saved in this document. It reads the rows of the table you pick.": "هذه الودجة ملف واحد من HTML و JavaScript، محفوظ في هذا المستند. تقرأ صفوف الجدول الذي تختاره."
+        "This widget is one file of HTML and JavaScript, saved in this document. It reads the rows of the table you pick.": "هذه الودجة ملف واحد من HTML و JavaScript، محفوظ في هذا المستند. تقرأ صفوف الجدول الذي تختاره.",
+        "Use tables from other documents and keep them in sync.": "استعمل جداول من مستندات أخرى وأبقِها مواكِبة لها."
     },
     "DescriptionConfig": {
         "DESCRIPTION": "الوصف",
@@ -2778,7 +2782,8 @@
         "Shortcut to close the inner left panel": "اختصار لإغلاق الشريط الجانبي الأيمن الداخلي",
         "Shortcut to open the inner left panel": "اختصار لفتح الشريط الجانبي الأيمن الداخلي",
         "Toggle the assistant": "فتح المساعد أو إغلاقه",
-        "Save the code of a custom widget in its editor": "حفظ رماز ودجة تخصيص في محررها"
+        "Save the code of a custom widget in its editor": "حفظ رماز ودجة تخصيص في محررها",
+        "Maximize the active widget": "تكبير الودجة الفعّالة"
     },
     "GridViewMenusDateHelpers": {
         "12-hour format": "صيغة ١٢ ساعة",
@@ -3487,7 +3492,8 @@
         "Connect an AI provider": "ربط مزوِّد ذكاء اصطناعي",
         "Connect email delivery": "ربط إرسال الإيميل",
         "Invite emails": "إيميلات الدعوة",
-        "Use a plan with automations": "استعمال باقة فيها الأتمتة"
+        "Use a plan with automations": "استعمال باقة فيها الأتمتة",
+        "Table syncing": "مواكبة الجداول"
     },
     "VersionFooter": {
         "Compare editions": "مقارنة الإصدارات",
@@ -3759,5 +3765,33 @@
     },
     "errors": {
         "The table '{{tableId}}' is managed by Grist and can't be modified": "الجدول '{{tableId}}' يديره غرست ولا يمكن تعديله"
+    },
+    "AiAssistantSettings": {
+        "AI Assistant": "المساعد الذكي",
+        "Enable the AI Assistant on this site": "تفعيل المساعد الذكي في هذا الموقع",
+        "When off, nobody on this site can use the AI Assistant.": "عند تعطيله، لا يستطيع أحد في هذا الموقع استعمال المساعد الذكي."
+    },
+    "TableSyncCore": {
+        "Available in full Grist.": "متاح في غرست الكامل.",
+        "Enterprise": "المؤسسات",
+        "Learn more": "للمزيد",
+        "Sync tables between documents with full Grist.": "واكِب الجداول بين المستندات بغرست الكامل."
+    },
+    "TableSyncParts": {
+        "Close": "إغلاق",
+        "Cross-document tables": "جداول عابرة للمستندات",
+        "Employees": "الموظفون",
+        "Expense Tracker": "متابعة المصاريف",
+        "HR": "الموارد البشرية",
+        "HR Directory": "دليل الموارد البشرية",
+        "Keep a table in one document and use it in many others. Each copy is read-only and updates when the source changes, so everyone works from the same list.": "أبقِ الجدول في مستند واحد واستعمله في مستندات كثيرة. كل نسخة للقراءة فقط وتترقّى حين يتغيّر المصدر، فيعمل الجميع من القائمة نفسها.",
+        "Keep tables in sync across documents": "إبقاء الجداول مواكِبة بين المستندات",
+        "Learn more": "للمزيد",
+        "Name": "الاسم",
+        "New": "جديد",
+        "Ops": "العمليات",
+        "Payroll": "الرواتب",
+        "Sales": "المبيعات",
+        "Team": "الفريق"
     }
 }
