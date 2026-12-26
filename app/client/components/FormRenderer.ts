@@ -382,7 +382,7 @@ class TextRenderer extends BaseTextRenderer {
       return super.label();
     }
 
-    return labelRow(
+    return css.labelRow(
       super.label(),
       constraintLabel(
         dom.text(use => `(${use(this._counter)} / ${maximumLength})`),
@@ -1109,9 +1109,4 @@ const constraintLabel = styled("span", `
   color: ${theme.text};
   font-size: ${vars.xsmallFontSize};
   margin-left: 8px;
-`);
-
-const labelRow = styled("div", `
-  display: flex;
-  align-items: center;
 `);
