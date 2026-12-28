@@ -55,15 +55,17 @@ function getLearningResources(
     return tutorial.forks?.[0]?.options?.tutorial?.percentComplete ?? 0;
   });
 
-  const resources: LearningResource[] = [
-    {
+  const resources: LearningResource[] = [];
+
+  if (hasHelpCenter) {
+    resources.push({
       title: t("Video Tour"),
       description: t("A 3 minute tour of Grist"),
       icon: () => cssVideoTourPlayButton(cssVideoTourPlayIcon("VideoPlay2")),
       onClick: elem => openVideoTour(elem),
       testId: "video-tour",
-    },
-  ];
+    });
+  }
 
   if (hasTutorial) {
     resources.push({
@@ -104,12 +106,13 @@ interface BuildLearningResourcesOptions {
 }
 
 /**
- * Builds the home page's "Learn Grist" section.
+ * Builds the home page's "Learn Grist" section. Returns null if there is nothing to show in it.
  */
 export function buildLearningResources(
   owner: IDisposableOwner, { homeModel, showIntro }: BuildLearningResourcesOptions,
 ): DomContents {
   const resources = getLearningResources(owner, homeModel);
+  if (resources.length === 0) { return null; }
 
   return [
     buildSectionHead("UseEducate", t("Learn Grist"), reveal(showIntro, 80)),

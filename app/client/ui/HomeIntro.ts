@@ -116,10 +116,10 @@ function buildIntroBody(homeModel: HomeModel, animate: boolean): DomContents {
         animate ? countIntroImpression(homeModel) : null,
         testId("intro-create-section"),
       ),
-      cssLearnSection(
-        dom.create(buildLearningResources, { homeModel, showIntro: animate }),
-        testId("intro-learn-section"),
-      ),
+      dom.create((owner) => {
+        const resources = buildLearningResources(owner, { homeModel, showIntro: animate });
+        return resources && cssLearnSection(resources, testId("intro-learn-section"));
+      }),
     );
   });
 }
