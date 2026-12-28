@@ -1658,9 +1658,7 @@
         "The {{action}} menu command is not available in this browser. You can still {{action}} by using the keyboard shortcut {{shortcut}}.": "{{action}} 菜单命令在此浏览器中不可用。您仍然可以使用键盘快捷键{{shortcut}} 来执行{{action}} 。"
     },
     "GridView": {
-        "Click to insert": "点击插入",
-        "row {{rowNum}} {{colName}}": "第 {{rowNum}} 行，{{colName}} 列",
-        "row {{rowNum}} {{colName}} (new row)": "第 {{rowNum}} 行，{{colName}} 列（新行）"
+        "Click to insert": "点击插入"
     },
     "SearchModel": {
         "Search all pages": "搜索所有页面",
@@ -2400,5 +2398,9 @@
         "You are about to enable this experimental feature: {{experiment}}": "您即将启用此实验性功能：{{experiment}}",
         "{{experiment}} disabled.": "{{experiment}} 已禁用。",
         "{{experiment}} enabled.": "{{experiment}} 已启用。"
+    },
+    "ScreenReaderFormatters": {
+        "row {{rowNum}} {{colName}}": "第 {{rowNum}} 行，{{colName}} 列",
+        "row {{rowNum}} {{colName}} (new row)": "第 {{rowNum}} 行，{{colName}} 列（新行）"
     }
 }

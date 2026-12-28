@@ -4685,19 +4685,35 @@ namespace gristUtils {
    *
    * By default, we verify that the given text is part of the latest announcement.
    */
-  export async function assertScreenReaderAnnouncement(expected: string, mustBeLast: boolean = true) {
+  export async function assertScreenReaderAnnouncement(
+    expected: string,
+    options: { mustBeLast?: boolean, exactMatch?: boolean } = {},
+  ) {
+    const mustBeLast = options.mustBeLast ?? true;
+    const exactMatch = options.exactMatch ?? false;
+    const expectedLower = expected.toLowerCase();
+    let text = "";
     // Announcements are not synchronous, and a busy machine can take well over half a second.
-    await driver.wait(async () => {
-      // We manually get textContent instead of relying on selenium's getText because the text is visually hidden.
-      const text = await driver.executeScript<string>((onlyLast: boolean) => {
-        const el = document.querySelector(onlyLast ?
-          "#screen-reader-announcer div:last-child" :
-          "#screen-reader-announcer",
-        );
-        return (el?.textContent || "").toLowerCase();
-      }, mustBeLast);
-      return text.includes(expected.toLowerCase());
-    }, 2000);
+    try {
+      await driver.wait(async () => {
+        // We manually get textContent instead of relying on selenium's getText because the text is visually hidden.
+        text = await driver.executeScript<string>((onlyLast: boolean) => {
+          const el = document.querySelector(onlyLast ?
+            "#screen-reader-announcer div:last-child" :
+            "#screen-reader-announcer",
+          );
+          return (el?.textContent || "").toLowerCase();
+        }, mustBeLast);
+        if (exactMatch) {
+          // Implementation detail: the ScreenReaderAnnouncer may append a coma to the announced text, ignore it
+          return text === expectedLower || (text.endsWith(",") && text.slice(0, -1) === expectedLower);
+        }
+        return text.includes(expectedLower);
+      }, 2000);
+    } catch (e) {
+      if (!(e instanceof error.TimeoutError)) { throw e; }
+      assert.fail(`Expected announcement ${exactMatch ? "to equal" : "to include"} ${JSON.stringify(expectedLower)}, got ${JSON.stringify(text)}`);
+    }
   }
 
 } // end of namespace gristUtils

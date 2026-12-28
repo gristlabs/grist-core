@@ -9,6 +9,39 @@ const t = makeT("ScreenReaderAnnouncer");
 
 export type Announcements = string | string[] | (() => string | string[]);
 
+const punctuationWords: Record<string, () => string> = {
+  " ": () => t("space"),
+  ",": () => t("comma"),
+  ".": () => t("period"),
+  "?": () => t("question mark"),
+  "!": () => t("exclamation mark"),
+};
+
+/**
+ * Wrap an announcement with spell() so that the screen reader announces it letter by letter.
+ *
+ * Internally, it converts "Hello, @world?" to "h e l l o , comma @ w o r l d , question mark".
+ * It's a rather simple implementation, but it's enough for the main use case of this.
+ * Most characters are already spoken as words by the SR when separated by a space, but we need to
+ * manually handle dots and commas.
+ *
+ * This is added mostly to let users spell codes, coordinates or anything needed, with the dedicated kb shortcut.
+ * Since widget content is announced by our custom announcer, screen reader users can't rely on the integrated spelling
+ * feature of their own SR.
+ */
+export function spell(announcements: Announcements): string {
+  const messages = typeof announcements === "function" ? announcements() : announcements;
+  const text = Array.isArray(messages) ? messages.join(" ") : messages;
+
+  const tokens: string[] = [];
+  for (const char of text) {
+    const punctuationWord = punctuationWords[char];
+    // We add a ", " to make the SR mark a little pause before saying the punctuation word, to prevent confusion.
+    tokens.push(punctuationWord ? `, ${punctuationWord()}` : char.toLowerCase());
+  }
+  return tokens.join(" ");
+}
+
 export class ScreenReaderAnnouncer extends Disposable {
   private readonly _container: HTMLDivElement;
   private _debouncedByKey: Record<string, ReturnType<typeof debounce<(announcements: Announcements) => void>>> = {};

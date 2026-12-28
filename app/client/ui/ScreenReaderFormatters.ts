@@ -10,6 +10,25 @@ import { marked, Token, Tokens } from "marked";
 const t = makeT("ScreenReaderFormatters");
 
 /**
+ * Formats row/column information for screen reader announcement.
+ */
+export function formatContextForScreenReader(
+  terminology: "rows" | "records",
+  rowNum: number,
+  colName: string,
+  isNew: boolean,
+): string {
+  if (terminology === "rows") {
+    return isNew ?
+      t("row {{rowNum}} {{colName}} (new row)", { rowNum, colName }) :
+      t("row {{rowNum}} {{colName}}", { rowNum, colName });
+  }
+  return isNew ?
+    t("record {{rowNum}} {{fieldLabel}} (new record)", { rowNum, fieldLabel: colName }) :
+    t("record {{rowNum}} {{fieldLabel}}", { rowNum, fieldLabel: colName });
+}
+
+/**
  * Formats a cell value for screen reader announcement.
  *
  * Depending on the formatter type and widget used, we vocalize things differently.
@@ -21,16 +40,14 @@ const t = makeT("ScreenReaderFormatters");
  * Note that this specifically returns a string as we can't rely on DOM element semantics when vocalizing content in
  * a aria-live region.
  */
-export function formatForScreenReader(
+export function formatValueForScreenReader(
   field: ViewFieldRec,
   value: any,
   options?: {
     /**
-     * Depending on whether we are in screen reader mode or not, we format things differently.
-     * For example when enabled, we parse Markdown in order to vocalize the content structure,
-     * but don't do it when not enabled to prevent unnecessary costly work on every cursor move.
+     * By default, we don't transform markdown to prevent costly transforms being made without noticing.
      */
-    screenReaderMode?: boolean;
+    transformMarkdown?: boolean;
   },
 ): string {
   const formatter = field.formatter();
@@ -45,7 +62,7 @@ export function formatForScreenReader(
       if (widget === "HyperLink") {
         return formatHyperLink(value);
       }
-      if (widget === "Markdown" && options?.screenReaderMode) {
+      if (widget === "Markdown" && options?.transformMarkdown) {
         return formatMarkdown(value);
       }
       return formatter.formatAny(value);

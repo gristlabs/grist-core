@@ -392,6 +392,15 @@ export default class BaseView extends DisposableWithEvents {
        * This is still needed so that <space> doesn't trigger the `input` command
        * if a subclass doesn't support opening the current record as a card. */
     },
+
+    announceWidgetTitle: function() {
+      this.gristDoc.appModel.screenReaderAnnouncer.announce(() => {
+        if (this.isDisposed()) {
+          return [];
+        }
+        return this.viewSection.titleDef();
+      }, "view-widget-title");
+    },
   };
 
   /**

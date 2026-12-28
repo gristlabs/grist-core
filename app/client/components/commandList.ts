@@ -138,7 +138,13 @@ export type CommandName =
   "createForm" |
   "insertField" |
   "pushUndoAction" |
-  "widgetCreatorSave"
+  "widgetCreatorSave" |
+  "announceCurrentCell" |
+  "announceCurrentValue" |
+  "announceCurrentValueSpelled" |
+  "announceRowHeader" |
+  "announceColumnHeader" |
+  "announceWidgetTitle"
   ;
 
 export interface CommandDef {
@@ -812,4 +818,39 @@ export const groups: CommendGroupDef[] = [{
       desc: () => t("Save the code of a custom widget in its editor"),
     },
   ],
-}];
+}, {
+  group: "Screen reader",
+  commands: [
+    {
+      name: "announceCurrentCell",
+      keys: ["Ctrl+Alt+Shift+C"],
+      desc: () => t("In a table or card widget: announce the active cell or field"),
+    },
+    {
+      name: "announceCurrentValue",
+      keys: ["Ctrl+Alt+Shift+V"],
+      desc: () => t("In a table or card widget: announce the active cell or field content, without position info"),
+    },
+    {
+      name: "announceCurrentValueSpelled",
+      keys: ["Ctrl+Alt+Shift+S"],
+      desc: () => t("In a table or card widget: spell letter by letter the active cell or field content"),
+    },
+    {
+      name: "announceRowHeader",
+      keys: ["Ctrl+Alt+Shift+T"],
+      desc: () => t("In a table or card widget: announce the active row number or active record number"),
+    },
+    {
+      name: "announceColumnHeader",
+      keys: ["Ctrl+Alt+Shift+H"],
+      desc: () => t("In a table or card widget: announce the active column header or active field label"),
+    },
+    {
+      name: "announceWidgetTitle",
+      keys: ["Ctrl+Alt+Shift+W"],
+      desc: () => t("In a widget: announce the active widget title"),
+    },
+  ],
+},
+];

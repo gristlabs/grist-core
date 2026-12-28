@@ -1597,8 +1597,6 @@
     },
     "GridView": {
         "Click to insert": "Klik untuk menyisipkan",
-        "row {{rowNum}} {{colName}}": "baris {{rowNum}} {{colName}}",
-        "row {{rowNum}} {{colName}} (new row)": "baris {{rowNum}} {{colName}} (baris baru)",
         "ID": "ID"
     },
     "WelcomeSitePicker": {
@@ -3313,7 +3311,9 @@
         "heading {{- text}}": "judul {{- text}}",
         "link {{- label}}": "tautan {{- label}}",
         "list: {{- items}}": "daftar: {{- items}}",
-        "{{- text}} (link)": "{{- text}} (tautan)"
+        "{{- text}} (link)": "{{- text}} (tautan)",
+        "row {{rowNum}} {{colName}}": "baris {{rowNum}} {{colName}}",
+        "row {{rowNum}} {{colName}} (new row)": "baris {{rowNum}} {{colName}} (baris baru)"
     },
     "OutgoingRequestsStatus": {
         "Allowed: any host (*)": "Diizinkan: host apa pun (*)",

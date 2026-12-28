@@ -1665,9 +1665,7 @@
     },
     "GridView": {
         "Click to insert": "Click to insert",
-        "ID": "ID",
-        "row {{rowNum}} {{colName}}": "row {{rowNum}} {{colName}}",
-        "row {{rowNum}} {{colName}} (new row)": "row {{rowNum}} {{colName}} (new row)"
+        "ID": "ID"
     },
     "WelcomeSitePicker": {
         "Welcome back": "Welcome back",
@@ -2783,7 +2781,13 @@
         "Shortcut to open the inner left panel": "Shortcut to open the inner left panel",
         "Toggle the assistant": "Toggle the assistant",
         "Save the code of a custom widget in its editor": "Save the code of a custom widget in its editor",
-        "Maximize the active widget": "Maximize the active widget"
+        "Maximize the active widget": "Maximize the active widget",
+        "In a table or card widget: announce the active cell or field": "In a table or card widget: announce the active cell or field",
+        "In a table or card widget: announce the active cell or field content, without position info": "In a table or card widget: announce the active cell or field content, without position info",
+        "In a table or card widget: announce the active column header or active field label": "In a table or card widget: announce the active column header or active field label",
+        "In a table or card widget: announce the active row number or active record number": "In a table or card widget: announce the active row number or active record number",
+        "In a table or card widget: spell letter by letter the active cell or field content": "In a table or card widget: spell letter by letter the active cell or field content",
+        "In a widget: announce the active widget title": "In a widget: announce the active widget title"
     },
     "GridViewMenusDateHelpers": {
         "12-hour format": "12-hour format",
@@ -3399,7 +3403,12 @@
         "Share product telemetry": "Share product telemetry"
     },
     "ScreenReaderAnnouncer": {
-        "Notification: {{notification}}": "Notification: {{notification}}"
+        "Notification: {{notification}}": "Notification: {{notification}}",
+        "comma": "comma",
+        "exclamation mark": "exclamation mark",
+        "period": "period",
+        "question mark": "question mark",
+        "space": "space"
     },
     "ScreenReaderConfig": {
         "Enable screen reader improvements": "Enable screen reader improvements",
@@ -3414,7 +3423,11 @@
         "heading {{- text}}": "heading {{- text}}",
         "link {{- label}}": "link {{- label}}",
         "list: {{- items}}": "list: {{- items}}",
-        "{{- text}} (link)": "{{- text}} (link)"
+        "{{- text}} (link)": "{{- text}} (link)",
+        "record {{rowNum}} {{fieldLabel}}": "record {{rowNum}} {{fieldLabel}}",
+        "record {{rowNum}} {{fieldLabel}} (new record)": "record {{rowNum}} {{fieldLabel}} (new record)",
+        "row {{rowNum}} {{colName}}": "row {{rowNum}} {{colName}}",
+        "row {{rowNum}} {{colName}} (new row)": "row {{rowNum}} {{colName}} (new row)"
     },
     "OutgoingRequestsStatus": {
         "Allowed: any host (*)": "Allowed: any host (*)",
