@@ -392,6 +392,22 @@ function addFormsTests(getCtx: () => TestContext) {
       assert.includeMembers(colIds, ["A", "B", "C"]);
     });
 
+    it("does not let a form-share visitor manage the document", async function() {
+      const { nobody, chimpy } = getCtx();
+      const { serverUrl, docUrl, key } = await setupFormShare({
+        name: "FormsShareForceReload",
+        sectionShareOptions: '{"publish": true, "form": true}',
+        shareOptions: '{"publish": true}',
+      });
+      // A published share resolves to editor access, but maintenance is refused to the public.
+      const asPublic = await axios.post(`${serverUrl}/api/s/${key}/force-reload`, null,
+        { ...nobody, validateStatus: () => true });
+      assert.equal(asPublic.status, 403);
+      // The owner may still reload.
+      const asOwner = await axios.post(`${docUrl}/force-reload`, null, chimpy);
+      assert.equal(asOwner.status, 200);
+    });
+
     it("returns 404 when the form is not published", async function() {
       const { nobody } = getCtx();
       const { serverUrl, sectionId, key } = await setupFormShare({

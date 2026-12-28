@@ -1145,7 +1145,7 @@ export class HomeDBManager implements HomeDBAuth {
         aliases: [],
         access: "editors",  // a share may have view/edit access,
         // need to check at granular level
-        accessIsPublic: false,  // a share's own rules say what it allows
+        accessIsPublic: true,  // access via a share needs no account; its own rules narrow it
       } as any;
 
       return doc;

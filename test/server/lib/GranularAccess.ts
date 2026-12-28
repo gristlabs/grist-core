@@ -4636,6 +4636,15 @@ describe("GranularAccess", function() {
       await assertNoStructureChanges(anon);
     });
 
+    it("denies public users document maintenance, but not collaborators", async function() {
+      // force-reload, flush and assign share one guard (canManage); force-reload stands in here.
+      for (const api of [visitor, anon]) {
+        await assert.isRejected(api.getDocAPI(docId).forceReload(), /public access/);
+      }
+      await assert.isFulfilled(owner.getDocAPI(docId).forceReload());
+      await assert.isFulfilled(editor.getDocAPI(docId).forceReload());
+    });
+
     it("denies public editors changes to structure when sharing is with anon", async function() {
       await owner.updateDocPermissions(docId, {
         users: { "everyone@getgrist.com": null, "anon@getgrist.com": "editors" },

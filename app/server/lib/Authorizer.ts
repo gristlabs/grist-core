@@ -767,6 +767,9 @@ interface AssertAccessOptions {
   // document is held read-only. Defaults to asking for edit access, which is a fair guess
   // for callers that have no more to say.
   writes?: boolean,
+  // Refuse access that comes from public sharing (a public document, or a share link). For
+  // operations that an account with access may perform but a public visitor should not.
+  noPublic?: boolean,
 }
 
 export function assertAccess(
@@ -807,6 +810,12 @@ export function assertAccess(
 
   if (role === "owners" && docAuth.access !== "owners") {
     throw new ErrorWithCode("AUTH_NO_OWNER", "No owner access", details);
+  }
+
+  // Some operations (e.g. document maintenance) make no sense for public users, whose access
+  // comes from public sharing rather than from an account granted access to the document.
+  if (options.noPublic && docAuth.accessIsPublic) {
+    throw new ErrorWithCode("AUTH_NO_EDIT", "Not available with public access", details);
   }
 
   // Writes fail here, with a clear error and no document loaded. Not the real enforcement:

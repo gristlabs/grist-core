@@ -179,9 +179,9 @@ export class DocWorkerApi {
     const canView = expressWrap(this._assertAccess.bind(this, "viewers", {}));
     // check document exists (not soft deleted) and user can edit it
     const canEdit = expressWrap(this._assertAccess.bind(this, "editors", {}));
-    // as canEdit, for operations that leave the document unchanged, such as reloading it.
-    // These stay available while the document is held read-only.
-    const canEditNotWriting = expressWrap(this._assertAccess.bind(this, "editors", { writes: false }));
+    // For document maintenance (e.g. reloading): needs edit access and leaves the document
+    // unchanged, but is refused to public users, who should not manage the document.
+    const canManage = expressWrap(this._assertAccess.bind(this, "editors", { writes: false, noPublic: true }));
     const checkAnonymousCreation = expressWrap(this._checkAnonymousCreation.bind(this));
     // Owner access says nothing about whether an endpoint writes, so owner-only endpoints
     // say which they are. Reads stay available while the document is held read-only.
@@ -896,7 +896,7 @@ export class DocWorkerApi {
 
     // Reload a document forcibly (in fact this closes the doc, it will be automatically
     // reopened on use).
-    this._app.post("/api/docs/:docId/force-reload", canEditNotWriting, async (req, res) => {
+    this._app.post("/api/docs/:docId/force-reload", canManage, async (req, res) => {
       const mreq = req as RequestWithLogin;
       const activeDoc = await this._getActiveDoc(mreq);
       const document = activeDoc.doc || { id: activeDoc.docName };
@@ -991,7 +991,7 @@ export class DocWorkerApi {
       throw new Error("please specify snapshotIds to remove");
     }));
 
-    this._app.post("/api/docs/:docId/flush", canEditNotWriting, throttled(async (req, res) => {
+    this._app.post("/api/docs/:docId/flush", canManage, throttled(async (req, res) => {
       const activeDocPromise = this._getActiveDocIfAvailable(req);
       if (!activeDocPromise) {
         // Only need to flush if doc is actually open.
@@ -1011,7 +1011,7 @@ export class DocWorkerApi {
     // Optionally accepts a `group` query param for updating the document's group prior
     // to (possible) reassignment. A blank string unsets the current group, if any.
     // (Requires a special permit.)
-    this._app.post("/api/docs/:docId/assign", canEditNotWriting, throttled(async (req, res) => {
+    this._app.post("/api/docs/:docId/assign", canManage, throttled(async (req, res) => {
       const docId = getDocId(req);
       const group = optStringParam(req.query.group, "group");
       if (group !== undefined && req.specialPermit?.action === "assign-doc") {
@@ -1805,7 +1805,7 @@ export class DocWorkerApi {
   }
 
   private async _assertAccess(role: "viewers" | "editors" | "owners" | null,
-    options: { allowRemovedOrDisabled?: boolean, writes?: boolean },
+    options: { allowRemovedOrDisabled?: boolean, writes?: boolean, noPublic?: boolean },
     req: Request, res: Response, next: NextFunction) {
     const scope = getDocScope(req);
     const allowRemovedOrDisabled =
@@ -1815,7 +1815,8 @@ export class DocWorkerApi {
       assertAccess(role, docAuth, {
         allowRemoved: allowRemovedOrDisabled,
         allowDisabled: allowRemovedOrDisabled,
-        writes: options.writes });
+        writes: options.writes,
+        noPublic: options.noPublic });
     }
     next();
   }
