@@ -796,7 +796,7 @@ export default class GridView extends BaseView {
   }
 
   protected _isCellValueEmpty(value: CellValue | undefined) {
-    return value === null || value === undefined || value === "" || value === "false";
+    return value === null || value === undefined || value === "";
   }
 
   /**
