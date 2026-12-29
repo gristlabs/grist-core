@@ -1,6 +1,8 @@
+import { addToSort, sortBy } from "app/client/lib/sortUtil";
 import { Sort, VirtualId } from "app/common/SortSpec";
 
 import { assert } from "chai";
+import * as ko from "knockout";
 
 const { flipSort: flipColDirection, parseSortColRefs, reorderSortRefs } = Sort;
 
@@ -191,5 +193,39 @@ describe("sortUtil", function() {
     assert.deepEqual(Sort.flipSort(["2:emptyLast", -1], "-2"), ["-2:emptyLast", -1]);
     assert.deepEqual(Sort.flipSort(["2:emptyLast", -1], "-2:emptyLast"), ["-2:emptyLast", -1]);
     assert.deepEqual(Sort.flipSort(["2:emptyLast", -1], "2:emptyLast"), ["-2:emptyLast", -1]);
+  });
+
+  describe("addToSort", function() {
+    it("should append a column that is not in the sort spec", function() {
+      const spec = ko.observable<Sort.SortSpec>([1]);
+      addToSort(spec, 2, Sort.DESC);
+      assert.deepEqual(spec.peek(), [1, -2]);
+    });
+
+    it("should change the direction of a column already in the sort spec", function() {
+      const spec = ko.observable<Sort.SortSpec>([1, 2]);
+      addToSort(spec, 2, Sort.DESC);
+      assert.deepEqual(spec.peek(), [1, -2]);
+      addToSort(spec, 1, Sort.DESC);
+      assert.deepEqual(spec.peek(), [-1, -2]);
+    });
+
+    it("should keep the sort options of a column already in the sort spec", function() {
+      const spec = ko.observable<Sort.SortSpec>(["1:naturalSort", "2:emptyLast;orderByChoice"]);
+      addToSort(spec, 1, Sort.DESC);
+      assert.deepEqual(spec.peek(), ["-1:naturalSort", "2:emptyLast;orderByChoice"]);
+      addToSort(spec, 2, Sort.DESC);
+      assert.deepEqual(spec.peek(), ["-1:naturalSort", "-2:emptyLast;orderByChoice"]);
+      addToSort(spec, 1, Sort.ASC);
+      assert.deepEqual(spec.peek(), ["1:naturalSort", "-2:emptyLast;orderByChoice"]);
+    });
+  });
+
+  describe("sortBy", function() {
+    it("should keep the sort options and drop the other columns", function() {
+      const spec = ko.observable<Sort.SortSpec>([3, "-1:naturalSort"]);
+      sortBy(spec, 1, Sort.ASC);
+      assert.deepEqual(spec.peek(), ["1:naturalSort"]);
+    });
   });
 });
