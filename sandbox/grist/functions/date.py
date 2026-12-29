@@ -360,6 +360,7 @@ def DAY(date):
 def DAYS(end_date, start_date):
   """
   Returns the number of days between two dates. Same as `(end_date - start_date).days`.
+  A value with no timezone is taken to be in the timezone of the other value.
 
   >>> DAYS("3/15/11","2/1/11")
   42
@@ -367,8 +368,28 @@ def DAYS(end_date, start_date):
   364
   >>> DAYS("2/1/11", "3/15/11")
   -42
+
+  More tests:
+  >>> DAYS(DTIME("3/15/11 10:00"), DATE(2011, 2, 1))
+  42
+  >>> DAYS(DTIME("3/15/11 10:00"), "2/1/11")
+  42
+  >>> DAYS("3/15/11", DTIME("2/1/11 10:00"))
+  41
+  >>> DAYS(DTIME("3/15/11"), datetime.datetime(2011, 2, 1))
+  42
+  >>> DAYS(DTIME("3/15/11 00:30", "Europe/Paris"), "3/14/11")
+  1
+  >>> DAYS(DATE(2011, 3, 14), DTIME("3/13/11 23:30", "Europe/Paris"))
+  0
   """
-  return (_make_datetime(end_date) - _make_datetime(start_date)).days
+  end_date, start_date = _make_datetime(end_date), _make_datetime(start_date)
+  # A value with no timezone is taken to be in the timezone of the other value.
+  if end_date.tzinfo and not start_date.tzinfo:
+    start_date = start_date.replace(tzinfo=end_date.tzinfo)
+  elif start_date.tzinfo and not end_date.tzinfo:
+    end_date = end_date.replace(tzinfo=start_date.tzinfo)
+  return (end_date - start_date).days
 
 
 def EDATE(start_date, months):
@@ -667,14 +688,23 @@ def WEEKNUM(date, return_type=1):
   1
   >>> [WEEKNUM(DATE(2012, 3, 9), t) for t in [1,2,11,12,13,14,15,16,17,21]]
   [10, 11, 11, 11, 11, 11, 11, 10, 10, 10]
+
+  A `datetime` uses the date in its own timezone. Here the clocks change on March 11, 2012.
+  >>> [WEEKNUM(DTIME("2012-03-10 23:30"), t) for t in [1,2,11,12,13,14,15,16,17,21]]
+  [10, 11, 11, 11, 11, 11, 11, 11, 10, 10]
+  >>> [WEEKNUM(DTIME("2012-03-11 03:30"), t) for t in [1,2,11,12,13,14,15,16,17,21]]
+  [11, 11, 11, 11, 11, 11, 11, 11, 11, 10]
+  >>> [WEEKNUM(DTIME("2012-01-01 00:30", "Pacific/Auckland"), t) for t in [1,2,16,21]]
+  [1, 1, 1, 52]
   """
   if return_type == 21:
     return ISOWEEKNUM(date)
   if return_type not in _weekday_type_map:
     raise ValueError("Invalid return type %s" % (return_type,))
   (first, index) = _weekday_type_map[return_type]
-  date = _make_datetime(date)
-  jan1 = datetime.datetime(date.year, 1, 1)
+  # Use the calendar date, in the value's own timezone if it has one.
+  date = _make_datetime(date).date()
+  jan1 = datetime.date(date.year, 1, 1)
   week1_start = jan1 - datetime.timedelta(days=(jan1.weekday() - first) % 7)
   return (date - week1_start).days // 7 + 1
 
@@ -760,6 +790,19 @@ def YEARFRAC(start_date, end_date, basis=0):
   >>> [round(YEARFRAC(DATE(1968, 4, 7), DATE(2011, 2, 14), t), 6) for t in [0, 1, -1, 2, 3, 4]]
   [42.852778, 42.855578, 42.855521, 43.480556, 42.884932, 42.852778]
 
+  A `date` with a `datetime`, or a `datetime` with a timezone with one without, uses their dates.
+  >>> d, dt, naive = DATE(1985, 3, 15), DTIME("2016-02-29 18:00"), datetime.datetime(1985, 3, 15, 6)
+  >>> [round(YEARFRAC(d, dt, t), 6) for t in [0, 1, -1, 2, 3, 4]]
+  [30.955556, 30.959617, 30.961202, 31.411111, 30.980822, 30.955556]
+  >>> [round(YEARFRAC(dt, d, t), 6) for t in [0, 1, -1, 2, 3, 4]]
+  [30.955556, 30.959617, 30.961202, 31.411111, 30.980822, 30.955556]
+  >>> [round(YEARFRAC(naive, dt, t), 6) for t in [0, 1, -1, 2, 3, 4]]
+  [30.955556, 30.959617, 30.961202, 31.411111, 30.980822, 30.955556]
+  >>> [round(YEARFRAC(dt, naive, t), 6) for t in [0, 1, -1, 2, 3, 4]]
+  [30.955556, 30.959617, 30.961202, 31.411111, 30.980822, 30.955556]
+  >>> round(YEARFRAC(DTIME("1985-03-15 18:00"), dt, -1), 6)
+  30.961202
+
   Here we test "basis 1" on leap and non-leap years.
   >>> [round(YEARFRAC(DATE(2015, 1, 1), DATE(2015, 3, 1), t), 6) for t in [1, -1]]
   [0.161644, 0.161644]
@@ -793,6 +836,11 @@ def YEARFRAC(start_date, end_date, basis=0):
   # pylint: disable=too-many-return-statements
   # This function is actually completely crazy. The rules are strange too. We'll follow the logic
   # in http://www.dwheeler.com/yearfrac/excel-ooxml-yearfrac.pdf
+  start_tz, end_tz = getattr(start_date, 'tzinfo', None), getattr(end_date, 'tzinfo', None)
+  if (isinstance(start_date, datetime.datetime) != isinstance(end_date, datetime.datetime) or
+      (start_tz is None) != (end_tz is None)):
+    # A date with a datetime, or a datetime with a timezone with one without: use their dates.
+    start_date, end_date = _make_date(start_date), _make_date(end_date)
   if start_date == end_date:
     return 0.0
   if start_date > end_date:
@@ -841,6 +889,7 @@ def YEARFRAC(start_date, end_date, basis=0):
     # two Jan 1 is always a whole number (not always true in Excel).
     if y1 == y2:
       return _one_year_frac(start_date, end_date)
+    start_date, end_date = _make_date(start_date), _make_date(end_date)
     return (
       + _one_year_frac(start_date, datetime.date(y1 + 1, 1, 1))
       + (y2 - y1 - 1)
