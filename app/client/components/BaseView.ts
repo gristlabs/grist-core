@@ -569,6 +569,8 @@ export default class BaseView extends DisposableWithEvents {
 
   protected filterByThisCellValue() {
     const rowId = this.viewData.getRowId(this.cursor.rowIndex()!);
+    // The add-new row has no values to filter by.
+    if (rowId === "new") { return; }
     const col = this.viewSection.viewFields().peek()[this.cursor.fieldIndex()].column();
     let value = this.tableModel.tableData.getValue(rowId, col.colId.peek())!;
 
