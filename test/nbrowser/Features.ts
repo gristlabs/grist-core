@@ -52,6 +52,32 @@ describe("Features", function() {
     assert.isFalse(await driver.find(".test-dm-templates-page").isDisplayed());
   });
 
+  it("control which learning resources are on the home page", async function() {
+    const getCards = () => driver.findAll(".test-intro-cards > *", card => card.getAttribute("class"));
+    const session = await gu.session().personalSite.user("user3").login({ freshAccount: true, isFirstLogin: false });
+
+    process.env.GRIST_TEMPLATE_ORG = "templates";
+    process.env.GRIST_ONBOARDING_TUTORIAL_DOC_ID = "tutorialDocId";
+    process.env.GRIST_UI_FEATURES = "helpCenter,tutorials";
+    process.env.GRIST_HIDE_UI_ELEMENTS = "templates";
+    await server.restart();
+    await session.loadDocMenu("/", "skipOnboarding");
+    assert.lengthOf(await getCards(), 4);
+    assert.isTrue(await driver.find(".test-intro-video-tour").isDisplayed());
+
+    process.env.GRIST_HIDE_UI_ELEMENTS = "helpCenter,templates";
+    await server.restart();
+    await session.loadDocMenu("/");
+    assert.lengthOf(await getCards(), 1);
+    assert.isTrue(await driver.find(".test-intro-tutorial").isDisplayed());
+
+    process.env.GRIST_HIDE_UI_ELEMENTS = "helpCenter,templates,tutorials";
+    await server.restart();
+    await session.loadDocMenu("/");
+    assert.isTrue(await driver.find(".test-intro-create-section").isDisplayed());
+    assert.isFalse(await driver.find(".test-intro-learn-section").isPresent());
+  });
+
   it("can hide automations with GRIST_HIDE_UI_ELEMENTS", async function() {
     process.env.GRIST_HIDE_UI_ELEMENTS = "automations";
     delete process.env.GRIST_UI_FEATURES;
