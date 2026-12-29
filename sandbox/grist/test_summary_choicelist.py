@@ -4,9 +4,11 @@ Test of Summary tables grouped by ChoiceList columns.
 """
 import logging
 import lookup
+import objtypes
 import summary_helper
 import testutil
 from test_engine import EngineTestCase, Table, Column, test_undo
+from test_reload_oracle import ReloadOracleMixin, build_fresh_engine
 
 log = logging.getLogger(__name__)
 
@@ -428,3 +430,101 @@ class TestSummaryChoiceList(EngineTestCase):
       [11, "bb", "cc", [21], 1],
       [12, "bb", "dd", [21], 1],
     ])
+
+
+class TestSummaryByOtherLists(ReloadOracleMixin, EngineTestCase):
+  """
+  Summary tables grouped by lists that aren't a ChoiceList or RefList column: a formula of type Any
+  that returns the value of a ChoiceList (records are grouped by the whole list), and Attachments.
+  """
+  summary = "Tasks_summary_tagsCopy"
+
+  def _load_tasks(self):
+    self.load_sample(testutil.parse_test_sample({
+      "SCHEMA": [
+        [1, "Tasks", [
+          [10, "tags",     "ChoiceList", False, "",      "", ""],
+          [11, "tagsCopy", "Any",        True,  "$tags", "", ""],
+        ]],
+        [2, "Other", [[20, "note", "Text", False, "", "", ""]]],
+      ],
+      "DATA": {
+        "Tasks": [["id", "tags"], [1, ["a"]], [2, ["a", "b"]], [3, ["a"]], [4, None]],
+        "Other": [["id", "note"]],
+      },
+    }))
+    self.apply_user_action(["CreateViewSection", 1, 0, "record", [11], None])
+
+  def test_group_by_formula(self):
+    self._load_tasks()
+    self.assertTableData(self.summary, cols="subset", data=[
+      ["id", "tagsCopy", "group", "count"],
+      [1, ["a"],      [1, 3], 2],
+      [2, ["a", "b"], [2],    1],
+      [3, [],         [4],    1],
+    ])
+
+    # Move a record to an existing group and another to a new one, and empty a group.
+    self.update_record("Tasks", 2, tags=["L", "a"])
+    out_actions = self.update_record("Tasks", 4, tags=["L", "b"])
+    expected = [
+      ["id", "tagsCopy", "group",   "count"],
+      [1, ["a"],         [1, 2, 3], 3],
+      [4, ["b"],         [4],       1],
+    ]
+    self.assertTableData(self.summary, cols="subset", data=expected)
+    self.assert_reload_consistent("after moving records")
+
+    self.apply_undo_actions(out_actions.undo)
+    self.assert_reload_consistent("after undo")
+    self.update_record("Tasks", 4, tags=["L", "b"])
+    self.assert_reload_consistent("after undo and another change")
+
+  def test_error_stored_as_group(self):
+    """
+    Older versions stored an error for such groups. Documents containing them must remain usable.
+    """
+    self._load_tasks()
+    col = self.engine.tables[self.summary].get_column("tagsCopy")
+    for row_id in (1, 2, 3):
+      col.set(row_id, objtypes.RaisedException(KeyError("Unknown object type code")))
+    self.engine = build_fresh_engine(self.engine)
+
+    self.update_record("Tasks", 1, tags=["L", "b"])
+    self.add_record("Other", note="unrelated")
+    self.assertTableData("Other", data=[["id", "note"], [1, "unrelated"]])
+
+    # The groups with errors are replaced with correct ones.
+    table = self.engine.fetch_table(self.summary)
+    self.assertEqual(sorted(zip(table.columns["tagsCopy"], table.columns["group"])),
+                     [([], [4]), (["a"], [3]), (["a", "b"], [2]), (["b"], [1])])
+    self.assert_reload_consistent("after replacing groups with errors")
+
+  def test_group_by_attachments(self):
+    """
+    Attachments are a list too, but the group-by column of the summary table keeps this type.
+    """
+    self.load_sample(testutil.parse_test_sample({
+      "SCHEMA": [[1, "Tasks", [[10, "files", "Attachments", False, "", "", ""]]]],
+      "DATA": {"Tasks": [["id", "files"], [1, [1, 2]], [2, [1]], [3, None]]},
+    }))
+    self.apply_user_action(["CreateViewSection", 1, 0, "record", [10], None])
+
+    # There is a group for each attachment, and one for records without any.
+    self.assertTableData("Tasks_summary_files", cols="subset", data=[
+      ["id", "files", "group", "count"],
+      [1, [1],        [1, 2],  2],
+      [2, [2],        [1],     1],
+      [3, None,       [3],     1],
+    ])
+
+    out_actions = self.update_record("Tasks", 2, files=None)
+    self.assertTableData("Tasks_summary_files", cols="subset", data=[
+      ["id", "files", "group", "count"],
+      [1, [1],        [1],     1],
+      [2, [2],        [1],     1],
+      [3, None,       [2, 3],  2],
+    ])
+    self.assert_reload_consistent("after removing an attachment")
+    self.apply_undo_actions(out_actions.undo)
+    self.assert_reload_consistent("after undo")

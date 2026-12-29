@@ -2,6 +2,8 @@ import itertools
 
 import column
 import depend
+import objtypes
+import records
 import relation
 import usertypes
 from usertypes import extract_value
@@ -61,19 +63,20 @@ class SummaryHelperMixin():
     self._summary_key_map = None
 
   def _group_key(self, rec):
-    # The group-by tuple for a record. The group-by columns exist on both the source table (whose
-    # records drive _recalc_rec_method) and the summary table (whose records drive the hooks).
-    return tuple(extract_value(getattr(rec, c)) for c in self._groupby_cols)
+    # The group-by tuple for a record of the source table. See also _summary_row_key().
+    return tuple(_to_key_value(getattr(rec, c)) for c in self._groupby_cols)
 
   def _get_summary_key_map(self):
     if self._summary_key_map is None:
-      groupby_col_objs = [self._summary_table.get_column(col_id) for col_id in self._groupby_cols]
-
-      def make_key(row_id):
-        return tuple(extract_value(c.get_cell_value(row_id)) for c in groupby_col_objs)
-
-      self._summary_key_map = {make_key(row_id): row_id for row_id in self._summary_table.row_ids}
+      self._summary_key_map = {
+        self._summary_row_key(row_id): row_id for row_id in self._summary_table.row_ids}
     return self._summary_key_map
+
+  def _summary_row_key(self, row_id):
+    # The group-by tuple for a row of the summary table, equal to _group_key() for the records in
+    # this group. It must not fail: it's used by hooks, which also run when changes are reverted.
+    rec = self._summary_table.get_record(row_id)
+    return tuple(_get_summary_key_value(rec, c) for c in self._groupby_cols)
 
   def _update_references(self, row_id, old_value, new_value, index_new=True):
     # This is called for row_id in the _source_ table (the one containing this helper column),
@@ -90,7 +93,7 @@ class SummaryHelperMixin():
   # row_id refers to rows in the summary table (rather than the source table).
   def _on_summary_after_add(self, row_id):
     if self._summary_key_map is not None:
-      key = self._group_key(self._summary_table.get_record(row_id))
+      key = self._summary_row_key(row_id)
       self._summary_key_map[key] = row_id
 
   def _on_summary_before_remove(self, row_id):
@@ -98,9 +101,42 @@ class SummaryHelperMixin():
     # machinery, but rows sharing a key can still appear, e.g. via an undo of a summary-row
     # removal, after an equivalent group was auto-created.
     if self._summary_key_map is not None:
-      key = self._group_key(self._summary_table.get_record(row_id))
+      key = self._summary_row_key(row_id)
       if self._summary_key_map.get(key) == row_id:
         del self._summary_key_map[key]
+
+
+def _to_key_value(value):
+  """
+  Converts a value of a group-by column to one that can be used in a key and that can be added to
+  the summary table. For a tuple, e.g. the value of a ChoiceList returned by a formula, that's its
+  encoded form. As it is, it would itself be taken for an encoded object, and stored as an error.
+  """
+  value = extract_value(value)
+  return _freeze(objtypes.encode_object(value)) if isinstance(value, tuple) else value
+
+
+def _freeze(value):
+  return tuple(_freeze(v) for v in value) if isinstance(value, (list, tuple)) else value
+
+
+def _get_summary_key_value(summary_rec, col_id):
+  """
+  Returns the value for which _to_key_value() created the given cell of the summary table.
+  """
+  try:
+    value = getattr(summary_rec, col_id)
+  except objtypes.CellError as e:
+    # Older versions could store an error here. The exception isn't equal to any source value, so
+    # no source record stays in this group.
+    return e
+  if isinstance(value, records.RecordSet):
+    # Only an Attachments column has these: unlike RefList, it keeps its type in the summary table.
+    # Each group is for a single attachment, or for none (then the source value is 0).
+    row_ids = tuple(value._row_ids)
+    return row_ids[0] if len(row_ids) == 1 else (row_ids or 0)
+  # A tuple added to the summary table is stored as a list.
+  return _to_key_value(tuple(value) if isinstance(value, list) else value)
 
 
 class _SummaryGroupRelation(relation.Relation):
@@ -166,7 +202,7 @@ class SummaryHelperListColumn(SummaryHelperMixin, column.ReferenceListColumn):
             lookup_value = {0}
       else:
         lookup_value = [lookup_value]
-      lookup_values.append([extract_value(v) for v in lookup_value])
+      lookup_values.append([_to_key_value(v) for v in lookup_value])
     return sorted(itertools.product(*lookup_values))
 
   def _recalc_rec_method(self, rec, table):  # pylint: disable=unused-argument
