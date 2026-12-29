@@ -1,5 +1,5 @@
 import { UserAPI } from "app/common/UserAPI";
-import { DocWorkerMap, getDocWorkerMap } from "app/gen-server/lib/DocWorkerMap";
+import { CLAIM_SCRIPT, DocWorkerMap, FREE_SCRIPT, getDocWorkerMap } from "app/gen-server/lib/DocWorkerMap";
 import { Deps } from "app/server/lib/DocWorkerLoadTracker";
 import { DocStatus, DocWorkerInfo, IDocWorkerMap } from "app/server/lib/DocWorkerMap";
 import { FlexServer } from "app/server/lib/FlexServer";
@@ -88,6 +88,143 @@ describe("DocWorkerMap", function() {
           // Assignment is gone away
           w = await workers.getDocWorker("a-doc");
           assert.equal(w, null);
+        });
+
+        it("assigns a document to exactly one worker under concurrency", async function() {
+          const workers = new DocWorkerMap([cli]);
+          for (const id of ["w1", "w2", "w3", "w4"]) {
+            await workers.addWorker({ id, internalUrl: id, publicUrl: id });
+            await workers.setWorkerAvailability(id, true);
+          }
+
+          const results = await Promise.all(
+            Array.from({ length: 8 }, () => workers.assignDocWorker("contended-doc")));
+          const chosen = new Set(results.map(r => r.docWorker.id));
+          assert.equal(chosen.size, 1, `expected a single winner, got ${[...chosen]}`);
+
+          const stored = await workers.getDocWorker("contended-doc");
+          assert.equal(stored?.docWorker.id, [...chosen][0]);
+          assert.deepEqual(await cli.smembersAsync(`worker-${stored?.docWorker.id}-docs`), ["contended-doc"]);
+        });
+
+        it("refuses to claim a document for a worker that is gone", async function() {
+          const workers = new DocWorkerMap([cli]);
+          await workers.addWorker({ id: "w1", internalUrl: "i", publicUrl: "p" });
+          await cli.delAsync("worker-w1");
+
+          const claim = await cli.evalAsync(CLAIM_SCRIPT, 4,
+            "doc-a-doc", "doc-a-doc-checksum", "worker-w1-docs", "worker-w1",
+            JSON.stringify({ id: "w1" }), "a-doc", 60);
+
+          assert.deepEqual(claim, [-1]);
+          assert.isNull(await workers.getDocWorker("a-doc"));
+          assert.deepEqual(await cli.smembersAsync("worker-w1-docs"), []);
+        });
+
+        it("retries on another worker when the chosen one disappears", async function() {
+          const workers = new DocWorkerMap([cli]);
+          for (const id of ["w1", "w2"]) {
+            await workers.addWorker({ id, internalUrl: id, publicUrl: id });
+            await workers.setWorkerAvailability(id, true);
+          }
+          await cli.delAsync("worker-w1");
+
+          const bySet = sinon.stub(cli, "srandmemberAsync");
+          bySet.onFirstCall().resolves("w1");
+          bySet.onSecondCall().resolves("w2");
+          const byLoad = sinon.stub(Math, "random");
+          byLoad.onFirstCall().returns(0.1);
+          byLoad.onSecondCall().returns(0.9);
+          try {
+            const status = await workers.assignDocWorker("a-doc");
+            assert.equal(status.docWorker.id, "w2");
+          } finally {
+            bySet.restore();
+            byLoad.restore();
+          }
+
+          assert.deepEqual(await cli.smembersAsync("worker-w1-docs"), []);
+          assert.deepEqual(await cli.smembersAsync("worker-w2-docs"), ["a-doc"]);
+        });
+
+        it("ignores a claim left by a worker that is gone", async function() {
+          const workers = new DocWorkerMap([cli]);
+          for (const id of ["w1", "w2"]) {
+            await workers.addWorker({ id, internalUrl: id, publicUrl: id });
+            await workers.setWorkerAvailability(id, true);
+          }
+          await workers.assignDocWorker("stale-doc", "w1");
+          await cli.delAsync("worker-w1");
+
+          assert.isNull(await workers.getDocWorker("stale-doc"));
+          const reassigned = await workers.assignDocWorker("stale-doc", "w2");
+          assert.equal(reassigned.docWorker.id, "w2");
+          assert.equal((await workers.getDocWorker("stale-doc"))?.docWorker.id, "w2");
+        });
+
+        it("ignores a claim left by a previous incarnation of a worker", async function() {
+          const workers = new DocWorkerMap([cli]);
+          const worker = { id: "w1", internalUrl: "i", publicUrl: "p" };
+          await workers.addWorker({ ...worker, incarnation: "first" });
+          await workers.setWorkerAvailability("w1", true);
+          const first = await workers.assignDocWorker("restarted-doc", "w1");
+          assert.equal(first.docWorker.incarnation, "first");
+
+          await workers.addWorker({ ...worker, incarnation: "second" });
+          await workers.setWorkerAvailability("w1", true);
+          assert.isNull(await workers.getDocWorker("restarted-doc"));
+
+          const second = await workers.assignDocWorker("restarted-doc", "w1");
+          assert.equal(second.docWorker.incarnation, "second");
+          assert.equal((await workers.getDocWorker("restarted-doc"))?.docWorker.incarnation, "second");
+        });
+
+        it("only frees documents still assigned to the retired incarnation", async function() {
+          const docs = {
+            old: { docWorker: { id: "w1", incarnation: "old" }, isActive: true },
+            new: { docWorker: { id: "w1", incarnation: "new" }, isActive: true },
+            other: { docWorker: { id: "w2", incarnation: "old" }, isActive: true },
+          };
+          for (const [docId, status] of Object.entries(docs)) {
+            await cli.hmsetAsync(`doc-${docId}`, {
+              docWorker: JSON.stringify(status.docWorker),
+              isActive: JSON.stringify(status.isActive),
+            });
+          }
+          const freed = await cli.evalAsync(FREE_SCRIPT, 3,
+            "doc-old", "doc-new", "doc-other", "w1", "old");
+          assert.equal(freed, 1);
+          assert.equal(await cli.existsAsync("doc-old"), 0);
+          assert.equal(await cli.existsAsync("doc-new"), 1);
+          assert.equal(await cli.existsAsync("doc-other"), 1);
+        });
+
+        it("leaves a document that has moved to another worker", async function() {
+          const workers = new DocWorkerMap([cli]);
+          for (const id of ["w1", "w2"]) {
+            await workers.addWorker({ id, internalUrl: id, publicUrl: id });
+            await workers.setWorkerAvailability(id, true);
+          }
+          await workers.assignDocWorker("moved-doc", "w2");
+          await cli.saddAsync("worker-w1-docs", "moved-doc");
+
+          assert.equal(await workers.removeWorker("w1"), 0);
+          assert.equal((await workers.getDocWorker("moved-doc"))?.docWorker.id, "w2");
+        });
+
+        it("clears a removed worker's documents", async function() {
+          const workers = new DocWorkerMap([cli]);
+          await workers.addWorker({ id: "gone", internalUrl: "i", publicUrl: "p" });
+          await workers.setWorkerAvailability("gone", true);
+          await workers.assignDocWorker("d1");
+          await workers.assignDocWorker("d2");
+          assert.isOk(await workers.getDocWorker("d1"));
+
+          assert.equal(await workers.removeWorker("gone"), 2);
+
+          assert.equal(await workers.getDocWorker("d1"), null);
+          assert.equal(await workers.getDocWorker("d2"), null);
+          assert.equal(await workers.getRegisteredWorkerCount(), 0);
         });
 
         it("can release assignments", async function() {
