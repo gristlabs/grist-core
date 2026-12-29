@@ -440,7 +440,7 @@ export class GristDocImpl extends DisposableWithEvents implements GristDoc {
 
     // Grainjs observable reflecting the name of the current document page.
     this.currentPageName = Computed.create(this, this.activeViewId,
-      (use, docPage) => typeof docPage === "number" ? use(this.viewModel.name) : docPage);
+      (use, docPage) => typeof docPage === "number" ? use(this.viewModel.nameDef) : docPage);
 
     // Whenever the active viewModel is deleted, switch to the default view.
     this.autoDispose(this.viewModel._isDeleted.subscribe((isDeleted) => {

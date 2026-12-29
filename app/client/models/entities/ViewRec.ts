@@ -1,7 +1,7 @@
 import { KoArray } from "app/client/lib/koArray";
 import * as koUtil from "app/client/lib/koUtil";
 import { DocModel, IRowModel, PageRec, recordSet, refRecord } from "app/client/models/DocModel";
-import { TabBarRec, ViewSectionRec } from "app/client/models/DocModel";
+import { TabBarRec, TableRec, ViewSectionRec } from "app/client/models/DocModel";
 import * as modelUtil from "app/client/models/modelUtil";
 import { BoxSpec } from "app/common/BoxSpec";
 
@@ -39,9 +39,41 @@ export interface ViewRec extends IRowModel<"_grist_Views"> {
   _isActiveSectionGone: ko.Computed<boolean>;
 
   page: ko.Computed<PageRec | null>;
+
+  // The name to show for this page. A page created along with an unnamed table is stored under
+  // that table's identifier (e.g. "Table1"); it is shown under the table's default name instead,
+  // which is in the user's language.
+  nameDef: ko.Computed<string>;
+
+  // The table this page was created with, if any.
+  ownTable: ko.Computed<TableRec | null>;
+  // True when this page was created with a table and has since been given a name of its own.
+  hasOwnName: ko.Computed<boolean>;
+  // Takes the page's own name away: it is named after its table again, and renamed with it.
+  clearName: () => Promise<void>;
 }
 
 export function createViewRec(this: ViewRec, docModel: DocModel): void {
+  this.nameDef = this.autoDispose(ko.pureComputed(() => {
+    const name = this.name();
+    const table = docModel.allTables.all().find(tb => tb.tableId() === name);
+    return table && !table.tableName() ? table.tableNameDef() : name;
+  }));
+
+  this.ownTable = this.autoDispose(ko.pureComputed(() =>
+    docModel.allTables.all().find(tb => tb.primaryViewId() === this.id()) || null));
+  this.hasOwnName = this.autoDispose(ko.pureComputed(() => {
+    const table = this.ownTable();
+    return Boolean(table) && this.name() !== (table!.tableName() || table!.tableId());
+  }));
+  this.clearName = async () => {
+    const table = this.ownTable.peek();
+    if (table) {
+      // A page stored under its table's name (or identifier, when the table has no name) follows it.
+      await this.name.saveOnly(table.tableName.peek() || table.tableId.peek());
+    }
+  };
+
   this.viewSections = recordSet(this, docModel.viewSections, "parentId");
   this.tabBarItem = recordSet(this, docModel.tabBar, "viewRef");
 

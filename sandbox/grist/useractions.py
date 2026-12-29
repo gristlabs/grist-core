@@ -937,6 +937,8 @@ class UserActions(object):
     if 'title' in col_values:
       rename_table_recs = []
       rename_names = []
+      # Views named after a table whose name is being cleared: (table, views) pairs.
+      cleared_name_views = []
       for i, rec, values in self._bulk_action_iter(table_id, row_ids, col_values):
         if rec.isRaw:
           rename_table_recs.append(rec.tableRef)
@@ -953,10 +955,17 @@ class UserActions(object):
           # Filter them by the old table name (which may be empty - than by tableId)
           related_views = [v for v in views if v.name == (rec.title or rec.tableRef.tableId)]
           # Update the views immediately
-          if related_views:
+          if related_views and not values['title']:
+            # The table's name is being cleared. A page can't have an empty name (it would be
+            # hidden): it takes the table's new identifier, once that is known.
+            cleared_name_views.append((rec.tableRef, related_views))
+          elif related_views:
             self._docmodel.update(related_views, name=[values['title']] * len(related_views))
 
       self._docmodel.update(rename_table_recs, tableId=rename_names)
+
+      for table_rec, related_views in cleared_name_views:
+        self._docmodel.update(related_views, name=[table_rec.tableId] * len(related_views))
 
     self.doBulkUpdateRecord(table_id, row_ids, col_values)
 

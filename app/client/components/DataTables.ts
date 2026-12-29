@@ -5,6 +5,7 @@ import { ariaDisabled, makeTestId } from "app/client/lib/domUtils";
 import { makeT } from "app/client/lib/localization";
 import { setTestState } from "app/client/lib/testState";
 import { TableRec } from "app/client/models/DocModel";
+import { reportError } from "app/client/models/errors";
 import { docListHeader, docMenuTrigger } from "app/client/ui/DocMenuCss";
 import { duplicateTable, DuplicateTableResponse } from "app/client/ui/DuplicateTable";
 import {
@@ -195,6 +196,15 @@ export class DataTables extends Disposable {
         t("Rename table"),
         ariaDisabled(use => use(isReadonly) || use(table.disableRenameTable)),
         testId("menu-rename-table"),
+      ),
+      menuItem(
+        () => { table.clearName().catch(reportError); },
+        // Translators: the wording need not say "clear" or "remove"; it may express that the table
+        // is left without a name of its own. The table is then shown under its default name.
+        t("Clear table name"),
+        ariaDisabled(use => use(isReadonly) || use(table.disableRenameTable) ||
+          use(table.summarySourceTable) !== 0 || use(table.hasDefaultName)),
+        testId("menu-clear-table-name"),
       ),
       menuItem(
         () => this._duplicateTable(table),

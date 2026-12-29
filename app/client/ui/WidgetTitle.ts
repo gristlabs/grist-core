@@ -5,7 +5,7 @@ import { ViewSectionRec } from "app/client/models/entities/ViewSectionRec";
 import { autoGrow } from "app/client/ui/forms";
 import { cssInput, cssLabel, cssRenamePopup, cssTextArea } from "app/client/ui/RenamePopupStyles";
 import { descriptionInfoTooltip, hoverTooltip } from "app/client/ui/tooltips";
-import { basicButton, cssButton, primaryButton } from "app/client/ui2018/buttons";
+import { basicButton, cssButton, primaryButton, textButton } from "app/client/ui2018/buttons";
 import { theme } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { menuCssClass } from "app/client/ui2018/menus";
@@ -188,6 +188,15 @@ function buildRenameTitlePopup(ctrl: IOpenController, vs: ViewSectionRec, option
     }
   };
 
+  // A table with a name of its own can go back to having none: it is then shown under its default
+  // name, as a table that was never named.
+  const canClearTableName = !isSummary && !disableRename && !tableRec.hasDefaultName.peek();
+  const clearTableName = async () => {
+    cancelled = true;
+    close();
+    await tableRec.clearName();
+  };
+
   const saveWidgetTitle = async () => {
     if (isTitleLocked) { return; }
     const newTitle = inputWidgetTitle.get()?.trim() ?? "";
@@ -308,6 +317,15 @@ function buildRenameTitlePopup(ctrl: IOpenController, vs: ViewSectionRec, option
         testId("table-name-input"),
         commandGroup.attach(),
       ),
+      canClearTableName ? cssClearName(
+        // Translators: the wording need not say "clear" or "remove"; it may express that the table
+        // is left without a name of its own.
+        textButton(t("Clear name"),
+          dom.on("click", () => { clearTableName().catch(reportError); }),
+          testId("clear-table-name"),
+        ),
+        cssClearNameHint(t("The table will show its default name.")),
+      ) : null,
     ]),
     dom.maybe(!options.widgetNameHidden, () => [
       cssLabel(t("WIDGET TITLE")),
@@ -386,6 +404,19 @@ const cssTitle = styled("div", `
     min-width: 48px;
     min-height: 23px;
   }
+`);
+
+const cssClearName = styled("div", `
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  margin-top: 4px;
+`);
+
+const cssClearNameHint = styled("span", `
+  color: ${theme.lightText};
+  font-size: smaller;
 `);
 
 const cssButtons = styled("div", `

@@ -17,6 +17,9 @@ const testId = makeTestId("test-docpage-");
 
 export interface PageOptions {
   onRename: (name: string) => Promise<void>;
+  // Takes away a name given to the page, when it has a table to be named after.
+  onClearName?: () => Promise<void>;
+  canClearName?: Observable<boolean>;
   onRemove: () => void;
   onDuplicate: () => void;
   isRemoveDisabled: () => boolean;
@@ -61,6 +64,14 @@ export function buildPageDom(name: Observable<string>, options: PageOptions, ...
       ariaDisabled(isReadonly),
       testId("rename"),
     ),
+    options.onClearName ? menuItemAsync(
+      options.onClearName,
+      // Translators: the wording need not say "clear" or "remove"; it may express that the page is
+      // left without a name of its own. The page is then shown under its table's name.
+      t("Clear name"),
+      ariaDisabled(use => use(isReadonly) || !(options.canClearName && use(options.canClearName))),
+      testId("clear-name"),
+    ) : null,
     menuItem(
       onRemove,
       t("Remove"),
