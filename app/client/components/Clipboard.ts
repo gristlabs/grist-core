@@ -452,18 +452,31 @@ async function getFilesFromClipboardItems(clipboardItems: ClipboardItem[]): Prom
 }
 
 function showUnavailableMenuCommandModal(action: "cut" | "copy" | "paste") {
-  let keys;
+  const shortcut = (keys: string) => ShortcutKey(ShortcutKeyContent(getHumanKey(keys, isMac)));
+  let explanation;
   switch (action) {
     case "cut": {
-      keys = "Mod+X";
+      explanation = t(
+        "The cut menu command is not available in this browser. You can still cut \
+by using the keyboard shortcut {{shortcut}}.",
+        { shortcut: shortcut("Mod+X") },
+      );
       break;
     }
     case "copy": {
-      keys = "Mod+C";
+      explanation = t(
+        "The copy menu command is not available in this browser. You can still copy \
+by using the keyboard shortcut {{shortcut}}.",
+        { shortcut: shortcut("Mod+C") },
+      );
       break;
     }
     case "paste": {
-      keys = "Mod+V";
+      explanation = t(
+        "The paste menu command is not available in this browser. You can still paste \
+by using the keyboard shortcut {{shortcut}}.",
+        { shortcut: shortcut("Mod+V") },
+      );
       break;
     }
     default: {
@@ -476,16 +489,7 @@ function showUnavailableMenuCommandModal(action: "cut" | "copy" | "paste") {
     t("Got it"),
     () => {},
     {
-      explanation: cssModalContent(
-        t(
-          "The {{action}} menu command is not available in this browser. You can still {{action}} \
-by using the keyboard shortcut {{shortcut}}.",
-          {
-            action,
-            shortcut: ShortcutKey(ShortcutKeyContent(getHumanKey(keys, isMac))),
-          },
-        ),
-      ),
+      explanation: cssModalContent(explanation),
       hideCancel: true,
     },
   );
