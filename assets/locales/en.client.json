@@ -112,7 +112,14 @@
         "You have **{{left}} of {{limit}}** monthly **API** calls left": "You have **{{left}} of {{limit}}** monthly **API** calls left",
         "You have **{{left}} of {{limit}}** one time **AI Assistant** credits left": "You have **{{left}} of {{limit}}** one time **AI Assistant** credits left",
         "You have **{{limit}}** monthly **API** calls": "You have **{{limit}}** monthly **API** calls",
-        "You have **{{limit}}** one time **AI Assistant** credits": "You have **{{limit}}** one time **AI Assistant** credits"
+        "You have **{{limit}}** one time **AI Assistant** credits": "You have **{{limit}}** one time **AI Assistant** credits",
+        "Sessions": "Sessions",
+        "Sign out": "Sign out",
+        "Sign out everywhere else": "Sign out everywhere else",
+        "Sign out everywhere else?": "Sign out everywhere else?",
+        "Sign out of this Grist installation on all your other browsers and devices.": "Sign out of this Grist installation on all your other browsers and devices.",
+        "Signed out everywhere else": "Signed out everywhere else",
+        "You will stay signed in here. Any other browser signed in to this account will be signed out of all its accounts.": "You will stay signed in here. Any other browser signed in to this account will be signed out of all its accounts."
     },
     "AccountWidget": {
         "Access Details": "Access Details",
