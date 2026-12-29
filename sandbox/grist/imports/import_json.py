@@ -125,7 +125,7 @@ def dumps(data, name = "", parse_options = DEFAULT_PARSE_OPTIONS):
     # put simple record into a list
     data = [data]
   for val in data:
-    tables.add_row(name, val)
+    tables.add_row((name,), val)
   return {
     'tables': tables.dumps(),
     'parseOptions': parse_options
@@ -140,6 +140,9 @@ class Tables(object):
 
   def __init__(self, parse_options):
     self._tables = OrderedDict()
+    self._table_names = {}
+    self._used_names = set()
+    self._aliases = {}
     self._includes_opt = list(filter(None, parse_options['includes'].split(';')))
     self._excludes_opt = list(filter(None, parse_options['excludes'].split(';')))
 
@@ -148,13 +151,23 @@ class Tables(object):
     " Dumps tables in jgrist format "
     return [_dump_table(name, rows) for name, rows in self._tables.items()]
 
-  def add_row(self, table, value, parent = None):
+  def add_row(self, path, value, parent = None):
     """
-    Adds a row to `table` and fill it with the content of value, then
+    Adds a row at `path` and fills it with the content of value, then
     returns a Ref object pointing to this row. Returns None if the row
     was excluded. Calls itself recursively to add nested object and
     lists.
     """
+    # The keys ('a', 'b') and ('a_b',) flatten to the same name. Allocate
+    # names before filtering so a filtered import uses the same references.
+    if path not in self._table_names:
+      base = self._table_names[path[:-1]] + '_' + path[-1] if len(path) > 1 else path[0]
+      name = first_available_key(self._used_names, base)
+      self._table_names[path] = name
+      self._used_names.add(name)
+      if name != base:
+        self._aliases.setdefault(base, []).append(name)
+    table = self._table_names[path]
     row = None
     if self._is_included(table):
       rows = self._tables.setdefault(table, [])
@@ -165,12 +178,12 @@ class Tables(object):
     value = _dictify(value)
     for (k, val) in sorted(value.items()):
       if isinstance(val, dict):
-        val = self.add_row(table + '_' + k, val)
+        val = self.add_row(path + (k,), val)
         if row and val:
           row.values[k] = val.ref
       elif isinstance(val, list):
         for list_val in val:
-          self.add_row(table + '_' + k, list_val, row)
+          self.add_row(path + (k,), list_val, row)
       else:
         if row and self._is_included(table + '_' + k):
           row.values[k] = val
@@ -178,9 +191,19 @@ class Tables(object):
 
 
   def _is_included(self, property_path):
-    is_included = (any(property_path.startswith(inc) for inc in self._includes_opt)
+    if not self._includes_opt and not self._excludes_opt:
+      return True
+
+    def matches(name):
+      # Keep prefix filters, but don't let a request for a table also select
+      # another table (and its children) given a numeric suffix on collision.
+      return property_path.startswith(name) and not any(
+        property_path == alias or property_path.startswith(alias + '_')
+        for alias in self._aliases.get(name, ()))
+
+    is_included = (any(matches(inc) for inc in self._includes_opt)
                    if self._includes_opt else True)
-    is_excluded = (any(property_path.startswith(exc) for exc in self._excludes_opt)
+    is_excluded = (any(matches(exc) for exc in self._excludes_opt)
                    if self._excludes_opt else False)
     return is_included and not is_excluded
 
