@@ -1360,6 +1360,25 @@ describe("GridViewNewColumnMenu", function() {
           await gu.undo(4);
         }
       });
+
+      it("should not treat blank references as duplicates", async function() {
+        const revert = await gu.begin();
+        await gu.sendActions([
+          ["AddTable", "People", [{ id: "Name", type: "Text" }]],
+          ["BulkAddRecord", "People", [1, 2], { Name: ["Alice", "Bob"] }],
+          ["AddVisibleColumn", "Table1", "Owner", { type: "Ref:People", isFormula: false }],
+          ["BulkAddRecord", "Table1", [null, null, null, null, null], { Owner: [1, 1, 2, 0, 0] }],
+        ]);
+        await clickAddColumn();
+        await driver.findWait(".test-new-columns-menu-shortcuts-duplicates", STANDARD_WAITING_TIME).mouseMove();
+        await driver.findContentWait(".test-searchable-menu li", "Owner", 500).click();
+        await gu.waitForServer();
+
+        const { Owner, Duplicate_in_Owner } = await api.getDocAPI(docId).getRows("Table1");
+        assert.deepEqual(Owner, [1, 1, 2, 0, 0]);
+        assert.deepEqual(Duplicate_in_Owner, [true, true, false, false, false]);
+        await revert();
+      });
     });
 
     describe("UUID", function() {
