@@ -825,17 +825,17 @@ export default class GridView extends BaseView {
     const pasteWidth = pasteData.length;
     // figure out the size of the paste area
     const outputHeight = Math.max(gutil.roundDownToMultiple(this.cellSelector.rowCount(), pasteHeight), pasteHeight);
+    const leftIndex = this.cellSelector.colLower();
     const outputWidth = Math.min(
       Math.max(gutil.roundDownToMultiple(this.cellSelector.colCount(), pasteWidth), pasteWidth),
       // We will add more rows, but not more columns.
-      this.viewSection.viewFields().peekLength,
+      this.viewSection.viewFields().peekLength - leftIndex,
     );
     // get the row ids that cover the paste
     const topIndex = this.cellSelector.rowLower();
     const updateRowIndices = _.range(topIndex, topIndex + outputHeight);
     const updateRowIds = updateRowIndices.map(r => this.viewData.getRowId(r));
     // get the col ids that cover the paste
-    const leftIndex = this.cellSelector.colLower();
     const updateColIndices = _.range(leftIndex, leftIndex + outputWidth);
 
     pasteData = growPasteDataMatrix(pasteData, updateColIndices.length, updateRowIds.length);
