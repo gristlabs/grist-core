@@ -259,6 +259,13 @@ function addColumnsTests(getCtx: () => TestContext) {
         });
       });
 
+      it("should save description and untieColIdFromLabel of new columns", async function() {
+        const fields = { ...COLUMN_TO_ADD.fields, description: "About Foo", untieColIdFromLabel: true };
+        await checkPut([{ id: "Foo", fields }], {}, {
+          A: {}, B: {}, C: {}, Foo: fields,
+        });
+      });
+
       it("should update existing columns and create new ones", async function() {
         await checkPut([COLUMN_TO_ADD, COLUMN_TO_UPDATE], {}, {
           NewA: { type: "Numeric", label: "A" }, B: {}, C: {}, Foo: COLUMN_TO_ADD.fields,

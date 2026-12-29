@@ -49,6 +49,10 @@ _unmodifiable_col_fields = {'colId', 'id', 'parentId'}
 # Fields of _grist_Tables_column table that are inherited by group-by columns from their source.
 _inherited_groupby_col_fields = {'colId', 'widgetOptions', 'label', 'untieColIdFromLabel'}
 
+# Fields of _grist_Tables_column table to save for a new column only when given, with the defaults
+# to use for other columns added in the same action.
+_optional_new_col_fields = {'description': '', 'untieColIdFromLabel': False}
+
 # Fields of _grist_Tables_column table that are inherited by summary formula columns from source.
 _inherited_summary_col_fields = {'colId', 'label'}
 
@@ -1747,6 +1751,9 @@ class UserActions(object):
       values['recalcWhen'] = col_info['recalcWhen']
     if 'recalcDeps' in col_info:
       values['recalcDeps'] = col_info['recalcDeps']
+    for field in _optional_new_col_fields:
+      if field in col_info:
+        values[field] = col_info[field]
     visible_col = col_info.get('visibleCol', 0)
     if visible_col:
       values['visibleCol'] = visible_col
@@ -2256,6 +2263,11 @@ class UserActions(object):
     self._do_doc_action(actions.AddTable(table_id, clean_colinfo))
 
     # Update the meta tables.
+    optional_col_values = {
+      field: [c.get(field, default) for c in columns]
+      for field, default in _optional_new_col_fields.items()
+      if any(field in c for c in columns)
+    }
     extra = {'summarySourceTable': summarySourceTableRef} if summarySourceTableRef else {}
     table_rec = self._docmodel.add(self._docmodel.tables, tableId=table_id, primaryViewId=0,
                                    **extra)[0]
@@ -2266,7 +2278,8 @@ class UserActions(object):
       isFormula     = [c['isFormula'] for c in clean_colinfo],
       formula       = [c['formula'] for c in clean_colinfo],
       label         = [c.get('label', col_id) for (c, col_id) in zip(columns, col_ids)],
-      widgetOptions = [c.get('widgetOptions', '') for c in columns])
+      widgetOptions = [c.get('widgetOptions', '') for c in columns],
+      **optional_col_values)
 
     result = {
       "id": table_rec.id,

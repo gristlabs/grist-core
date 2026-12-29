@@ -152,6 +152,37 @@ class TestColumnActions(test_engine.EngineTestCase):
       [ 22,     1,            "Bob_Z",    "Bob-Z",  "Numeric",  False                 ],
     ])
 
+  @test_engine.test_undo
+  def test_add_column_untie_and_description(self):
+    # Check that untieColIdFromLabel and description are saved when a column is created.
+    self.load_sample(self.sample)
+
+    col_info = {"type": "Numeric", "isFormula": False, "label": "Net price",
+                "description": "Without VAT", "untieColIdFromLabel": True}
+    self.apply_user_action(["AddColumn", "Address", "price", col_info])
+    self.apply_user_action(["AddTable", "Orders", [
+      dict(col_info, id="price"),
+      {"id": "qty", "type": "Int", "label": "Quantity"},
+    ]])
+    self.assertTableData("_grist_Tables_column", cols="subset", data=[
+      ["id", "parentId", "colId",      "label",      "description", "untieColIdFromLabel"],
+      [21,   1,          "city",       "",           "",            False                ],
+      [22,   1,          "price",      "Net price",  "Without VAT", True                 ],
+      [23,   2,          "manualSort", "manualSort", "",            False                ],
+      [24,   2,          "price",      "Net price",  "Without VAT", True                 ],
+      [25,   2,          "qty",        "Quantity",   "",            False                ],
+    ])
+
+    # Changing the label should only affect colId for the column that isn't untied.
+    self.apply_user_action(["BulkUpdateRecord", "_grist_Tables_column", [22, 24, 25],
+                            {"label": ["Price in euro", "Price in euro", "Count"]}])
+    self.assertTableData("_grist_Tables_column", cols="subset", rows="subset", data=[
+      ["id", "colId", "label"        ],
+      [22,   "price", "Price in euro"],
+      [24,   "price", "Price in euro"],
+      [25,   "Count", "Count"        ],
+    ])
+
   #----------------------------------------------------------------------
 
   address_table_data =  [
