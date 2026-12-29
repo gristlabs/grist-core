@@ -217,4 +217,41 @@ describe("ShiftSelection", function() {
     await gu.sendKeys(Key.chord(ctrlKey, Key.SHIFT, Key.UP));
     await assertCellSelection({ colStart: 3, colEnd: 4, rowStart: 4, rowEnd: 6 });
   });
+
+  it("Ctrl+Shift+* does not treat the text 'false' as an empty cell", async function() {
+    // Row 0 and column 0 both hold these values. Keep two filled cells on each side of "false": with
+    // only one, a selection that takes "false" for an empty cell jumps over it to the next filled
+    // cell, which hides the bug.
+    const values = ["A", "B", "false", "C", "D", "", "E"];
+    const colIds = values.map((_value, i) => `Col${i}`);
+    await gu.sendActions([
+      ["AddTable", "FalseText", colIds.map(id => ({ id, type: "Text", isFormula: false }))],
+      ["BulkAddRecord", "FalseText", values.map(() => null), Object.fromEntries(
+        colIds.map((id, col) => [id, values.map((_value, row) => values[Math.max(row, col)])]),
+      )],
+    ]);
+    await gu.openPage("FalseText");
+
+    const ctrlKey = await gu.modKey();
+
+    await gu.getCell(0, 1).click();
+    await gu.waitAppFocus();
+    await gu.sendKeys(Key.chord(ctrlKey, Key.SHIFT, Key.DOWN));
+    await assertCellSelection({ colStart: 0, colEnd: 0, rowStart: 0, rowEnd: 4 });
+
+    await gu.getCell(0, 5).click();
+    await gu.waitAppFocus();
+    await gu.sendKeys(Key.chord(ctrlKey, Key.SHIFT, Key.UP));
+    await assertCellSelection({ colStart: 0, colEnd: 0, rowStart: 0, rowEnd: 4 });
+
+    await gu.getCell(0, 1).click();
+    await gu.waitAppFocus();
+    await gu.sendKeys(Key.chord(ctrlKey, Key.SHIFT, Key.RIGHT));
+    await assertCellSelection({ colStart: 0, colEnd: 4, rowStart: 0, rowEnd: 0 });
+
+    await gu.getCell(4, 1).click();
+    await gu.waitAppFocus();
+    await gu.sendKeys(Key.chord(ctrlKey, Key.SHIFT, Key.LEFT));
+    await assertCellSelection({ colStart: 0, colEnd: 4, rowStart: 0, rowEnd: 0 });
+  });
 });
