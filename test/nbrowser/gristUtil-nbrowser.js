@@ -412,7 +412,7 @@ const gu = {
       const pageName = currentTitle.split(" - ")[0];
       $(".test-bc-doc").click();
       $.driver.sendKeys(newName, $.ENTER);
-      return $.wait(1000, () => $.driver.getTitle().startsWith(pageName + " - " + newName + " - "));
+      return $.wait(1000, () => $.driver.getTitle().startsWith(`${pageName} - \u2068${newName}\u2069 - `));
     },
     selectTabView: async (viewTitle) => {
       const isOpen = await gu.isSidePanelOpen("left");

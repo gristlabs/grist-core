@@ -22,7 +22,7 @@ describe("NewDocument.ntest", function() {
 
     await waitForDocToLoad();
 
-    const expectedTitle = "Table1 - Untitled - Grist";
+    const expectedTitle = "\u200E\u2068Table1\u2069 - \u2068Untitled\u2069 - Grist";
     const expectedMetaTitle = "Untitled - Grist";
     assert.equal(await driver.getTitle(), expectedTitle);
     assert.equal(await driver.find('meta[name="twitter:title"]').getAttribute("content"), expectedMetaTitle);
