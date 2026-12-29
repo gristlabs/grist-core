@@ -13,11 +13,13 @@ import { editableLabel } from "app/client/ui2018/editableLabel";
 import { icon } from "app/client/ui2018/icons";
 import { loadingSpinner } from "app/client/ui2018/loaders";
 import { IModalControl, modal } from "app/client/ui2018/modals";
+import { unstyledButton } from "app/client/ui2018/unstyled";
 import { renderFileType } from "app/client/widgets/AttachmentsWidget";
 import { FieldOptions, NewBaseEditor } from "app/client/widgets/NewBaseEditor";
 import { CellValue } from "app/common/DocActions";
 import { clamp } from "app/common/gutil";
 import { SingleCell } from "app/common/TableData";
+import { tokens } from "app/common/ThemePrefs";
 import { UploadResult } from "app/common/uploads";
 import { DocAPI } from "app/common/UserAPI";
 
@@ -195,6 +197,7 @@ export class AttachmentsEditor extends NewBaseEditor {
             ],
           ),
           cssCloseButton(cssBigIcon("CrossBig"), dom.on("click", () => ctl.close()),
+            dom.attr("aria-label", t("Close")),
             testId("pw-close")),
         ),
       ),
@@ -378,9 +381,10 @@ const cssHeader = styled("div", `
   }
 `);
 
-const cssCloseButton = styled("div", `
+const cssCloseButton = styled(unstyledButton, `
   padding: 6px;
   border-radius: 32px;
+  line-height: 0;
   cursor: pointer;
   background-color: ${theme.attachmentsEditorButtonBg};
   --icon-color: ${theme.attachmentsEditorButtonFg};
@@ -388,6 +392,10 @@ const cssCloseButton = styled("div", `
   &:hover {
     background-color: ${theme.attachmentsEditorButtonHoverBg};
     --icon-color: ${theme.attachmentsEditorButtonHoverFg};
+  }
+  &:focus-visible {
+    outline: 3px solid ${tokens.primary};
+    outline-offset: 2px;
   }
 
   @media ${mediaSmall} {
