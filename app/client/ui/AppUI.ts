@@ -1,6 +1,7 @@
 import { buildDocumentBanners, buildHomeBanners } from "app/client/components/Banners";
 import { allCommands } from "app/client/components/commands";
 import { ViewAsBanner } from "app/client/components/ViewAsBanner";
+import { directionMark, isolate } from "app/client/lib/direction";
 import { domAsync } from "app/client/lib/domAsync";
 import {
   loadAccountPage,
@@ -10,6 +11,7 @@ import {
   loadBillingPage,
   loadBootPage,
 } from "app/client/lib/imports";
+import { makeT } from "app/client/lib/localization";
 import { createSessionObs, isBoolean, isNumber, SessionObs } from "app/client/lib/sessionObs";
 import { AppModel, TopAppModel } from "app/client/models/AppModel";
 import { DocPageModelImpl } from "app/client/models/DocPageModel";
@@ -32,6 +34,8 @@ import { getPageTitleSuffix } from "app/common/gristUrls";
 import { getGristConfig } from "app/common/urlUtils";
 
 import { Computed, dom, IDisposable, IDisposableOwner, Observable, replaceContent, subscribe } from "grainjs";
+
+const t = makeT("AppUI");
 
 // When integrating into the old app, we might in theory switch between new-style and old-style
 // content. This function allows disposing the created content by old-style code.
@@ -184,13 +188,18 @@ function pagePanelsDoc(owner: IDisposableOwner, appModel: AppModel, appObj: App)
     }
   }));
 
-  // Set document title to strings like "DocName - Grist"
-  owner.autoDispose(subscribe(pageModel.currentDocTitle, (use, docName) => {
+  // Set document title to strings like "PageName - DocName - Grist"
+  owner.autoDispose(subscribe(pageModel.gristDoc, pageModel.currentDocTitle, (use, gristDoc, docName) => {
     // If the document hasn't loaded yet, don't update the title; since the HTML document already has
     // a title element with the document's name, there's no need for further action.
     if (!pageModel.currentDoc.get()) { return; }
 
-    document.title = `${docName}${getPageTitleSuffix(getGristConfig())}`;
+    const pageName = gristDoc ? (use(gristDoc.currentPageName) || "") : "";
+    const title = pageName ? t("{{- pageName }} - {{- docName }}", {
+      pageName: isolate(pageName),
+      docName: isolate(docName),
+    }) : isolate(docName);
+    document.title = `${directionMark()}${title}${getPageTitleSuffix(getGristConfig())}`;
   }));
 
   // Called after either panel is closed, opened, or resized.
