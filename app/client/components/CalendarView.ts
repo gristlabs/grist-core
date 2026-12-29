@@ -103,6 +103,11 @@ export class CalendarView extends BaseView implements CalendarHost {
     this.autoDispose(gristThemeObs().addListener(() => this._calendar?.setTheme()));
 
     this.autoDispose(this.cursor.rowId.subscribe(rowId => this._selectRecord(rowId)));
+    this.autoDispose(this.viewSection.linkSrcSectionRef.subscribe(() => {
+      if (this._isDrivenByLink()) {
+        this._navigateToRecord(this.cursor.rowId.peek());
+      }
+    }));
 
     this.init().catch(reportError);
 
@@ -353,6 +358,21 @@ export class CalendarView extends BaseView implements CalendarHost {
     return null;
   }
 
+  private _isDrivenByLink(): boolean {
+    return Boolean(this.viewSection.linkSrcSectionRef.peek());
+  }
+
+  private _navigateToRecord(rowId: UIRowId | null) {
+    const cal = this._calendar;
+    if (!cal || typeof rowId !== "number") { return; }
+    // Bring the row's day into view. The span comes from the index rather than from a drawn event,
+    // so this works for a row that is nowhere near the range the grid currently shows.
+    const range = this._indexingSource.get()?.getRange(rowId);
+    if (!range) { return; }
+    cal.setDate(range.start);
+    cal.updateUIAfterNavigation();
+  }
+
   private _selectRecord(rowId: UIRowId | null) {
     const cal = this._calendar;
     if (!cal) { return; }
@@ -362,14 +382,10 @@ export class CalendarView extends BaseView implements CalendarHost {
     // CalendarWrapper keeps the accent on this row from now on, including across redraws. So a row that
     // is not drawn yet (one just created by a drag) still lights up once its event appears.
     cal.setSelected(next);
-    if (next === null) { return; }
-
-    // Bring the row's day into view. The span comes from the index rather than from a drawn event,
-    // so this works for a row that is nowhere near the range the grid currently shows.
-    const range = this._indexingSource.get()?.getRange(next);
-    if (!range) { return; }
-    cal.setDate(range.start);
-    cal.updateUIAfterNavigation();
+    // Only move the calendar viewport when another section drives this calendar via linking;
+    // an unlinked calendar opens on today and stays where the user navigated.
+    if (next === null || !this._isDrivenByLink()) { return; }
+    this._navigateToRecord(next);
   }
 
   private _setPerspective(view: Perspective) {
