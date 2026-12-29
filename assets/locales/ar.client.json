@@ -106,7 +106,8 @@
         "You have **{{left}} of {{limit}}** monthly **API** calls left": "بقي لك **{{left}} من {{limit}}** من طلبات **الواجهة البرمجية** الشهرية",
         "You have **{{left}} of {{limit}}** one time **AI Assistant** credits left": "بقي لك **{{left}} من {{limit}}** من رصيد **المساعد الذكي** الذي يُمنح مرة واحدة",
         "You have **{{limit}}** monthly **API** calls": "لك **{{limit}}** من طلبات **الواجهة البرمجية** الشهرية",
-        "You have **{{limit}}** one time **AI Assistant** credits": "لك **{{limit}}** من رصيد **المساعد الذكي** الذي يُمنح مرة واحدة"
+        "You have **{{limit}}** one time **AI Assistant** credits": "لك **{{limit}}** من رصيد **المساعد الذكي** الذي يُمنح مرة واحدة",
+        "AI Assistant": "المساعد الذكي"
     },
     "AccountWidget": {
         "Add account": "إضافة حساب",
@@ -300,7 +301,9 @@
         "Record Card Disabled": "بطاقة السجل معطَّلة",
         "Remove table": "إزالة الجدول",
         "Rename table": "تسمية الجدول",
-        "{{action}} Record Card": "{{action}} بطاقة السجل"
+        "{{action}} Record Card": "{{action}} بطاقة السجل",
+        "Allowed": "مسموح",
+        "Syncing": "المواكبة"
     },
     "DocHistory": {
         "Activity": "النشاط",
@@ -339,7 +342,11 @@
         "Memory Error": "خطأ في الذاكرة",
         "Translators: please translate this only when your language is ready to be offered to users": "إلى المترجمين: لا تترجموا هذه العبارة إلا حين تصير لغتكم جاهزة لتُعرض على المستخدمين",
         "Disabled screen reader improvements": "عُطِّلت تحسينات قارئ الشاشة",
-        "Enabled screen reader improvements": "فُعِّلت تحسينات قارئ الشاشة"
+        "Enabled screen reader improvements": "فُعِّلت تحسينات قارئ الشاشة",
+        "Exit without saving": "الخروج بلا حفظ",
+        "Stay on the page": "البقاء في الصفحة",
+        "Unsaved changes": "تغييرات زائلة",
+        "You have unsaved changes. If you leave now, your changes will be lost.": "لك تغييرات زائلة. إن غادرت الآن ضاعت تغييراتك."
     },
     "CalendarConfigModal": {
         "Add calendar": "إضافة رزنامة",
@@ -839,7 +846,10 @@
         "Learn more": "للمزيد",
         "download attachments": "تنزيل المرفقات",
         "Attachments are external and not included in this download. If uploading the document to a separate Grist installation, you will also need to {{downloadLink}} separately. ": "المرفقات خارجية وغير مشمولة في هذا التنزيل. إن رفعت المستند إلى تنصيب غرست آخر، لزمك أيضًا {{downloadLink}} على حدة. ",
-        "If you're planning to upload this document to a Grist installation, you will need the archive in the \".tar\" format to restore attachments. ": "إن كنت تنوي رفع هذا المستند إلى تنصيب غرست، لزمك الأرشيف بصيغة \".tar\" لاسترداد المرفقات. "
+        "If you're planning to upload this document to a Grist installation, you will need the archive in the \".tar\" format to restore attachments. ": "إن كنت تنوي رفع هذا المستند إلى تنصيب غرست، لزمك الأرشيف بصيغة \".tar\" لاسترداد المرفقات. ",
+        "Attachments are external and not included in the copy. You can {{downloadLink}} now, and upload them in the document settings of the copy. {{learnMore}}.": "المرفقات خارجية وغير مشمولة في النسخة. لك {{downloadLink}} الآن، ثم رفعها من إعدادات المستند في النسخة. {{learnMore}}.",
+        "Attachments are external and not included in this download. If you plan to upload the document to Grist, you can {{downloadLink}} now, and upload them in the document settings of the new document. {{learnMore}}.": "المرفقات خارجية وغير مشمولة في هذا التنزيل. إن كنت تنوي رفع المستند إلى غرست، فلك {{downloadLink}} الآن، ثم رفعها من إعدادات المستند الجديد. {{learnMore}}.",
+        "If you're planning to upload this document to Grist, or to restore attachments in a copy of it, you will need the archive in the \".tar\" format. {{learnMore}}.": "لو كنت تنوي رفع هذا المستند إلى غرست، أو استرداد المرفقات في نسخة منه، للزمك الأرشيف بصيغة \".tar\". {{learnMore}}."
     },
     "NotifyUI": {
         "Ask for help": "طلب المساعدة",
@@ -904,7 +914,7 @@
     "RecordLayoutEditor": {
         "Add field": "إضافة حقل",
         "Create new field": "إنشاء حقل جديد",
-        "Show field {{- label}}": "إظهار الحقل {{- label}}",
+        "Show field {{- label}}": "إظهار الحقل «{{- label}}»",
         "Save layout": "حفظ المخطط",
         "Cancel": "إلغاء"
     },
@@ -930,7 +940,7 @@
         "Row style": "نمط الصف",
         "SELECT BY": "الانتقاء حسب",
         "SELECTOR FOR": "منتقٍ لـ",
-        "SOURCE DATA": "البيانات المصدر",
+        "SOURCE DATA": "مصدر البيانات",
         "Save": "حفظ",
         "Select widget": "انتقاء الودجة",
         "series_one": "متسلسلة",
@@ -1167,7 +1177,12 @@
         "Hidden {{label}}": "{{label}} المخفية",
         "Show {{label}}": "إظهار {{label}}",
         "Hide {{label}} (batch mode)": "إخفاء {{label}} (وضع الدفعة)",
-        "Show {{label}} (batch mode)": "إظهار {{label}} (وضع الدفعة)"
+        "Show {{label}} (batch mode)": "إظهار {{label}} (وضع الدفعة)",
+        "Clear hidden columns filter": "محو تصفية الأعمدة المخفية",
+        "Clear visible columns filter": "محو تصفية الأعمدة الظاهرة",
+        "Filter": "تصفية",
+        "Filter hidden columns": "تصفية الأعمدة المخفية",
+        "Filter visible columns": "تصفية الأعمدة الظاهرة"
     },
     "WidgetTitle": {
         "Cancel": "إلغاء",
@@ -1345,7 +1360,9 @@
         "Rule must return True or False": "يجب أن تعطي القاعدة True أو False",
         "Conditional Style": "نمط شرطي",
         "IF...": "إذا...",
-        "Row Style": "نمط الصف"
+        "Row Style": "نمط الصف",
+        "{{tableId}} - Conditional Style": "{{tableId}} - نمط شرطي",
+        "{{tableId}}.{{actualColId}} - Conditional Style": "{{tableId}}.{{actualColId}} - نمط شرطي"
     },
     "CurrencyPicker": {
         "Invalid currency": "عملة باطلة"
@@ -1543,7 +1560,8 @@
         "Row IDs are stable and unique numeric identifiers, used by reference columns to identify records.": "معرِّفات الصفوف معرِّفات رقمية ثابتة وفريدة، تستعملها أعمدة الإحالة للدلالة على السجلات.",
         "To configure your calendar, select columns for start/end dates and event titles. Note each column's type.": "لتهيئة رزنامتك، انتقِ أعمدة تاريخي البداية والنهاية وعناوين الوقائع. وانتبه إلى نوع كل عمود.",
         "Editors can edit structure, so they, like Owners, may bypass table and column access rules and read and change any data in this document. Turn off structure editing in Access Rules to limit them.": "المحررون يستطيعون تحرير البنية، فهم كالمالكين قد يتخطّون قواعد النفاذ إلى الجداول والأعمدة ويقرؤون ويغيّرون أي بيانات في هذا المستند. أوقف تحرير البنية في قواعد النفاذ لتحصرهم.",
-        "This widget is one file of HTML and JavaScript, saved in this document. It reads the rows of the table you pick.": "هذه الودجة ملف واحد من HTML و JavaScript، محفوظ في هذا المستند. تقرأ صفوف الجدول الذي تختاره."
+        "This widget is one file of HTML and JavaScript, saved in this document. It reads the rows of the table you pick.": "هذه الودجة ملف واحد من HTML و JavaScript، محفوظ في هذا المستند. تقرأ صفوف الجدول الذي تختاره.",
+        "Use tables from other documents and keep them in sync.": "استعمل جداول من مستندات أخرى وأبقِها مواكِبة لها."
     },
     "DescriptionConfig": {
         "DESCRIPTION": "الوصف",
@@ -2764,7 +2782,8 @@
         "Shortcut to close the inner left panel": "اختصار لإغلاق الشريط الجانبي الأيمن الداخلي",
         "Shortcut to open the inner left panel": "اختصار لفتح الشريط الجانبي الأيمن الداخلي",
         "Toggle the assistant": "فتح المساعد أو إغلاقه",
-        "Save the code of a custom widget in its editor": "حفظ رماز ودجة تخصيص في محررها"
+        "Save the code of a custom widget in its editor": "حفظ رماز ودجة تخصيص في محررها",
+        "Maximize the active widget": "تكبير الودجة الفعّالة"
     },
     "GridViewMenusDateHelpers": {
         "12-hour format": "صيغة ١٢ ساعة",
@@ -3473,7 +3492,8 @@
         "Connect an AI provider": "ربط مزوِّد ذكاء اصطناعي",
         "Connect email delivery": "ربط إرسال الإيميل",
         "Invite emails": "إيميلات الدعوة",
-        "Use a plan with automations": "استعمال باقة فيها الأتمتة"
+        "Use a plan with automations": "استعمال باقة فيها الأتمتة",
+        "Table syncing": "مواكبة الجداول"
     },
     "VersionFooter": {
         "Compare editions": "مقارنة الإصدارات",
@@ -3615,7 +3635,17 @@
         "{{count}} other servers have stopped reporting that they are running._other": "{{count}} خادم آخر كفّت عن التبليغ بأنها تعمل.",
         "{{count}} servers_one": "خادم واحد",
         "{{count}} servers_other": "{{count}} خادم",
-        "{{percent}}% load": "الحِمل {{percent}}٪"
+        "{{percent}}% load": "الحِمل {{percent}}٪",
+        "Deregistered {{workerId}}, releasing {{count}} documents_one": "شُطب {{workerId}}، وأُفلت مستند واحد",
+        "Deregistered {{workerId}}, releasing {{count}} documents_other": "شُطب {{workerId}}، وأُفلت {{count}} مستند",
+        "Deregister": "شطب",
+        "Deregister and release documents": "شطب وإفلات المستندات",
+        "Deregister anyway": "شطب على أي حال",
+        "Deregister anyway?": "شطب على أي حال؟",
+        "Deregister this server?": "شطب هذا الخادم؟",
+        "Options for {{workerId}}": "خيارات {{workerId}}",
+        "This frees the documents held by {{workerId}} so other servers can serve them. Do this only if you've confirmed that server is gone for good.": "هذا يُفلت المستندات التي يحملها {{workerId}} كي تخدمها خوادم أخرى. لا تفعل هذا إلا إذا تأكدت أن ذلك الخادم ذهب بلا رجعة.",
+        "{{workerId}} is still reporting that it is running. Deregister it only if you know it is gone.": "ما زال {{workerId}} يفيد بأنه يعمل. لا تشطبه إلا إذا علمت أنه ذهب."
     },
     "GristImportEntryPoints": {
         "Copy data from another document": "نسخ بيانات من مستند آخر"
@@ -3735,5 +3765,33 @@
     },
     "errors": {
         "The table '{{tableId}}' is managed by Grist and can't be modified": "الجدول '{{tableId}}' يديره غرست ولا يمكن تعديله"
+    },
+    "AiAssistantSettings": {
+        "AI Assistant": "المساعد الذكي",
+        "Enable the AI Assistant on this site": "تفعيل المساعد الذكي في هذا الموقع",
+        "When off, nobody on this site can use the AI Assistant.": "عند تعطيله، لا يستطيع أحد في هذا الموقع استعمال المساعد الذكي."
+    },
+    "TableSyncCore": {
+        "Available in full Grist.": "متاح في غرست الكامل.",
+        "Enterprise": "المؤسسات",
+        "Learn more": "للمزيد",
+        "Sync tables between documents with full Grist.": "واكِب الجداول بين المستندات بغرست الكامل."
+    },
+    "TableSyncParts": {
+        "Close": "إغلاق",
+        "Cross-document tables": "جداول عابرة للمستندات",
+        "Employees": "الموظفون",
+        "Expense Tracker": "متابعة المصاريف",
+        "HR": "الموارد البشرية",
+        "HR Directory": "دليل الموارد البشرية",
+        "Keep a table in one document and use it in many others. Each copy is read-only and updates when the source changes, so everyone works from the same list.": "أبقِ الجدول في مستند واحد واستعمله في مستندات كثيرة. كل نسخة للقراءة فقط وتترقّى حين يتغيّر المصدر، فيعمل الجميع من القائمة نفسها.",
+        "Keep tables in sync across documents": "إبقاء الجداول مواكِبة بين المستندات",
+        "Learn more": "للمزيد",
+        "Name": "الاسم",
+        "New": "جديد",
+        "Ops": "العمليات",
+        "Payroll": "الرواتب",
+        "Sales": "المبيعات",
+        "Team": "الفريق"
     }
 }

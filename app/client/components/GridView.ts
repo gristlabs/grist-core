@@ -2,7 +2,7 @@ import BaseView, { ViewOptions } from "app/client/components/BaseView";
 import { parsePasteForView } from "app/client/components/BaseView2";
 import * as selector from "app/client/components/CellSelector";
 import { ElemType } from "app/client/components/CellSelector";
-import { CutCallback } from "app/client/components/Clipboard";
+import { CutCallback, PasteContent } from "app/client/components/Clipboard";
 import * as commands from "app/client/components/commands";
 import { CopySelection } from "app/client/components/CopySelection";
 import { GristDoc } from "app/client/components/GristDoc";
@@ -485,9 +485,9 @@ export default class GridView extends BaseView {
     },
     copy: function() { return this.copy(this.getSelection()); },
     cut: function() { return this.cut(this.getSelection()); },
-    paste: async function(pasteObj: PasteData, cutCallback: CutCallback | null) {
+    paste: async function({ cells, cutCallback }: PasteContent) {
       if (this.gristDoc.isReadonly.get()) { return; }
-      await this.gristDoc.docData.bundleActions(null, () => this.paste(pasteObj, cutCallback));
+      await this.gristDoc.docData.bundleActions(null, () => this.paste(cells, cutCallback));
       await this.scrollToCursor(false);
     },
   };

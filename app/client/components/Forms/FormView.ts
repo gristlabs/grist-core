@@ -1,4 +1,5 @@
 import BaseView from "app/client/components/BaseView";
+import { PasteContent } from "app/client/components/Clipboard";
 import * as commands from "app/client/components/commands";
 import * as components from "app/client/components/Forms/elements";
 import { NewBox } from "app/client/components/Forms/Menu";
@@ -166,19 +167,11 @@ export class FormView extends BaseView {
     });
 
     const keyboardActions = {
-      copy: () => {
-        const selected = this.selectedBox.get();
-        if (!selected) { return; }
-        selected.copySelf().catch(reportError);
-      },
-      cut: () => {
-        const selected = this.selectedBox.get();
-        if (!selected) { return; }
-        selected.cutSelf().catch(reportError);
-      },
-      paste: () => {
+      copy: () => this.selectedBox.get()?.copySelf(),
+      cut: () => this.selectedBox.get()?.cutSelf(),
+      paste: ({ text }: PasteContent) => {
         const doPaste = async () => {
-          const boxInClipboard = parseBox(await navigator.clipboard.readText());
+          const boxInClipboard = parseBox(text);
           if (!boxInClipboard) { return; }
           if (!this.selectedBox.get()) {
             this.selectedBox.set(this._root.insert(boxInClipboard, 0));
@@ -192,7 +185,7 @@ export class FormView extends BaseView {
           await this._root.save();
           await navigator.clipboard.writeText("");
         };
-        doPaste().catch(reportError);
+        return doPaste().catch(reportError);
       },
       nextField: () => {
         const current = this.selectedBox.get();

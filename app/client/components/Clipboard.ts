@@ -12,9 +12,8 @@
  *
  * Usage:
  *    Components need to register copy/cut/paste actions with command.js:
- *      .copy() should return @pasteObj (defined below).
- *      .paste(plainText, [cutSelection]) should take a plainText value and an optional cutSelection
- *      parameter which will specify the selection that should be cleared as part of paste.
+ *      .copy() and .cut() should return CopyContent (defined below), or nothing.
+ *      .paste(content) should take PasteContent (defined below).
  *      .input(char) should take a single input character and will be called when the user types a
  *      visible character (useful if component wants to interpret typing into a cell, for example).
  */
@@ -42,7 +41,7 @@ import type { TableData } from "app/common/TableData";
 const t = makeT("Clipboard");
 
 /**
- * Paste object that should be returned by implementation of `copy`.
+ * Cells copied or cut from a view.
  */
 export interface PasteObj {
   docName: string;
@@ -53,6 +52,20 @@ export interface PasteObj {
 }
 
 export type CutCallback = () => DocAction | null;
+
+/**
+ * What implementations of `copy` and `cut` return: cells, or text to copy as is.
+ */
+export type CopyContent = PasteObj | string;
+
+/**
+ * What implementations of `paste` receive.
+ */
+export interface PasteContent {
+  text: string;                     // The pasted text, unparsed.
+  cells: PasteData;                 // The same paste, parsed into cells.
+  cutCallback: CutCallback | null;  // Returns the action to clear the cut cells, if any.
+}
 
 export class Clipboard extends Disposable {
   public static commands = {
@@ -95,7 +108,7 @@ export class Clipboard extends Disposable {
 
   // In the event of a cut a callback is provided by the viewsection that is the target of the cut.
   // When called it returns the additional removal action needed for a cut.
-  private _cutCallback: (() => unknown) | null = null;
+  private _cutCallback: CutCallback | null = null;
 
   // The plaintext content of the cut callback. Used to verify that we are pasting the results
   // of the cut, rather than new data from outside.
@@ -229,12 +242,17 @@ export class Clipboard extends Disposable {
   }
 
   private _doContextMenuCut() {
-    const pasteObj: PasteObj = commands.allCommands.cut.run();
+    const pasteObj: CopyContent | undefined = commands.allCommands.cut.run();
     void this._copyToClipboard(pasteObj, "cut");
   }
 
-  private _setCBdata(pasteObj: PasteObj, clipboardData: DataTransfer) {
+  private _setCBdata(pasteObj: CopyContent | undefined, clipboardData: DataTransfer) {
     if (!pasteObj) { return; }
+
+    if (typeof pasteObj === "string") {
+      clipboardData.setData("text/plain", pasteObj);
+      return;
+    }
 
     const plainText = makePasteText(pasteObj.data, pasteObj.selection, false);
     clipboardData.setData("text/plain", plainText);
@@ -244,8 +262,17 @@ export class Clipboard extends Disposable {
     this._setCutCallback(pasteObj, plainText);
   }
 
-  private async _copyToClipboard(pasteObj: PasteObj, action: "cut" | "copy", includeColHeaders: boolean = false) {
+  private async _copyToClipboard(
+    pasteObj: CopyContent | undefined,
+    action: "cut" | "copy",
+    includeColHeaders: boolean = false,
+  ) {
     if (!pasteObj) { return; }
+
+    if (typeof pasteObj === "string") {
+      await copyToClipboard(pasteObj);
+      return;
+    }
 
     const plainText = makePasteText(pasteObj.data, pasteObj.selection, includeColHeaders);
     let data;
@@ -325,11 +352,11 @@ export class Clipboard extends Disposable {
       if (this._cutCallback) {
         // Cuts should only be possible on the first paste after a cut and only if the data being
         // pasted matches the data that was cut.
-        this._runPaste(pasteData, this._cutCallback);
+        this._runPaste({ text: plainText, cells: pasteData, cutCallback: this._cutCallback });
       }
     } else {
       this._cutData = null;
-      this._runPaste(pasteData, null);
+      this._runPaste({ text: plainText, cells: pasteData, cutCallback: null });
     }
     // The cut callback should only be usable once so it needs to be cleared after every paste.
     this._cutCallback = null;
@@ -341,9 +368,9 @@ export class Clipboard extends Disposable {
    * between and look like success. Counting here rather than in each view's paste command keeps
    * it to the one place a paste is dispatched from. See PendingOps.
    */
-  private _runPaste(pasteData: PasteData, cutCallback: (() => unknown) | null) {
+  private _runPaste(content: PasteContent) {
     // Floated, as the bare run() call was before: nothing awaits a paste.
-    void testPendingPastes.track(async () => commands.allCommands.paste.run(pasteData, cutCallback));
+    void testPendingPastes.track(async () => commands.allCommands.paste.run(content));
   }
 }
 

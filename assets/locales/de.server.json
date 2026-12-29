@@ -1,23 +1,23 @@
 {
     "oidc": {
-        "emailNotVerifiedError": "Bitte überprüfen Sie Ihre E-Mail mit dem Identitätsanbieter und melden Sie sich erneut an."
+        "emailNotVerifiedError": "Bitte bestätigen Sie Ihre E-Mail-Adresse beim Identitätsanbieter und melden Sie sich erneut an."
     },
     "sendAppPage": {
-        "og-title": "Grist, die Entwicklung von Tabellenkalkulationen",
-        "Loading...": "Laden...",
-        "og-description": "Ein modernes, offenes Quell-Spreadsheet, das über das Raster hinausgeht"
+        "og-title": "Grist, die Evolution der Tabellenkalkulation",
+        "Loading...": "Wird geladen...",
+        "og-description": "Eine moderne Open-Source-Tabellenkalkulation, die über das Raster hinausgeht"
     },
     "access": {
-        "docNoAccess": "Sie haben keinen Zugang zu diesem Dokument.",
+        "docNoAccess": "Sie haben keinen Zugriff auf dieses Dokument.",
         "docDisabled": "Dieses Dokument ist deaktiviert.",
         "userDisabled": "Benutzer ist deaktiviert (Grund: {{- reason }})",
         "userDisabledReasonMissing": "Kein Grund angegeben"
     },
     "admin": {
-        "emptyOrg": "Keine Besitzer in der Administrator Organisation gesetzt von `GRIST_INSTALL_ADMIN_ORG={{org}}` gefunden",
-        "orgUser": "Benutzer ist ein Besitzer der Admin Organisation gesetzt durch `GRIST_INSTALL_ADMIN_ORG={{org}}`",
-        "noAdminEmail": "Fehlendes Administratorkonto, weil `GRIST_ADMIN_EMAIL` und `GRIST_DEFAULT_EMAIL` nicht gesetzt sind",
-        "accountByEmail": "Administratorkonto gesetzt durch `GRIST_DEFAULT_EMAIL={{defaultEmail}}`"
+        "emptyOrg": "Keine Eigentümer in der durch `GRIST_INSTALL_ADMIN_ORG={{org}}` festgelegten Admin-Organisation gefunden",
+        "orgUser": "Benutzer ist Eigentümer der durch `GRIST_INSTALL_ADMIN_ORG={{org}}` festgelegten Admin-Organisation",
+        "noAdminEmail": "Administratorkonto fehlt, weil `GRIST_ADMIN_EMAIL` und `GRIST_DEFAULT_EMAIL` nicht festgelegt sind",
+        "accountByEmail": "Administratorkonto durch `GRIST_DEFAULT_EMAIL={{defaultEmail}}` festgelegt"
     },
     "DocApi": {
         "UntitledDocument": "Unbenanntes Dokument"

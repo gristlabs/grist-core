@@ -72,6 +72,8 @@ as UserDisabledReason } from "app/gen-server/migration/1786377549593-UserDisable
 import { Syncs1793020079519 as Syncs } from "app/gen-server/migration/1793020079519-Syncs";
 import { UserSessionResetAt1796140536190
 as UserSessionResetAt } from "app/gen-server/migration/1796140536190-UserSessionResetAt";
+import { DeleteInconsistentAliases1797243828673
+as DeleteInconsistentAliases } from "app/gen-server/migration/1797243828673-DeleteInconsistentAliases";
 import { withSqliteForeignKeyConstraintDisabled } from "app/server/lib/dbUtils";
 import { addSeedData, createInitialDb, removeConnection, setUpDB } from "test/gen-server/seed";
 import { EnvironmentSnapshot } from "test/server/testUtils";
@@ -90,7 +92,8 @@ const migrations = [Initial, Login, PinDocs, UserPicture, DisplayEmail, DisplayE
   UserLastConnection, ActivationEnabled, Configs, LoginsEmailsIndex, GracePeriod,
   UserCreatedAt, DocPref, GroupUsersCreatedAt, GroupTypes, UserUnsubscribeKey,
   UserDisabledAt, ServiceAccounts, DocDisabledAt, OAuthClientsAndGrants,
-  OAuthGrantSettingsAndLastUsedAt, UserDisabledReason, Syncs, UserSessionResetAt];
+  OAuthGrantSettingsAndLastUsedAt, UserDisabledReason, Syncs, UserSessionResetAt,
+  DeleteInconsistentAliases];
 
 // Assert that the "members" acl rule and group exist (or not).
 function assertMembersGroup(org: Organization, exists: boolean) {

@@ -333,7 +333,15 @@
         "{{action}} Record Card": "{{action}} la vue fiche",
         "Record Card": "Vue fiche",
         "Remove table": "Supprimer la table",
-        "Record Card Disabled": "Vue fiche désactivée"
+        "Record Card Disabled": "Vue fiche désactivée",
+        "A table that others can sync:": "Une table que d'autres peuvent synchroniser:",
+        "Allow syncing": "Autoriser la synchronisation",
+        "Allow syncing {{tableName}}?": "Autoriser la synchronisation de {{tableName}} ?",
+        "Allowed": "Autorisé",
+        "Anyone who can view {{docName}} will be able to sync {{tableName}} into their own documents, as a read-only copy that stays up to date.": "Tous les utilisateurs avec un accès lecture à {{docName}} pourront synchroniser {{tableName}} dans leurs propres documents en tant que copie en lecture seule, mise à jour automatiquement.",
+        "Can't be renamed": "Ne peut pas être renommé",
+        "Disable syncing": "Désactiver la synchronisation",
+        "Disable {{tableName}} syncing?": "Désactiver la synchronisation de {{tableName}} ?"
     },
     "DocHistory": {
         "Activity": "Activité",
