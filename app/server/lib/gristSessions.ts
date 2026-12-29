@@ -13,6 +13,7 @@ import session from "@gristlabs/express-session";
 import { promisifyAll } from "bluebird";
 import * as express from "express";
 import assignIn from "lodash/assignIn";
+import onHeaders from "on-headers";
 import { createClient } from "redis";
 
 export const cookieName = process.env.GRIST_SESSION_COOKIE || "grist_sid";
@@ -143,15 +144,25 @@ export function initGristSessions(instanceRoot: string, server: GristServer) {
     return req.isCustomHost ? `c-${uid}@${req.org}@${req.get("host")}` : `g-${uid}`;
   };
   const sessionSecret = server.create.sessionSecret();
-  const sessionMiddleware = session({
+  const trustProxy = isTrustProxyEnabled();
+  const secureCookie = isSecureSessionCookieEnabled();
+  const expressSessionMiddleware = session({
     secret: sessionSecret,
     resave: false,
     saveUninitialized: false,
     name: cookieName,
     requestDomain: getCookieDomain,
+    // Opt-in: read X-Forwarded-Proto to learn whether the original request was HTTPS.
+    // Scoped to the session middleware, unlike Express's app-wide "trust proxy" setting.
+    proxy: trustProxy ? true : undefined,
     genid: generateId,
     cookie: {
       sameSite: "lax",
+      // Opt-in: only sent over HTTPS when GRIST_SECURE_SESSION_COOKIE=true.
+      // Only applies to new sessions: express-session restores the cookie options of an existing
+      // session from the session store, so a session created before this was enabled keeps a
+      // cookie without the Secure attribute (logging out does not create a new session).
+      secure: secureCookie ? true : undefined,
 
       // We do not initially set max-age, leaving the cookie as a
       // session cookie until there's a successful login.  On the
@@ -164,10 +175,70 @@ export function initGristSessions(instanceRoot: string, server: GristServer) {
     },
     store: sessionStore,
   });
+  const sessionMiddleware = secureCookie ?
+    warnOnDroppedSecureCookie(expressSessionMiddleware, trustProxy) :
+    expressSessionMiddleware;
 
   const sessions = new Sessions(sessionSecret, sessionStore);
 
   return { sessions, sessionSecret, sessionStore, sessionMiddleware };
+}
+
+/**
+ * Wraps the session middleware to log a warning, once, when it drops a Secure session cookie.
+ * express-session silently refuses to send a Secure cookie on a request that doesn't look like
+ * HTTPS, so a misconfigured proxy would otherwise only show up as logins failing for everyone.
+ *
+ * Rather than redoing express-session's check of whether the request is HTTPS, we look at the
+ * outcome: a new session that holds data, but no cookie sent for it.
+ */
+function warnOnDroppedSecureCookie(
+  sessionMiddleware: express.RequestHandler, trustProxy: boolean,
+): express.RequestHandler {
+  let warned = false;
+  return (req, res, next) => {
+    // Registered before the session middleware, so that this runs after express-session's own
+    // header listener (on-headers runs the most recently added listener first).
+    if (!warned) {
+      onHeaders(res, () => {
+        const sess = (req as any).session;
+        const hasData = sess && Object.keys(sess).some(key => key !== "cookie");
+        const hadCookie = req.headers.cookie?.includes(`${cookieName}=`);
+        const setCookie = String(res.getHeader("set-cookie") ?? "");
+        if (warned || !sess?.cookie?.secure || !hasData || hadCookie || setCookie.includes(`${cookieName}=`)) {
+          return;
+        }
+        warned = true;
+        log.warn("gristSessions: session cookie not set for %s%s, because it requires HTTPS and " +
+          "this request did not arrive over HTTPS (X-Forwarded-Proto: %s, GRIST_TRUST_PROXY: %s). " +
+          "Logging in will fail. Serve Grist over HTTPS, or set GRIST_TRUST_PROXY=true behind " +
+          "a proxy that terminates TLS and sets X-Forwarded-Proto. Not logging this again.",
+        req.get("host"), req.path, req.get("x-forwarded-proto") ?? "(none)", trustProxy);
+      });
+    }
+    sessionMiddleware(req, res, next);
+  };
+}
+
+/**
+ * Whether to set the `Secure` attribute on the session cookie, so that browsers only send it over
+ * HTTPS. Controlled by GRIST_SECURE_SESSION_COOKIE=true; off by default, since it would break
+ * installations served over plain HTTP.
+ *
+ * When Grist runs behind a proxy that terminates TLS, it sees plain HTTP, and express-session
+ * refuses to set a Secure cookie on such a request. In that case also set GRIST_TRUST_PROXY=true.
+ */
+export function isSecureSessionCookieEnabled(): boolean {
+  return process.env.GRIST_SECURE_SESSION_COOKIE === "true";
+}
+
+/**
+ * Whether the session middleware should trust the X-Forwarded-Proto header set by a reverse proxy.
+ * Controlled by GRIST_TRUST_PROXY=true. Only enable it if all traffic goes through a proxy that
+ * overwrites this header, since clients could otherwise spoof it.
+ */
+export function isTrustProxyEnabled(): boolean {
+  return process.env.GRIST_TRUST_PROXY === "true";
 }
 
 export function getCookieDomain(req: express.Request) {

@@ -1,11 +1,18 @@
 import { SessionObj } from "app/server/lib/BrowserSession";
 import { createDummyGristServer } from "app/server/lib/GristServer";
-import { initGristSessions, SessionStore } from "app/server/lib/gristSessions";
+import { cookieName, initGristSessions, SessionStore } from "app/server/lib/gristSessions";
+import { listenPromise } from "app/server/lib/serverUtils";
 import { Sessions } from "app/server/lib/Sessions";
-import { EnvironmentSnapshot } from "test/server/testUtils";
+import { createTmpDir } from "test/server/docTools";
+import { captureLog, EnvironmentSnapshot } from "test/server/testUtils";
+
+import * as http from "http";
+import { AddressInfo } from "net";
 
 import { promisifyAll } from "bluebird";
 import { assert } from "chai";
+import express from "express";
+import fetch from "node-fetch";
 import { createClient, RedisClient } from "redis";
 
 promisifyAll(RedisClient.prototype);
@@ -73,6 +80,97 @@ describe("gristSessions", function() {
     it("clears an empty store", async function() {
       assert.equal(await store.lengthAsync(), 0);
       await sessions.clearAllSessions();
+    });
+  });
+
+  describe("session cookie", function() {
+    let oldEnv: EnvironmentSnapshot;
+    let server: http.Server | undefined;
+    let store: SessionStore;
+
+    beforeEach(function() {
+      oldEnv = new EnvironmentSnapshot();
+      delete process.env.REDIS_URL;
+      delete process.env.TEST_REDIS_URL;
+    });
+
+    afterEach(async function() {
+      if (server) {
+        await new Promise(resolve => server!.close(resolve));
+        await store.close();
+        server = undefined;
+      }
+      oldEnv.restore();
+    });
+
+    // Returns the Set-Cookie header of the response to a request for the given path, carrying the
+    // given X-Forwarded-Proto header. The first call in a test starts a server with the current
+    // settings, which logs in anyone who visits "/", and leaves the session alone on "/other".
+    async function getSetCookie(xForwardedProto?: string, path = "/"): Promise<string | null> {
+      if (!server) {
+        const inst = initGristSessions(await createTmpDir(), createDummyGristServer());
+        store = inst.sessionStore;
+        const app = express();
+        app.use(inst.sessionMiddleware);
+        app.get("/", (req, res) => {
+          (req as any).session.users = [{ userId: 1 }];
+          res.send("ok");
+        });
+        app.get("/other", (req, res) => { res.send("ok"); });
+        server = http.createServer(app);
+        await listenPromise(server.listen(0, "localhost"));
+      }
+      const url = `http://localhost:${(server.address() as AddressInfo).port}${path}`;
+      const headers: { [k: string]: string } = xForwardedProto ? { "X-Forwarded-Proto": xForwardedProto } : {};
+      const resp = await fetch(url, { headers });
+      assert.equal(resp.status, 200);
+      return resp.headers.get("set-cookie");
+    }
+
+    it("is not Secure by default", async function() {
+      const cookie = await getSetCookie();
+      assert.isTrue(cookie!.startsWith(`${cookieName}=`));
+      assert.notMatch(cookie!, /;\s*Secure/i);
+    });
+
+    it("is not Secure when only GRIST_TRUST_PROXY is set", async function() {
+      process.env.GRIST_TRUST_PROXY = "true";
+      assert.notMatch((await getSetCookie("https"))!, /;\s*Secure/i);
+    });
+
+    it("is Secure behind a trusted proxy that forwards HTTPS", async function() {
+      process.env.GRIST_SECURE_SESSION_COOKIE = "true";
+      process.env.GRIST_TRUST_PROXY = "true";
+      assert.match((await getSetCookie("https"))!, /;\s*Secure/i);
+    });
+
+    it("is not sent over plain HTTP when Secure is required", async function() {
+      process.env.GRIST_SECURE_SESSION_COOKIE = "true";
+      process.env.GRIST_TRUST_PROXY = "true";
+      assert.isNull(await getSetCookie("http"));
+    });
+
+    it("ignores X-Forwarded-Proto unless GRIST_TRUST_PROXY is set", async function() {
+      process.env.GRIST_SECURE_SESSION_COOKIE = "true";
+      assert.isNull(await getSetCookie("https"));
+    });
+
+    it("logs a warning, once, when it drops the session cookie", async function() {
+      process.env.GRIST_SECURE_SESSION_COOKIE = "true";
+      const messages = await captureLog("warn", async () => {
+        assert.isNull(await getSetCookie("https"));
+        assert.isNull(await getSetCookie("https"));
+      });
+      assert.lengthOf(messages, 1);
+      assert.match(messages[0], /session cookie not set .*X-Forwarded-Proto: https, GRIST_TRUST_PROXY: false/);
+    });
+
+    it("does not log a warning when no session cookie is due", async function() {
+      process.env.GRIST_SECURE_SESSION_COOKIE = "true";
+      const messages = await captureLog("warn", async () => {
+        assert.isNull(await getSetCookie(undefined, "/other"));
+      });
+      assert.deepEqual(messages, []);
     });
   });
 });
