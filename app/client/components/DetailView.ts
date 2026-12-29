@@ -22,7 +22,7 @@ import { ViewFieldRec } from "app/client/models/entities/ViewFieldRec";
 import { ViewSectionRec } from "app/client/models/entities/ViewSectionRec";
 import { CardContextMenu } from "app/client/ui/CardContextMenu";
 import { FieldContextMenu } from "app/client/ui/FieldContextMenu";
-import { descriptionInfoTooltip } from "app/client/ui/tooltips";
+import { descriptionInfoTooltip } from "app/client/ui/infoTooltips";
 import { isNarrowScreen } from "app/client/ui2018/cssVars";
 import { icon } from "app/client/ui2018/icons";
 import { indexOf } from "app/common/gutil";

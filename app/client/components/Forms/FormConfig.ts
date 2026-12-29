@@ -5,13 +5,13 @@ import { ViewFieldRec } from "app/client/models/DocModel";
 import { fieldWithDefault, SaveableObjObservable } from "app/client/models/modelUtil";
 import { FormFieldOptions, FormOptionsAlignment, FormOptionsSortOrder, FormSelectFormat } from "app/client/ui/FormAPI";
 import { FORM_OPTIONS_DEFAULT_LIMIT } from "app/client/ui/FormAPI";
+import { withInfoTooltip } from "app/client/ui/infoTooltips";
 import {
   cssLabel,
   cssNumericSpinner,
   cssRow,
   cssSeparator,
 } from "app/client/ui/RightPanelStyles";
-import { withInfoTooltip } from "app/client/ui/tooltips";
 import { buttonSelect } from "app/client/ui2018/buttonSelect";
 import { labeledSquareCheckbox } from "app/client/ui2018/checkbox";
 import { theme } from "app/client/ui2018/cssVars";

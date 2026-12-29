@@ -29,12 +29,14 @@ export const visuallyHiddenStyles = `
   ${commonStyles};
 `;
 
+export const visuallyHiddenClass = "visually-hidden";
+
 /**
  * Visually hides an element.
  *
  * You should use this with div, span, p, headings. Certainly not much else.
  */
-export const visuallyHidden = styled("div", `
+export const visuallyHidden = styled(`div.test-vh-text.${visuallyHiddenClass}` as "div", `
   ${commonStyles}
 
   &:not(caption) {

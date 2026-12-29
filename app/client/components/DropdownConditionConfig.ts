@@ -2,8 +2,8 @@ import { buildDropdownConditionEditor } from "app/client/components/DropdownCond
 import { GristDoc } from "app/client/components/GristDoc";
 import { makeT } from "app/client/lib/localization";
 import { ViewFieldRec } from "app/client/models/DocModel";
+import { withInfoTooltip } from "app/client/ui/infoTooltips";
 import { cssLabel, cssRow } from "app/client/ui/RightPanelStyles";
-import { withInfoTooltip } from "app/client/ui/tooltips";
 import { textButton } from "app/client/ui2018/buttons";
 import { testId, theme } from "app/client/ui2018/cssVars";
 import { ISuggestionWithValue } from "app/common/ActiveDocAPI";

@@ -75,14 +75,14 @@ describe("tooltips", function() {
   it("should allow a button that closes it", async function() {
     await driver.find(".test-closable").mouseMove();
     await waitEqual(() => driver.find(".test-tooltip").isDisplayed(), true, 500);
-    assert.equal(await driver.find(".test-tooltip").getText(), "Tooltip3");
+    assert.equal(await gu.getVisibleText(driver.find(".test-tooltip")), "Tooltip3");
     await driver.find(".test-tooltip-close").click();
     assert.equal(await driver.find(".test-tooltip").isPresent(), false);
 
     // It should continue working normally afterwards.
     await driver.find(".test-closable").mouseMove();
     await waitEqual(() => driver.find(".test-tooltip").isDisplayed(), true, 500);
-    assert.equal(await driver.find(".test-tooltip").getText(), "Tooltip3");
+    assert.equal(await gu.getVisibleText(driver.find(".test-tooltip")), "Tooltip3");
     await driver.mouseMoveBy({ x: 200 });
     await waitEqual(() => driver.find(".test-tooltip").isPresent(), false, 1000);
   });
@@ -139,10 +139,10 @@ describe("tooltips", function() {
   it("should allow attaching info tooltips to elements", async function() {
     async function assertPopupOpensAndCloses(close: () => Promise<void>) {
       await tooltipIcon.click();
-      await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => e.getText()),
+      await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => gu.getVisibleText(e)),
         ["Link your new widget to an existing widget on this page.\nLearn more."], 500);
       await close();
-      await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => e.getText()),
+      await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => gu.getVisibleText(e)),
         [], 500);
     }
 
@@ -179,14 +179,14 @@ describe("tooltips", function() {
 
     await tooltipIcon.mouseMove();
     await waitDeepEqual(
-      () => driver.findAll(".test-info-tooltip-popup", e => e.getText()),
+      () => driver.findAll(".test-info-tooltip-popup", e => gu.getVisibleText(e)),
       [
         "A UUID is a randomly-generated string that is useful for unique identifiers and link keys.\nLearn more.",
       ],
       500,
     );
     await driver.find(".test-none").mouseMove();
-    await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => e.getText()),
+    await waitDeepEqual(() => driver.findAll(".test-info-tooltip-popup", e => gu.getVisibleText(e)),
       [], 500);
   });
 });

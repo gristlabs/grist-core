@@ -21,6 +21,7 @@ import { getCreate } from "app/server/lib/create";
 import { getAppRoot } from "app/server/lib/places";
 import { GristWebDriverUtils, ICellSelect as _ICellSelect,
   IColSelect, IColsSelect, noCleanup as _noCleanup, PageWidgetPickerOptions,
+  visuallyHiddenSelector as _visuallyHiddenSelector,
   WindowDimensions as WindowDimensionsBase } from "test/nbrowser/gristWebDriverUtils";
 import { APIConstructor, HomeUtil } from "test/nbrowser/homeUtil";
 import { server } from "test/nbrowser/testServer";
@@ -35,7 +36,8 @@ import escapeRegExp from "lodash/escapeRegExp";
 import noop from "lodash/noop";
 import startCase from "lodash/startCase";
 import { stackWrapFunc, stackWrapOwnMethods, WebDriver } from "mocha-webdriver";
-import { assert, By, driver as driverOrig, error, Key, WebElement, WebElementPromise } from "mocha-webdriver";
+import { assert, By, driver as driverOrig, error, Key, WebElement,
+  WebElementPromise } from "mocha-webdriver";
 import { lock } from "proper-lockfile";
 import { stalenessOf } from "selenium-webdriver/lib/until";
 
@@ -118,6 +120,9 @@ namespace gristUtils {
   export const waitCellFocus = webdriverUtils.waitCellFocus.bind(webdriverUtils);
   export const selectSectionByTitle = webdriverUtils.selectSectionByTitle.bind(webdriverUtils);
   export const selectSectionByIndex = webdriverUtils.selectSectionByIndex.bind(webdriverUtils);
+  export const getVisibleText = webdriverUtils.getVisibleText.bind(webdriverUtils);
+  export const findVisibleContent = webdriverUtils.findVisibleContent.bind(webdriverUtils);
+  export const findVisibleContentWait = webdriverUtils.findVisibleContentWait.bind(webdriverUtils);
 
   export const fixturesRoot: string = testUtils.fixturesRoot;
 
@@ -146,6 +151,8 @@ namespace gristUtils {
   export function contains(value: string): RegExp {
     return new RegExp(`${escapeRegExp(value)}`);
   }
+
+  export const visuallyHiddenSelector = _visuallyHiddenSelector;
 
   /**
  * Helper to scroll an element into view. Returns the passed-in element.
@@ -520,7 +527,7 @@ namespace gristUtils {
 
   export async function getColumnNames() {
     const section = await driver.findWait(".active_section", 4000);
-    return (await section.findAll(".column_name", el => el.getText()))
+    return (await section.findAll(".column_name", el => getVisibleText(el)))
       .filter(name => name !== "+");
   }
 
@@ -3640,19 +3647,23 @@ namespace gristUtils {
   }
 
   export async function getActiveSectionTitle(timeout?: number) {
-    return await driver.findWait(".active_section .test-viewsection-title", timeout ?? 0).getText();
+    return await getVisibleText(
+      await driver.findWait(".active_section .test-viewsection-title", timeout ?? 0),
+    );
   }
 
   export async function getSectionTitle(timeout?: number) {
-    return await driver.findWait(".test-viewsection-title", timeout ?? 0).getText();
+    return await getVisibleText(
+      await driver.findWait(".test-viewsection-title", timeout ?? 0),
+    );
   }
 
   export async function getSectionTitles() {
-    return await driver.findAll(".test-viewsection-title", el => el.getText());
+    return await driver.findAll(".test-viewsection-title", el => getVisibleText(el));
   }
 
   export async function renameSection(sectionTitle: string, name: string) {
-    const renameWidget = driver.findContent(`.test-viewsection-title`, sectionTitle);
+    const renameWidget = findVisibleContent(`.test-viewsection-title`, sectionTitle);
     await renameWidget.find(".test-widget-title-text").click();
     await doRenameSection(name);
   }
@@ -3662,7 +3673,9 @@ namespace gristUtils {
     await doRenameSection(name);
     if (name) {
       await waitToPass(async () => {
-        const title = await driver.find(".active_section .test-viewsection-title").getText();
+        const title = await getVisibleText(
+          await driver.find(".active_section .test-viewsection-title"),
+        );
         assert.equal(title.trim(), name);
       }, 1000);
     }

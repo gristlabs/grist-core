@@ -3793,5 +3793,9 @@
         "Payroll": "Payroll",
         "Sales": "Sales",
         "Team": "Team"
+    },
+    "infoTooltips": {
+        "Close": "Close",
+        "Info": "Info"
     }
 }
