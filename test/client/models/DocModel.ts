@@ -115,4 +115,44 @@ describe("DocModel", function() {
 
     docModel.dispose();
   });
+
+  it("sorts by the display column of a Reference column that is hidden from the view", function() {
+    const REF_COL_REF = 3;
+    const DISPLAY_COL_REF = 4;
+    const docData = new DocData({ fetchTable: () => { throw new Error("Unexpected fetch"); } } as any,
+      createMetaTables());
+    const docModel = new DocModel(docData);
+    const section = docModel.viewSections.getRowModel(SECTION_REF);
+
+    // Add a Reference column "B" shown via the helper column "gristHelper_Display", and sort by "B".
+    docData.receiveAction(["BulkAddRecord", "_grist_Tables_column", [REF_COL_REF, DISPLAY_COL_REF], {
+      parentId: [TABLE_REF, TABLE_REF],
+      parentPos: [3, 4],
+      colId: ["B", "gristHelper_Display"],
+      type: ["Ref:Table1", "Any"],
+      displayCol: [DISPLAY_COL_REF, 0],
+    }]);
+    docData.receiveAction(["UpdateRecord", "_grist_Views_section", SECTION_REF, {
+      sortColRefs: JSON.stringify([REF_COL_REF]),
+    }]);
+
+    // Hidden: the view has no field for "B".
+    assert.deepEqual(section.activeDisplaySortSpec(), [DISPLAY_COL_REF]);
+
+    // Shown: same result when the view has a field for "B".
+    docData.receiveAction(["AddRecord", "_grist_Views_section_field", 1, {
+      parentId: SECTION_REF,
+      parentPos: 1,
+      colRef: REF_COL_REF,
+    }]);
+    assert.deepEqual(section.activeDisplaySortSpec(), [DISPLAY_COL_REF]);
+
+    // Descending order is preserved.
+    docData.receiveAction(["UpdateRecord", "_grist_Views_section", SECTION_REF, {
+      sortColRefs: JSON.stringify([-REF_COL_REF]),
+    }]);
+    assert.deepEqual(section.activeDisplaySortSpec(), [-DISPLAY_COL_REF]);
+
+    docModel.dispose();
+  });
 });

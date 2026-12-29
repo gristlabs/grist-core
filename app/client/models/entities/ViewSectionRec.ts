@@ -799,7 +799,9 @@ export function createViewSectionRec(this: ViewSectionRec, docModel: DocModel): 
     return this.activeSortSpec().map((directionalColRef) => {
       const colRef = Sort.getColRef(directionalColRef);
       const field = this.viewFields().all().find(f => f.column().origColRef() === colRef);
-      const effectiveColRef = field ? field.displayColRef() : colRef;
+      // A hidden column has no field, but its display column still determines the sort order.
+      const effectiveColRef = field ? field.displayColRef() :
+        docModel.columns.getRowModel(colRef as number /* HACK: for virtual tables */).displayColRef();
       return Sort.swapColRef(directionalColRef, effectiveColRef);
     });
   }));
