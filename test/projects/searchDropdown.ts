@@ -97,6 +97,15 @@ describe("searchDropdown", function() {
     assert.equal(await driver.find(".grist-floating-menu input").value(), "RomeZZ");
   });
 
+  it("Should keep left and right arrows for caret movement", async function() {
+    await open();
+    await driver.sendKeys("Rome");
+    await driver.sendKeys(Key.ARROW_LEFT, "X");
+    assert.equal(await driver.find(".grist-floating-menu input").value(), "RomXe");
+    await driver.sendKeys(Key.ARROW_RIGHT, "Y");
+    assert.equal(await driver.find(".grist-floating-menu input").value(), "RomXeY");
+  });
+
   it("Should support mouse selection", async function() {
     await open();
     assert.equal(await getSelected(), "");
@@ -120,5 +129,46 @@ describe("searchDropdown", function() {
     await driver.find("div[style*=icon-Search]").click();
     await driver.sleep(50); // Wait a little bit before checking the state of the popup
     assert.equal(await isOpened(), true);
+  });
+
+  it("should label the menu with the generated heading id", async function() {
+    await driver.findContent("button", "View as").click();
+    await driver.wait(isOpened, 1000);
+
+    const menu = driver.find(".grist-floating-menu");
+    const labelledBy = await menu.getAttribute("aria-labelledby");
+    assert.isOk(labelledBy);
+    const title = driver.find(`#${labelledBy}`);
+    assert.match(await title.getText(), /^view as$/i);
+    assert.equal(await title.getAttribute("id"), labelledBy);
+  });
+
+  it("should hide groups while filtering and rank matches across groups", async function() {
+    await driver.findContent("button", "View as").click();
+    await driver.wait(isOpened, 1000);
+    const input = driver.find(".test-sd-search input");
+    await driver.wait(() => input.hasFocus(), 1000);
+
+    assert.equal(await driver.findContent(".grist-floating-menu", /Shared users/i).isPresent(), true);
+    assert.equal(await driver.findContent(".grist-floating-menu", /Example Users/i).isPresent(), true);
+
+    await driver.sendKeys("editor");
+    assert.equal(await driver.findContent(".grist-floating-menu", /Shared users/i).isPresent(), false);
+    assert.equal(await driver.findContent(".grist-floating-menu", /Example Users/i).isPresent(), false);
+    const ranked = await driver.findAll(".grist-floating-menu li", e => e.getText());
+    assert.deepEqual(ranked.slice(0, 3), [
+      "editor@example.com Viewer",
+      "Editor 1 editor1@example.com Editor",
+      "Editor 2 editor2@example.com Editor",
+    ]);
+
+    await driver.executeScript(`
+      const input = document.querySelector(".test-sd-search input");
+      input.value = "";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    `);
+    await driver.wait(async () =>
+      driver.findContent(".grist-floating-menu", /Shared users/i).isPresent(), 1000);
+    assert.equal(await driver.findContent(".grist-floating-menu", /Example Users/i).isPresent(), true);
   });
 });

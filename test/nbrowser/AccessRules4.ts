@@ -304,7 +304,7 @@ describe("AccessRules4", function() {
 async function viewAs(user: string) {
   await gu.openAccessRulesDropdown();
   // Menu is loaded asynchronously, and we often get a stale element reference error.
-  await gu.waitToPass(() => driver.findContentWait(".grist-floating-menu a", user, 100).click());
+  await gu.waitToPass(() => driver.findContentWait(".test-sd-searchable-list-item", user, 100).click());
   await gu.waitForDocToLoad();
   await driver.findWait(".test-view-as-banner", 1000);
 }

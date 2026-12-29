@@ -15,12 +15,37 @@ const options = [
   "A very very long even longer than that nameeeeeee",
 ];
 
+const groupedOptions = [
+  {
+    heading: "Shared users",
+    options: [
+      "are@example.com Viewer",
+      "hello@example.com Viewer",
+      "editor@example.com Viewer",
+    ],
+  },
+  {
+    heading: "Example Users",
+    options: [
+      "Owner owner@example.com Owner",
+      "Editor 1 editor1@example.com Editor",
+      "Editor 2 editor2@example.com Editor",
+    ],
+  },
+];
+
 function setupTest() {
   const logElem = dom("div");
 
   const addDropdown = () => dropdownWithSearch<string>({
     options: () => options,
     action: val => logElem.appendChild(cssLogEntry(`click: ${val}`, testId("logs"))),
+  });
+
+  const addGroupedDropdown = () => dropdownWithSearch<string>({
+    options: () => groupedOptions,
+    action: val => logElem.appendChild(cssLogEntry(`click: ${val}`, testId("logs"))),
+    heading: "View as",
   });
 
   const resetBtn = () => dom("button", dom.on("click", () => {
@@ -34,6 +59,14 @@ function setupTest() {
       dom(
         "button", "Add column",
         addDropdown(),
+      ),
+    ),
+
+    cssExample(
+      "searchableDropdown with groups",
+      dom(
+        "button", "View as",
+        addGroupedDropdown(),
       ),
     ),
 

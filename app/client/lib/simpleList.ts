@@ -15,7 +15,7 @@
  */
 import { attachMouseOverOnMove, findAncestorChild } from "app/client/lib/domUtils";
 import { kbFocusHighlighterClass } from "app/client/lib/focusUtils";
-import { menuCssClass, menuItem } from "app/client/ui2018/menus";
+import { menuCssClass, menuItem, menuSubHeader } from "app/client/ui2018/menus";
 
 import { Disposable, dom, DomArg, Observable, styled } from "grainjs";
 import { cssMenu, cssMenuItem, cssMenuWrap, getOptionFull, IOpenController, IOption } from "popweasel";
@@ -27,10 +27,16 @@ export { getOptionFull } from "popweasel";
 
 export interface ISimpleListOpt<T, U extends IOption<T> = IOption<T>> {
   matchTriggerElemWidth?: boolean;
+  menuClass?: string;
   ariaLabel?: Observable<string | undefined>;
+  ariaLabelledBy?: string;
   headerDom?(): DomArg<HTMLElement>;
   renderItem?(item: U): DomArg<HTMLElement>;
   onSelectedChange?(selectedItem: HTMLElement | null): void;
+}
+
+function isHeaderItem<T>(item: IOption<T>): boolean {
+  return Boolean(item && typeof item === "object" && (item as { header?: boolean }).header);
 }
 
 export class SimpleList<T, U extends IOption<T> = IOption<T>> extends Disposable {
@@ -62,7 +68,10 @@ export class SimpleList<T, U extends IOption<T> = IOption<T>> extends Disposable
             style.marginRight = "0px";
           }
         },
-        { id: this.containerId, class: menuCssClass + " grist-floating-menu " + kbFocusHighlighterClass },
+        { id: this.containerId,
+          class: menuCssClass + " grist-floating-menu " + kbFocusHighlighterClass +
+            (opt.menuClass ? " " + opt.menuClass : "") },
+        opt.ariaLabelledBy ? { "aria-labelledby": opt.ariaLabelledBy } : null,
         cssMenu.cls(""),
         cssMenuExt.cls(""),
         opt.headerDom?.(),
@@ -71,6 +80,16 @@ export class SimpleList<T, U extends IOption<T> = IOption<T>> extends Disposable
           dom.attr("aria-label", opt.ariaLabel),
           dom.forEach(this._items, (i, index) => {
             const item = getOptionFull(i);
+            if (isHeaderItem(i)) {
+              return cssHeaderRow(
+                {
+                  id: `${this.listboxId}-item-${index}-${slugify(item.label)}`,
+                  role: "presentation",
+                },
+                menuSubHeader(item.label),
+                dom.on("click", ev => ev.stopPropagation()),
+              );
+            }
             return cssOptionRow(
               {
                 // We expose unique DOM ids, for external components that need to reference them for screen readers.
@@ -82,7 +101,7 @@ export class SimpleList<T, U extends IOption<T> = IOption<T>> extends Disposable
                 role: "option",
                 class: menuItem.className + " " + cssMenuItem.className,
               },
-              dom.on("click", () => this._doAction(item.value)),
+              dom.on("click", (ev, elem) => this._onItemClick(ev, elem, item.value)),
               renderItem(i),
               dom.cls("disabled", Boolean(item.disabled)),
               dom.data("itemValue", item.value),
@@ -141,12 +160,29 @@ export class SimpleList<T, U extends IOption<T> = IOption<T>> extends Disposable
   private _findTargetItem(target: EventTarget | null): number {
     // Find immediate child of this._menuContent which is an ancestor of ev.target.
     const elem = findAncestorChild(this._menuContent, target as Element | null);
-    if (elem?.classList.contains("disabled")) { return -1; }
+    if (!elem || elem.classList.contains("disabled") || elem.classList.contains(cssHeaderRow.className)) {
+      return -1;
+    }
     return Array.prototype.indexOf.call(this._menuContent.children, elem);
   }
 
   private _getSelectedData() {
     return this._selected ? dom.getData(this._selected, "itemValue") : null;
+  }
+
+  private _onItemClick(ev: MouseEvent, elem: HTMLElement, value: T) {
+    if (elem.classList.contains("disabled") || elem.getAttribute("aria-disabled") === "true") { return; }
+    // If the row contains a real link, modified clicks can open it in a new tab.
+    // Plain clicks still go through the action: closing the menu would otherwise
+    // remove the <a> before the browser follows it.
+    const link = (ev.target as Element | null)?.closest?.("a[href]");
+    if (link && elem.contains(link) && (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey)) {
+      return;
+    }
+    if (link && elem.contains(link)) {
+      ev.preventDefault();
+    }
+    this._doAction(value);
   }
 
   private _doAction(value: T | null) {
@@ -165,10 +201,17 @@ export class SimpleList<T, U extends IOption<T> = IOption<T>> extends Disposable
 
   private _getNextSelectable(step: 1 | -1): number {
     let next = this._getNext(this._selectedIndex, step);
-    while (this._menuContent.children[next]?.classList.contains("disabled")) {
+    const count = this._menuContent.children.length + 1;
+    for (let i = 0; i < count && this._isUnselectableChild(next); i++) {
       next = this._getNext(next, step);
     }
-    return next;
+    return this._isUnselectableChild(next) ? -1 : next;
+  }
+
+  private _isUnselectableChild(index: number): boolean {
+    const child = this._menuContent.children[index];
+    return Boolean(child?.classList.contains("disabled") ||
+      child?.classList.contains(cssHeaderRow.className));
   }
 }
 const cssMenuList = styled("ul", `
@@ -184,6 +227,12 @@ const cssOptionRow = styled("li", `
   overflow: hidden;
   text-overflow: ellipsis;
   display: block;
+`);
+const cssHeaderRow = styled("li", `
+  display: block;
+  list-style: none;
+  padding: 0;
+  cursor: default;
 `);
 const cssMenuExt = styled("div", `
   overflow: hidden;
