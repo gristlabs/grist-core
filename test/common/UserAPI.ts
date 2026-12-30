@@ -10,6 +10,17 @@ describe("UserAPI", function() {
     return new DocAPIImpl("https://worker.example.com", "docId", { fetch: noopFetch, extraParameters });
   }
 
+  // Stub a browser-like window with the given query string for the duration of `fn`.
+  function withWindowSearch(search: string, fn: () => void) {
+    const saved = (global as any).window;
+    (global as any).window = { location: { pathname: "/doc", search } };
+    try {
+      fn();
+    } finally {
+      if (saved === undefined) { delete (global as any).window; } else { (global as any).window = saved; }
+    }
+  }
+
   describe("getAttachmentDownloadUrl", function() {
     it("omits View as parameters when none are configured", function() {
       const url = makeDocApi().getAttachmentDownloadUrl(7);
@@ -81,17 +92,6 @@ describe("UserAPI", function() {
   });
 
   describe("propagateViewAs", function() {
-    // Stub a browser-like window with the given query string for the duration of `fn`.
-    function withWindowSearch(search: string, fn: () => void) {
-      const saved = (global as any).window;
-      (global as any).window = { location: { pathname: "/doc", search } };
-      try {
-        fn();
-      } finally {
-        if (saved === undefined) { delete (global as any).window; } else { (global as any).window = saved; }
-      }
-    }
-
     it("picks up aclAsUser_ from the page URL", function() {
       withWindowSearch("?aclAsUser_=someone@example.com", function() {
         const url = new DocAPIImpl("https://worker.example.com", "docId",
@@ -115,6 +115,36 @@ describe("UserAPI", function() {
           { fetch: noopFetch, propagateViewAs: true }).getDownloadXlsxUrl()).searchParams;
         assert.isNull(params.get("aclAsUser_"));
         assert.isNull(params.get("aclAsUserId_"));
+      });
+    });
+  });
+
+  describe("propagateLinkParameters", function() {
+    it("puts the page's link keys on attachment URLs", function() {
+      withWindowSearch("?UUID_=abc-123", function() {
+        const url = new DocAPIImpl("https://worker.example.com", "docId",
+          { fetch: noopFetch, propagateLinkParameters: true }).getAttachmentDownloadUrl(7);
+        assert.equal(new URL(url).searchParams.get("UUID_"), "abc-123");
+      });
+    });
+
+    it("keeps link keys alongside View as and cell parameters", function() {
+      withWindowSearch("?UUID_=abc-123&aclAsUser_=someone%40example.com", function() {
+        const url = new DocAPIImpl("https://worker.example.com", "docId",
+          { fetch: noopFetch, propagateViewAs: true, propagateLinkParameters: true })
+          .getAttachmentDownloadUrl(7, { cell: { rowId: 3, colId: "A", tableId: "Table1" } });
+        const params = new URL(url).searchParams;
+        assert.equal(params.get("UUID_"), "abc-123");
+        assert.equal(params.get("aclAsUser_"), "someone@example.com");
+        assert.equal(params.get("rowId"), "3");
+      });
+    });
+
+    it("adds nothing when the page has no link keys", function() {
+      withWindowSearch("?foo=bar&period=2024", function() {
+        const url = new DocAPIImpl("https://worker.example.com", "docId",
+          { fetch: noopFetch, propagateLinkParameters: true }).getAttachmentDownloadUrl(7);
+        assert.equal(url, "https://worker.example.com/api/docs/docId/attachments/7/download");
       });
     });
   });

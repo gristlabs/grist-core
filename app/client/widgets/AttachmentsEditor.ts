@@ -81,10 +81,10 @@ export class AttachmentsEditor extends NewBaseEditor {
 
     this._attachmentsTable = docData.getMetaTable("_grist_Attachments");
     this._docComm = docData.docComm;
-    // View-as-aware so preview/download URLs respect ACLs. Harmless on the upload path: /uploads
-    // is access-agnostic, and the real gating is on the WebSocket calls that follow.
+    // View-as- and link-key-aware so preview/download URLs respect ACLs. Harmless on the upload
+    // path: /uploads is access-agnostic, and the real gating is on the WebSocket calls that follow.
     this._docApi = options.gristDoc.appModel.api.getDocAPI(options.gristDoc.docId(),
-      { propagateViewAs: true });
+      { propagateViewAs: true, propagateLinkParameters: true });
 
     this._rowIds = obsArray(Array.isArray(cellValue) ? cellValue.slice(1) as number[] : []);
     this._attachments = computedArray(this._rowIds, (val: number): Attachment => {
