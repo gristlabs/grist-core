@@ -104,7 +104,7 @@ class ScimUserController extends BaseController {
       const newUser = await this.dbManager.getUserByLoginWithRetry(userProfile.email, {
         profile: userProfile,
       });
-      return toSCIMMYUser(newUser);
+      return toSCIMMYUser(await this._applyActive(newUser, data.active));
     });
   }
 
@@ -127,7 +127,7 @@ class ScimUserController extends BaseController {
       }
       await this._checkEmailCanBeUsed(data.userName, id);
       const updatedUser = await this.dbManager.overwriteUser(id, toUserProfile(data));
-      return toSCIMMYUser(updatedUser);
+      return toSCIMMYUser(await this._applyActive(updatedUser, data.active));
     });
   }
 
@@ -172,6 +172,27 @@ class ScimUserController extends BaseController {
     if (existingUser !== undefined && existingUser.id !== userIdToUpdate) {
       throw new SCIMMY.Types.Error(409, "uniqueness", "An existing user with the passed email exist.");
     }
+  }
+
+  /**
+   * Applies the SCIM `active` attribute to a user's disabled state, as the admin endpoints
+   * /api/users/{id}/disable and /api/users/{id}/enable do.
+   *
+   * Returns the user unchanged when `active` is omitted, so a provider that does not manage
+   * disablement cannot re-enable a user by accident.
+   */
+  private async _applyActive(user: User, active?: boolean): Promise<User> {
+    if (active === undefined) { return user; }
+    // A user with a disabledAt date is disabled.
+    const isActive = !user.disabledAt;
+    if (active === isActive) { return user; }
+    const { current } = await this.dbManager.updateUser(user.id, active ? {
+      disabledAt: null,
+    } : {
+      disabledAt: new Date(),
+      disabledReason: "Disabled by SCIM",
+    });
+    return current;
   }
 
   private _extractOpAndEmailFromSimpleFilter(

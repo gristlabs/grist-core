@@ -118,6 +118,7 @@ describe("Scim", () => {
       return {
         ...toSCIMUserWithoutId(user),
         id: String(id),
+        active: true,
         meta: { resourceType: "User", location: "/api/scim/v2/Users/" + id },
       };
     }
@@ -522,6 +523,20 @@ describe("Scim", () => {
           });
         });
 
+        it("should create a disabled user when active is false", async function() {
+          await withUserName("inactive.user", async (userName) => {
+            const res = await axios.post(scimUrl("/Users"),
+              { ...toSCIMUserWithoutId(userName), active: false }, chimpy);
+            assert.equal(res.status, 201);
+            assert.equal(res.data.active, false);
+            const userId = await getOrCreateUserId(userName);
+            const user = await getDbManager().getUser(userId);
+            assert.isNotNull(user!.disabledAt, "the user should be disabled");
+            const getRes = await axios.get(scimUrl(`/Users/${userId}`), chimpy);
+            assert.equal(getRes.data.active, false);
+          });
+        });
+
         it("should allow creating a new user given only their email passed as username", async function() {
           await withUserName("new.user2", async (userName) => {
             const res = await axios.post(scimUrl("/Users"), {
@@ -557,6 +572,7 @@ describe("Scim", () => {
               displayName: "emails.value",
               preferredLanguage: "en",
               locale: "en",
+              active: true,
               emails: [
                 { value: "emails.value@getgrist.com", primary: true },
               ],
@@ -613,10 +629,57 @@ describe("Scim", () => {
             ...userToUpdateProperties,
             id: String(userToUpdateId),
             meta: { resourceType: "User", location: `/api/scim/v2/Users/${userToUpdateId}` },
+            active: true,
             emails: [{ value: userToUpdateProperties.userName, primary: true }],
             name: { formatted: userToUpdateProperties.displayName },
             preferredLanguage: "fr",
           });
+        });
+
+        it("should disable and re-enable a user with active", async function() {
+          // active: false disables the user, as /api/users/{id}/disable does.
+          let res = await axios.put(scimUrl(`/Users/${userToUpdateId}`),
+            { ...toSCIMUserWithoutId(userToUpdateEmailLocalPart), active: false }, chimpy);
+          assert.equal(res.status, 200);
+          assert.equal(res.data.active, false);
+          let user = await getDbManager().getUser(userToUpdateId);
+          assert.isNotNull(user!.disabledAt, "the user should be disabled");
+
+          // Omitting active leaves the disabled state alone.
+          res = await axios.put(scimUrl(`/Users/${userToUpdateId}`),
+            toSCIMUserWithoutId(userToUpdateEmailLocalPart), chimpy);
+          assert.equal(res.status, 200);
+          assert.equal(res.data.active, false);
+          user = await getDbManager().getUser(userToUpdateId);
+          assert.isNotNull(user!.disabledAt, "the user should still be disabled");
+
+          // active: true enables the user again.
+          res = await axios.put(scimUrl(`/Users/${userToUpdateId}`),
+            { ...toSCIMUserWithoutId(userToUpdateEmailLocalPart), active: true }, chimpy);
+          assert.equal(res.status, 200);
+          assert.equal(res.data.active, true);
+          user = await getDbManager().getUser(userToUpdateId);
+          assert.isNull(user!.disabledAt, "the user should be enabled");
+        });
+
+        it("should block the API key of a user disabled with active", async function() {
+          const userWithKey = await getDbManager().createApiKey(userToUpdateId, true);
+          const config = { headers: { Authorization: `Bearer ${userWithKey.apiKey}` } };
+          const orgsUrl = `${getServer().serverUrl}/api/orgs`;
+
+          // The key works while the user is active.
+          assert.equal((await axios.get(orgsUrl, config)).status, 200);
+
+          // Disabling through SCIM stops it from working.
+          await axios.put(scimUrl(`/Users/${userToUpdateId}`),
+            { ...toSCIMUserWithoutId(userToUpdateEmailLocalPart), active: false }, chimpy);
+          const res = await axios.get(orgsUrl, config).catch(e => e.response);
+          assert.equal(res.status, 403, "the disabled user's API key should be refused");
+
+          // Re-enabling lets it work again.
+          await axios.put(scimUrl(`/Users/${userToUpdateId}`),
+            { ...toSCIMUserWithoutId(userToUpdateEmailLocalPart), active: true }, chimpy);
+          assert.equal((await axios.get(orgsUrl, config)).status, 200);
         });
 
         it("should warn when passed email differs from username", async function() {
@@ -749,6 +812,20 @@ describe("Scim", () => {
             locale: "fr",
             preferredLanguage: "fr",
           });
+        });
+
+        it("should disable a user with a patch on active", async function() {
+          const res = await axios.patch(scimUrl(`/Users/${userToPatchId}`), {
+            schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            Operations: [{ op: "replace", path: "active", value: false }],
+          }, chimpy);
+          assert.equal(res.status, 200);
+          assert.equal(res.data.active, false);
+          const user = await getDbManager().getUser(userToPatchId);
+          assert.isNotNull(user!.disabledAt, "the user should be disabled");
+
+          const refreshedUser = await axios.get(scimUrl(`/Users/${userToPatchId}`), chimpy);
+          assert.equal(refreshedUser.data.active, false);
         });
 
         it("should return 404 when the user is not of type login", async function() {
