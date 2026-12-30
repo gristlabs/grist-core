@@ -603,9 +603,11 @@ def RANDBETWEEN(low, high):
   """
   return random.randrange(low, high + 1)
 
-def ROMAN(number, form_unused=None):
+def ROMAN(number, form=0):
   """
-  Formats a number in Roman numerals. The second argument is ignored in this implementation.
+  Formats a number in Roman numerals. The optional second argument selects the form, as in
+  Excel: 0 (or TRUE, the default) is classic, and 1 to 4 (or FALSE, the same as 4) are more and
+  more concise.
 
   >>> ROMAN(499,0)
   'CDXCIX'
@@ -615,9 +617,58 @@ def ROMAN(number, form_unused=None):
   'LVII'
   >>> ROMAN(1912)
   'MCMXII'
+  >>> [ROMAN(499, form) for form in range(5)]
+  ['CDXCIX', 'LDVLIV', 'XDIX', 'VDIV', 'ID']
+  >>> ROMAN(1999, False)
+  'MIM'
+  >>> ROMAN(0)
+  ''
+  >>> ROMAN(4000)
+  Traceback (most recent call last):
+    ...
+  ValueError: ROMAN() requires a number from 0 to 3999
   """
-  # TODO: Maybe we should support the second argument.
-  return roman.toRoman(int(number))
+  number = int(number)
+  if not 0 <= number <= 3999:
+    raise ValueError("ROMAN() requires a number from 0 to 3999")
+  if form is None or form is True:
+    form = 0
+  elif form is False:
+    form = 4
+  form = int(form)
+  if not 0 <= form <= 4:
+    raise ValueError("ROMAN() form must be from 0 to 4")
+  if form == 0:
+    return roman.toRoman(number) if number else ''
+  return _roman_concise(number, form)
+
+def _roman_concise(number, form):
+  # Excel's concise forms subtract a smaller numeral from a larger one more often, the
+  # higher the form. This is the algorithm LibreOffice uses for ROMAN; it gives the results on
+  # Microsoft's ROMAN page (499 is CDXCIX, LDVLIV, XDIX, VDIV and ID in forms 0 to 4).
+  chars = 'MDCLXVI'
+  values = (1000, 500, 100, 50, 10, 5, 1)
+  result = ''
+  for i in range(0, 7, 2):
+    digit = number // values[i]
+    if digit % 5 == 4:
+      index = i
+      index2 = i - 1 if digit == 4 else i - 2
+      steps = 0
+      while steps < form and index < 6:
+        steps += 1
+        if values[index2] - values[index + 1] <= number:
+          index += 1
+        else:
+          steps = form
+      result += chars[index] + chars[index2]
+      number += values[index] - values[index2]
+    else:
+      if digit > 4:
+        result += chars[i - 1]
+      result += chars[i] * (digit % 5)
+      number %= values[i]
+  return result
 
 def ROUND(value, places=0):
   """
