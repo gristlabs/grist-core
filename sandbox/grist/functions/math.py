@@ -191,7 +191,21 @@ def COMBIN(n, k):
   6
   >>> COMBIN(10,7)
   120
+
+  Like Excel, both arguments are truncated to integers.
+
+  >>> COMBIN(8.9,2.9)
+  28
+  >>> COMBIN(0,0)
+  1
+  >>> COMBIN(2,3)
+  Traceback (most recent call last):
+    ...
+  ValueError: COMBIN() requires 0 <= k <= n
   """
+  n, k = int(n), int(k)
+  if not 0 <= k <= n:
+    raise ValueError("COMBIN() requires 0 <= k <= n")
   # From http://stackoverflow.com/a/4941932/328565
   k = min(k, n-k)
   if k == 0:
@@ -292,8 +306,25 @@ def FACTDOUBLE(value):
   3
   >>> FACTDOUBLE(4)
   8
+
+  Like Excel, a number that is not an integer is truncated, and the double
+  factorial of 0 and 1 is 1.
+
+  >>> FACTDOUBLE(6.9)
+  48
+  >>> FACTDOUBLE(1)
+  1
+  >>> FACTDOUBLE(0)
+  1
+  >>> FACTDOUBLE(-2)
+  Traceback (most recent call last):
+    ...
+  ValueError: FACTDOUBLE() not defined for negative values
   """
-  return reduce(operator.mul, range(value, 1, -2))
+  value = int(value)
+  if value < 0:
+    raise ValueError("FACTDOUBLE() not defined for negative values")
+  return reduce(operator.mul, range(value, 1, -2), 1)
 
 def FLOOR(value, factor=1):
   """
