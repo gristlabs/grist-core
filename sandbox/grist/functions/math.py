@@ -44,6 +44,32 @@ def _chain_numeric_or_date(*values_or_iterables):
       yield v
 
 
+# Dividing or multiplying floats often lands just off the exact result: 0.3 / 0.1 is
+# 2.9999999999999996. Reading the number at 15 significant digits, as Excel does, gives 3.
+# Numbers from 1e15 up are left alone, since 15 digits would change their whole part.
+def _clean(x):
+  return float('%.15g' % x) if -1e15 < x < 1e15 else x
+
+def _round_places(value, places, rounding):
+  if places > 0:
+    p = 10 ** places
+    scaled = float(value) * p
+    # From 2**53 up, floats are whole numbers: the value has no digits past this place.
+    if 2 ** 53 <= abs(scaled) < float('inf'):
+      return float(value)
+    return int(rounding(_clean(scaled))) / p
+  factor = 10 ** -places
+  return int(rounding(_clean(float(value) / factor))) * factor
+
+def _round_multiple(value, factor, rounding):
+  result = int(rounding(_clean(float(value) / factor))) * factor
+  # Clean up 3 * 0.1 = 0.30000000000000004, but keep all the digits of a factor like 1/3.
+  return _clean(result) if isinstance(factor, float) and _clean(factor) == factor else result
+
+def _round_half_away(value):
+  whole = int(value)
+  return whole + (1 if value > 0 else -1) if abs(value - whole) >= 0.5 else whole
+
 def _round_toward_zero(value):
   return _math.floor(value) if value >= 0 else _math.ceil(value)
 
@@ -177,8 +203,20 @@ def CEILING(value, factor=1):
   1.5
   >>> CEILING(0.234, 0.01)
   0.24
+
+  More tests:
+  >>> CEILING(0.07, 0.01)
+  0.07
+  >>> CEILING(-0.05, 0.1)
+  0.0
+  >>> CEILING(1, 1/3)
+  1.0
+  >>> CEILING(5, 0)
+  Traceback (most recent call last):
+    ...
+  ZeroDivisionError: float division by zero
   """
-  return int(_math.ceil(float(value) / factor)) * factor
+  return _round_multiple(value, factor, _math.ceil)
 
 def COMBIN(n, k):
   """
@@ -311,10 +349,18 @@ def FLOOR(value, factor=1):
   1.5
   >>> FLOOR(0.234,0.01)
   0.23
+
+  More tests:
+  >>> FLOOR(0.15, 0.05)
+  0.15
+  >>> FLOOR(0.3, 0.1)
+  0.3
+  >>> FLOOR(0.5, 1/3) == 1/3
+  True
   """
   if (factor < 0) != (value < 0):
     raise ValueError("factor argument invalid")
-  return int(_math.floor(float(value) / factor)) * factor
+  return _round_multiple(value, factor, _math.floor)
 
 def _gcd(a, b):
   while a != 0:
@@ -461,10 +507,18 @@ def MROUND(value, factor):
   Traceback (most recent call last):
     ...
   ValueError: factor argument invalid
+
+  More tests:
+  >>> MROUND(0.15, 0.1)
+  0.2
+  >>> MROUND(-0.15, -0.1)
+  -0.2
+  >>> MROUND(1, 1/3)
+  1.0
   """
   if (factor < 0) != (value < 0):
     raise ValueError("factor argument invalid")
-  return int(_round_toward_zero(float(value) / factor + 0.5)) * factor
+  return _round_multiple(value, factor, _round_half_away)
 
 def MULTINOMIAL(value1, *more_values):
   """
@@ -649,12 +703,24 @@ def ROUND(value, places=0):
   -100.0
   >>> ROUND(0)
   0.0
+
+  More tests:
+  >>> ROUND(0.145, 2)
+  0.15
+  >>> ROUND(1.005, 2)
+  1.01
+  >>> ROUND(-0.4)
+  0.0
+  >>> ROUND(1e300, 2)
+  1e+300
+  >>> ROUND(1.7976931348623157e308)
+  1.7976931348623157e+308
+  >>> ROUND(5000000000000001)
+  5000000000000001.0
+  >>> ROUND(1, 23)
+  1.0
   """
-  p = 10 ** places
-  if value >= 0:
-    return float(_math.floor((value * p) + 0.5)) / p
-  else:
-    return float(_math.ceil((value * p) - 0.5)) / p
+  return float(_round_places(value, places, _round_half_away))
 
 
 def ROUNDDOWN(value, places=0):
@@ -671,9 +737,22 @@ def ROUNDDOWN(value, places=0):
   -3.1
   >>> ROUNDDOWN(31415.92654, -2)
   31400
+
+  More tests:
+  >>> ROUNDDOWN(0.3, 1)
+  0.3
+  >>> ROUNDDOWN(147.7*50, 0)
+  7385
+  >>> ROUNDDOWN(79.99, 2)
+  79.99
+  >>> ROUNDDOWN(-0.03, 1)
+  0.0
+  >>> ROUNDDOWN(3.7, 0.0)
+  3.0
+  >>> ROUNDDOWN(1234567890123456, 0)
+  1234567890123456
   """
-  factor = 10**-places
-  return int(_round_toward_zero(float(value) / factor)) * factor
+  return _round_places(value, places, _round_toward_zero)
 
 def ROUNDUP(value, places=0):
   """
@@ -689,9 +768,16 @@ def ROUNDUP(value, places=0):
   -3.2
   >>> ROUNDUP(31415.92654, -2)
   31500
+
+  More tests:
+  >>> ROUNDUP(0.07, 2)
+  0.07
+  >>> ROUNDUP(3*1.09 - 3*0.09, 2)
+  3.0
+  >>> ROUNDUP(1234567890123454, 0)
+  1234567890123454
   """
-  factor = 10**-places
-  return int(_round_away_from_zero(float(value) / factor)) * factor
+  return _round_places(value, places, _round_away_from_zero)
 
 def SERIESSUM(x, n, m, a):
   """
