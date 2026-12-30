@@ -131,7 +131,13 @@ export class FormPage extends Disposable {
   }
 
   private _handleFormError(e: unknown) {
-    this._error.set(t("There was an error submitting your form. Please try again."));
+    const tooLong = e instanceof ApiError ? e.details?.formValueTooLong : undefined;
+    this._error.set(tooLong ?
+      t("Too many characters for \"{{question}}\": the form allows at most {{maximum}}.", {
+        question: tooLong.question,
+        maximum: tooLong.maximum,
+      }) :
+      t("There was an error submitting your form. Please try again."));
     if (!(e instanceof ApiError) || e.status >= 500) {
       // If it doesn't look like a user error (i.e. a 4XX HTTP response), report it.
       reportError(e as Error | string);
