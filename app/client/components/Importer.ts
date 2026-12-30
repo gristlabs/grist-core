@@ -953,7 +953,7 @@ export class Importer extends DisposableWithEvents {
             cssTitle(t("Destination table"), testId("target-top")),
             cssDestinationWrapper(cssDestination(
               cssPageIcon("Plus"),
-              dom("span", t("New Table")),
+              dom("span", t("New table")),
               selectIfDestIs(NEW_TABLE),
               onClickChangeDestTo(NEW_TABLE),
               testId("target"),
@@ -1100,10 +1100,10 @@ export class Importer extends DisposableWithEvents {
           dom.maybe(previewSection, () => [
             cssOptions(
               dom.domComputed(info.destTableId, destId => cssTableName(
-                destId === NEW_TABLE ? t("New Table") :
+                destId === NEW_TABLE ? t("New table") :
                   destId === SKIP_TABLE ? t("Skip Import") :
                     dom.domComputed(this._destTables, list =>
-                      list.find(dt => dt.value === destId)?.label ?? t("New Table"),
+                      list.find(dt => dt.value === destId)?.label ?? t("New table"),
                     ),
               )),
               options,

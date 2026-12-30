@@ -96,7 +96,7 @@
         "Destination table": "Tabella di destinazione",
         "Grist column": "Colonna di Grist",
         "Import from file": "Importa da file",
-        "New Table": "Nuova tabella",
+        "New table": "Nuova tabella",
         "Revert": "Ripristina",
         "Skip": "Salta",
         "{{count}} unmatched field in import_one": "{{count}} campi senza equivalente nell'importazione",
