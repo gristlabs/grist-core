@@ -14,6 +14,13 @@ export const label = styled("div", `
   }
 `);
 
+// Row holding a field's label next to something else, such as the character counter of a text
+// field with a maximum length. The field's label styling has to allow for it; see `field` below.
+export const labelRow = styled("div", `
+  display: flex;
+  align-items: center;
+`);
+
 export const paragraph = styled("div", `
   overflow-wrap: break-word;
   position: relative;
@@ -111,13 +118,17 @@ export const submitButton = styled("div", `
   }
 `);
 
+// The label styling below also applies to a label in a label row (see `labelRow`), which is how
+// a text field with a maximum length shows its character counter. Targeting only direct children
+// dropped that styling when the counter was added (#2636).
 export const field = styled("div", `
   display: flex;
   flex-direction: column;
   height: 100%;
   justify-content: space-between;
 
-  & > .${label.className} {
+  & > .${label.className},
+  & > .${labelRow.className} > .${label.className} {
     color: ${colors.dark};
     font-size: 13px;
     font-style: normal;
