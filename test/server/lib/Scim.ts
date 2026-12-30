@@ -1981,4 +1981,38 @@ describe("Scim", () => {
       });
     });
   });
+
+  describe("when an API key is provided in the environment", function() {
+    const SCIM_ACCOUNT_EMAIL = "scim-account@getgrist.com";
+    const SCIM_API_KEY = "scim_api_key_from_the_environment";
+    const { scimUrl, getDbManager } = setupTestServer({
+      ...SCIM_ENV_VARS,
+      GRIST_SCIM_EMAIL: SCIM_ACCOUNT_EMAIL,
+      GRIST_SCIM_API_KEY: SCIM_API_KEY,
+    });
+
+    it("creates the SCIM account and sets its API key", async function() {
+      const user = await getDbManager().getExistingUserByLogin(SCIM_ACCOUNT_EMAIL);
+      assert.isOk(user, "the SCIM account should have been created");
+      assert.equal(user!.apiKey, SCIM_API_KEY);
+    });
+
+    it("accepts the key on the SCIM endpoints", async function() {
+      const res = await axios.get(scimUrl("/Users"), {
+        headers: { Authorization: `Bearer ${SCIM_API_KEY}` },
+      });
+      assert.equal(res.status, 200);
+      assert.isAbove(res.data.totalResults, 0);
+    });
+
+    it("still rejects other keys and anonymous requests", async function() {
+      const res = await axios.get(scimUrl("/Users"), {
+        headers: { Authorization: "Bearer not-the-scim-key" },
+      }).catch(e => e.response);
+      assert.equal(res.status, 401);
+
+      const anonRes = await axios.get(scimUrl("/Users")).catch(e => e.response);
+      assert.equal(anonRes.status, 401);
+    });
+  });
 });

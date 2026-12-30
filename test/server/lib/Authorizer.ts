@@ -41,7 +41,7 @@ async function activateServer(home: FlexServer, docManager: DocManager) {
   home.addWidgetRepository();
   home.addHomeApi();
   home.addAuditLogger();
-  home.addScimApi();
+  await home.addScimApi();
   await home.addTelemetry();
   home.addAssistant();
   await home.addDoc();
