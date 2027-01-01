@@ -9,6 +9,8 @@ Usage:
   sandbox.run()
 """
 
+import builtins
+import contextlib
 import os
 import logging
 import marshal
@@ -16,6 +18,52 @@ import sys
 import traceback
 
 log = logging.getLogger(__name__)
+
+@contextlib.contextmanager
+def no_name_suggestions(exc):
+  """
+  Stops Python from looking for a "Did you mean" suggestion for this exception, and for the ones
+  chained to it or grouped in it, by hiding their `name` for the duration of the block.
+
+  The lookup assumes that the names in scope are strings. If one isn't, e.g. after
+  eval(code, {None: 0}), it raises on some Python versions and segfaults on 3.11.
+  """
+  group_type = getattr(builtins, "BaseExceptionGroup", ())  # Python 3.11+
+  hidden, seen, todo = [], set(), [exc]
+  try:
+    while todo:
+      exc = todo.pop()
+      if exc is None or id(exc) in seen:
+        continue
+      seen.add(id(exc))
+      if isinstance(exc, (NameError, AttributeError)) and hasattr(exc, "name"):  # Python 3.10+
+        name = exc.name
+        exc.name = None  # If a subclass doesn't allow this, we fail here, before any lookup.
+        hidden.append((exc, name))
+      todo += [exc.__cause__, exc.__context__]
+      if isinstance(exc, group_type):
+        todo += exc.exceptions
+    yield
+  finally:
+    for error, name in hidden:
+      error.name = name
+
+def format_exc():
+  """
+  Like traceback.format_exc(), for use in an `except` block, but also when the "Did you mean" lookup
+  fails.
+  """
+  _, exc, tb = sys.exc_info()
+  try:
+    return traceback.format_exc()
+  except Exception:
+    pass
+  try:
+    with no_name_suggestions(exc):
+      return traceback.format_exc()
+  except Exception:
+    # E.g. a subclass that defines `name` as a property, which we can't hide.
+    return "".join(traceback.format_tb(tb) + ["%s: %s\n" % (type(exc).__name__, exc)])
 
 class CarefulReader(object):
   """
@@ -147,7 +195,7 @@ class Sandbox(object):
         ret = self._functions[fname](*args)
         self._send_to_js(Sandbox.DATA, ret)
       except Exception as e:
-        log.warn("Call error in %s: %s", fname, traceback.format_exc())
+        log.warn("Call error in %s: %s", fname, format_exc())
         self._send_to_js(Sandbox.EXC, "%s %s" % (type(e).__name__, e))
     if break_on_response:
       raise Exception("Sandbox disconnected unexpectedly")

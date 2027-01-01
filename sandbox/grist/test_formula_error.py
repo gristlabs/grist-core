@@ -1,8 +1,16 @@
 """
 Tests that formula error messages (traceback) are correct
 """
+import builtins
+import io
+import marshal
+import os
+import subprocess
+import sys
 import textwrap
+import unittest
 import depend
+import sandbox
 import test_engine
 import testutil
 import objtypes
@@ -869,3 +877,173 @@ return 0
       [2, 23, 22],  # The user input B=40 was overridden by the formula, which saw the old A=21
       [3, 52, 51],
     ])
+
+  # Python's "Did you mean" lookup assumes that the names in scope are strings. For the errors in the
+  # tests below, traceback.format_exc() raised (e.g. 3.12), or the process segfaulted (3.11).
+
+  def load_formulas(self, formulas):
+    self.load_sample(testutil.parse_test_sample({
+      "SCHEMA": [[1, "T", [
+        [11 + i, col_id, "Any", True, formula, "", ""]
+        for i, (col_id, formula) in enumerate(formulas)
+      ]]],
+      "DATA": {"T": [["id"], [1]]}
+    }))
+
+  def check_name_error(self, col_id, name="undefined_name"):
+    error = self.engine.get_formula_error("T", col_id, 1)
+    message = "name '%s' is not defined" % name
+    self.assertIsInstance(error.error, NameError, col_id)
+    self.assertTrue(error._message.startswith(message), error._message)
+    self.assertIn("NameError: " + message, error.details)
+    # The name is hidden from Python only while formatting.
+    self.assertEqual(error.error.name, name)
+    return error
+
+  def test_error_details_with_non_string_globals(self):
+    self.load_formulas([
+      ("int_key", "eval('undefined_name', {0: 0})"),
+      ("none_key", "eval('undefined_name', {None: 0})"),
+      ("tuple_key", "eval('undefined_name', {(0,): 0})"),
+      ("nested", "exec('def f(): return undefined_name\\nf()', {0: 0})"),
+      ("chained", "try:\n  eval('undefined_name', {0: 0})\nexcept NameError:\n  int('x')\nreturn 1"),
+      ("chained_name",
+       "try:\n  eval('undefined_name', {None: 0})\nexcept NameError:\n  other_name\nreturn 1"),
+      ("reference", "$int_key"),
+    ])
+
+    for col_id in ["none_key", "int_key", "tuple_key", "nested"]:
+      self.assertIn('File "usercode"', self.check_name_error(col_id).details)
+
+    # The original NameError stays in the details when another error is raised while handling it.
+    error = self.engine.get_formula_error("T", "chained", 1)
+    self.assertIsInstance(error.error, ValueError)
+    self.assertIn("NameError: name 'undefined_name' is not defined", error.details)
+    self.assertRegex(error.details, r"ValueError: invalid literal.*\n$")
+
+    error = self.check_name_error("chained_name", "other_name")
+    self.assertIn("NameError: name 'undefined_name' is not defined", error.details)
+
+    error = self.engine.get_formula_error("T", "reference", 1)
+    self.assertIsInstance(error.error, objtypes.CellError)
+    self.assertTrue(error._message.endswith("\n(in referenced cell T[1].int_key)"), error._message)
+
+  @unittest.skipUnless(sys.version_info >= (3, 11), "ExceptionGroup is new in Python 3.11")
+  def test_error_details_with_exception_group(self):
+    # The error with the odd globals is only reachable through the group.
+    self.load_formulas([("A", (
+      "errors = []\ntry:\n  eval('undefined_name', {None: 0})\n"
+      "except NameError as e:\n  errors.append(e)\n"
+      "try:\n  raise ExceptionGroup('group', errors)\n"
+      "except Exception:\n  other_name\nreturn 1"
+    ))])
+    error = self.check_name_error("A", "other_name")
+    self.assertIn("NameError: name 'undefined_name' is not defined", error.details)
+
+  def test_error_details_with_cause_chain(self):
+    # Runs in a child process, because Python 3.11 segfaults here if the cause is not handled.
+    if not os.environ.get("GRIST_TEST_CHILD"):
+      child = subprocess.run(
+        [sys.executable, "-m", "unittest", self.id()], cwd=os.path.dirname(__file__),
+        env=dict(os.environ, GRIST_TEST_CHILD="1"), capture_output=True, text=True, check=False,
+      )
+      self.assertEqual(child.returncode, 0, child.stderr)
+      return
+
+    # The error with the odd globals is only reachable through `__cause__`.
+    self.load_formulas([("A", (
+      "errors = []\ntry:\n  eval('undefined_name', {None: 0})\n"
+      "except NameError as e:\n  errors.append(e)\n"
+      "try:\n  raise ValueError('wrapped') from errors[0]\n"
+      "except ValueError:\n  other_name\nreturn 1"
+    ))])
+    error = self.check_name_error("A", "other_name")
+    self.assertIn("NameError: name 'undefined_name' is not defined", error.details)
+
+  @unittest.skipUnless(sys.version_info >= (3, 12), "traceback has suggestions since Python 3.12")
+  def test_format_exc_keeps_suggestions(self):
+    try:
+      eval("valu", {"value": 1})  # pylint: disable=eval-used
+    except NameError:
+      details = sandbox.format_exc()
+    self.assertIn("Did you mean: 'value'?", details)
+
+  def test_error_details_after_formula_changes_builtins(self):
+    # builtins are shared by the whole process, so undo the change for the other tests.
+    self.addCleanup(builtins.__dict__.pop, None, None)
+    self.load_formulas([
+      ("dunder", "__builtins__[None] = 0\nundefined_name"),
+      ("module", "import builtins\nbuiltins.__dict__[None] = 0\nundefined_name"),
+      ("other_cell", "undefined_name"),
+    ])
+    # "other_cell" is an ordinary error, affected by what the other cells did.
+    for col_id in ["dunder", "module", "other_cell"]:
+      self.check_name_error(col_id)
+
+  def test_error_details_after_formula_changes_module_globals(self):
+    self.load_formulas([("A", "globals()[None] = 1\nreturn undefined_name")])
+    self.check_name_error("A")
+
+  def test_error_details_with_non_string_dir(self):
+    formula = "class C:\n  def __dir__(self):\n    return [%s]\nreturn C().missing"
+    self.load_formulas([("int_name", formula % 0), ("none_name", formula % None)])
+    for col_id in ["int_name", "none_name"]:
+      error = self.engine.get_formula_error("T", col_id, 1)
+      self.assertIsInstance(error.error, AttributeError)
+      self.assertIn("AttributeError: 'C' object has no attribute 'missing'", error.details)
+      self.assertEqual(error.error.name, "missing")
+
+  def test_error_details_when_hiding_the_name_is_not_enough(self):
+    self.addCleanup(sys.modules.pop, "odd_module", None)
+    self.load_formulas([
+      # A `name` that can't be hidden.
+      ("prop", (
+        "class E(NameError):\n  name = property(lambda self: 'x')\n"
+        "exec(\"raise E('boom', name='y')\", {None: 0, 'E': E})\nreturn 1"
+      )),
+      # The same error as the context of a plain NameError.
+      ("prop_context", (
+        "class E(NameError):\n  name = property(lambda self: 'x')\n"
+        "try:\n  exec(\"raise E('boom', name='y')\", {None: 0, 'E': E})\n"
+        "except E:\n  other_name\nreturn 1"
+      )),
+      # Suggestions for imports use another field.
+      ("module", (
+        "import sys, types\nmodule = types.ModuleType('odd_module')\n"
+        "module.__dir__ = lambda: [0]\nsys.modules['odd_module'] = module\n"
+        "from odd_module import missing\nreturn 1"
+      )),
+    ])
+    error = self.engine.get_formula_error("T", "prop", 1)
+    self.assertIn("E: boom", error.details)
+    self.check_name_error("prop_context", "other_name")
+    error = self.engine.get_formula_error("T", "module", 1)
+    self.assertIsInstance(error.error, ImportError)
+    self.assertIn("ImportError: cannot import name 'missing'", error.details)
+
+  def test_no_name_suggestions_restores_names(self):
+    first = NameError("a", name="a")
+    second = AttributeError("b", name="b")
+    first.__context__, second.__cause__ = second, first  # a cycle
+    with self.assertRaises(KeyError):
+      with sandbox.no_name_suggestions(first):
+        self.assertEqual((first.name, second.name), (None, None))
+        raise KeyError()
+    self.assertEqual((first.name, second.name), ("a", "b"))
+
+  def test_sandbox_survives_call_error_with_non_string_globals(self):
+    def fail():
+      eval("undefined_name", {0: 0})
+
+    call = marshal.dumps(sandbox.Sandbox.CALL, 2) + marshal.dumps(["fail"], 2)
+    output = io.BytesIO()
+    box = sandbox.Sandbox(io.BytesIO(call + call), output)
+    box.register("fail", fail)
+    box.run()
+
+    # Both calls got an answer, so the loop survived the first one.
+    output.seek(0)
+    for _ in range(2):
+      msg_code, body = marshal.loads(marshal.load(output))
+      self.assertEqual(msg_code, sandbox.Sandbox.EXC)
+      self.assertEqual(body, "NameError name 'undefined_name' is not defined")

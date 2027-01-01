@@ -11,7 +11,6 @@ If an object cannot be encoded or decoded, an "UnmarshallableValue" is returned 
 of the form ['U', repr(obj)].
 """
 # pylint: disable=too-many-return-statements
-import traceback
 from datetime import date, datetime
 from math import isnan
 
@@ -19,6 +18,7 @@ import friendly_errors
 import moment
 import records
 import depend
+import sandbox
 
 
 class UnmarshallableError(ValueError):
@@ -314,7 +314,7 @@ class RaisedException(object):
       error = error.error
     self._name = type(error).__name__
     if include_details:
-      self.details = traceback.format_exc()
+      self.details = sandbox.format_exc()
       self._message = str(error) + location
       if not (isinstance(error, (SyntaxError, depend.CircularRefError)) or error != self.error):
         # For SyntaxError, the friendly message was already added earlier.
