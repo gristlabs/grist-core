@@ -1,3 +1,6 @@
+import sandbox
+
+
 def friendly_message(exc):
   """
   Returns a string to append to a standard error message.
@@ -20,9 +23,11 @@ def friendly_message(exc):
       exc.__traceback__ = None
 
     try:
-      fr = FriendlyTraceback(type(exc), exc, exc.__traceback__)
-      fr.assign_generic()
-      fr.assign_cause()
+      # friendly-traceback runs Python's "Did you mean" lookup, which can crash the process.
+      with sandbox.no_name_suggestions(exc):
+        fr = FriendlyTraceback(type(exc), exc, exc.__traceback__)
+        fr.assign_generic()
+        fr.assign_cause()
     finally:
       exc.__traceback__ = saved_traceback
 
