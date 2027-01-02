@@ -212,7 +212,9 @@ export default class NumberParse {
     }
 
     if (isPercent) {
-      result *= 0.01;
+      // Shift the exponent rather than multiplying by 0.01, which is subject to floating point error,
+      // e.g. 35 * 0.01 is 0.35000000000000003.
+      result = Number(result.toExponential().replace(/e(.+)$/, (_match, exp) => `e${Number(exp) - 2}`));
     }
 
     return {

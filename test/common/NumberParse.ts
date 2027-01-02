@@ -76,6 +76,29 @@ describe("NumberParse", function() {
     check("12.34%", 0.1234);
   });
 
+  it("parses percentages to the closest number", function() {
+    // Multiplying by 0.01 gives results like 0.35000000000000003 for these.
+    check("35%", 0.35);
+    check("57%", 0.57);
+    check("-70%", -0.7);
+    check("(94%)", -0.94);
+
+    // Dividing by 100 isn't always exact either, e.g. it gives 0.0028000000000000004 for 0.28%.
+    check("0.28%", 0.0028);
+
+    check("0%", 0);
+    check("100%", 1);
+    check("1,234.5%", 12.345);
+    check("1.5E3%", 15);
+    check("1.5E-3%", 0.000015);
+
+    // Any percentage with up to 2 decimal places should match the same number written as a decimal.
+    for (let i = 0; i <= 10000; i++) {
+      const digits = String(i).padStart(5, "0");
+      check(`${digits.slice(0, 3)}.${digits.slice(3)}%`, Number(`${digits[0]}.${digits.slice(1)}`));
+    }
+  });
+
   it("can handle different minus sign positions", function() {
     parser = new NumberParse("fy", "EUR");
     let formatter = Intl.NumberFormat("fy", { style: "currency", currency: "EUR" });
